@@ -13,6 +13,9 @@
     "./schedule": "./src/scan/schedule-presets.ts",
     "./health": "./src/health/problem-kinds.ts",
     "./prints": "./src/services/print-fields.ts",
+    "./bambu-cloud": "./src/services/bambu-cloud.ts",
+    "./bambu-monitor": "./src/services/bambu-monitor.ts",
+    "./bambu-monitor-sign-in": "./src/services/bambu-monitor-sign-in.ts",
     "./filaments": "./src/services/filament-fields.ts",
     "./filament-catalog-sync": "./src/services/filament-catalog-sync.ts"
   },

@@ -49,7 +49,7 @@ async function authorize(db: Pick<Database, 'select'>, userId: string) {
 }
 
 /** Persisted counters are shared across web processes. No password, email, or code is logged. */
-async function consumeAttempt(db: Database, userId: string) {
+export async function consumeBambuSignInAttempt(db: Database, userId: string) {
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${attemptIdentifier(userId)}))`)
     const now = new Date()
@@ -90,7 +90,7 @@ async function consumeAttempt(db: Database, userId: string) {
   })
 }
 
-async function noteBlock(db: Database, error: unknown) {
+export async function noteBambuSignInBlock(db: Database, error: unknown) {
   if (error instanceof BambuSignInError && error.code === 'blocked') {
     await db
       .insert(schema.verification)
@@ -173,7 +173,7 @@ export async function startMakerWorldSignIn(
   const credentials = validateBambuCredentials(email, password)
   // Fail before contacting Bambu if encrypted storage is unavailable.
   encryptSecret('makerworld-sign-in')
-  await consumeAttempt(db, userId)
+  await consumeBambuSignInAttempt(db, userId)
   const generation = randomUUID()
   const expiresAt = new Date(Date.now() + 10 * 60_000)
   await withLifecycleLock(db, userId, async (tx) => {
@@ -205,7 +205,7 @@ export async function startMakerWorldSignIn(
     })
     return { state: 'verification', method: result.verification.method, challengeId }
   } catch (error) {
-    await noteBlock(db, error)
+    await noteBambuSignInBlock(db, error)
     await withLifecycleLock(db, userId, async (tx) => {
       await tx
         .delete(schema.verification)
@@ -230,7 +230,7 @@ export async function verifyMakerWorldSignIn(
   await authorize(db, userId)
   if (!z.string().uuid().safeParse(challengeId).success || !/^\d{6}$/.test(code))
     throw new BambuSignInError('invalid', 'Enter the six-digit verification code.')
-  await consumeAttempt(db, userId)
+  await consumeBambuSignInAttempt(db, userId)
   // Claim atomically: a challenge cannot be used concurrently or replayed after success.
   const [row] = await db
     .delete(schema.verification)
@@ -253,7 +253,7 @@ export async function verifyMakerWorldSignIn(
   try {
     token = await finishBambuSignIn(challenge, code, request)
   } catch (error) {
-    await noteBlock(db, error)
+    await noteBambuSignInBlock(db, error)
     // A wrong code/outage can be retried, but the old challenge ID remains consumed.
     if (error instanceof BambuSignInError && row.expiresAt.getTime() > Date.now()) {
       const retryChallengeId = randomUUID()

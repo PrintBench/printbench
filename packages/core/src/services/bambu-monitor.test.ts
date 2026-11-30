@@ -1,0 +1,148 @@
+// @covers PRINTER-002
+import { randomUUID } from 'node:crypto'
+import { eq, inArray } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createDb, schema } from '@pb/db'
+import { can } from '../policy/policy'
+import {
+  disconnectBambuMonitor,
+  readBambuDashboard,
+  readBambuMonitorSettings,
+  readBambuWorkerConfig,
+  setBambuPrinterSelection,
+  writeBambuWorkerStatus,
+} from './bambu-monitor'
+import { startBambuMonitorSignIn, verifyBambuMonitorSignIn } from './bambu-monitor-sign-in'
+
+describe('Bambu status access', () => {
+  it('lets members and admins read status and only admins configure it', () => {
+    const user = { id: 'user', role: 'viewer' }
+    expect(can(user, 'printhost:view-status')).toBe(false)
+    expect(can({ ...user, role: 'member' }, 'printhost:view-status')).toBe(true)
+    expect(can({ ...user, role: 'admin' }, 'printhost:view-status')).toBe(true)
+    expect(can({ ...user, role: 'member' }, 'printhost:manage')).toBe(false)
+    expect(can({ ...user, role: 'admin', banned: true }, 'printhost:view-status')).toBe(false)
+  })
+})
+
+describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
+  let db: ReturnType<typeof createDb>['db']
+  let pool: ReturnType<typeof createDb>['pool']
+  let fixturesCreated = false
+  const admin = randomUUID()
+  const member = randomUUID()
+  const token = 'example-cloud-fixture-token'
+  const serial = 'TESTPRINTER01'
+  const provider = {
+    beginBambuSignIn: async () =>
+      ({
+        state: 'verification',
+        verification: { method: 'email', email: 'printer-user@example.test' },
+      }) as const,
+    finishBambuSignIn: async () => token,
+    bambuMqttUsername: async () => 'u_371',
+    listBambuCloudPrinters: async () => [
+      { serial, name: 'Fixture printer', model: 'A1 mini', online: true },
+    ],
+  }
+
+  beforeAll(async () => {
+    ;({ db, pool } = createDb())
+    const configured = await db
+      .select({ id: schema.bambuCloudConnection.id })
+      .from(schema.bambuCloudConnection)
+      .limit(1)
+    if (configured.length)
+      throw new Error('Use a disposable database without a configured Bambu account.')
+    vi.stubEnv('BETTER_AUTH_SECRET', 'bambu-monitor-only-test-secret')
+    await db.insert(schema.user).values([
+      { id: admin, name: 'Bambu admin fixture', email: `${admin}@example.test`, role: 'admin' },
+      { id: member, name: 'Bambu member fixture', email: `${member}@example.test`, role: 'member' },
+    ])
+    fixturesCreated = true
+  })
+
+  afterAll(async () => {
+    if (fixturesCreated) {
+      await disconnectBambuMonitor(db, admin)
+      await db.delete(schema.user).where(inArray(schema.user.id, [admin, member]))
+      await db
+        .delete(schema.verification)
+        .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+    }
+    await pool?.end()
+    vi.unstubAllEnvs()
+  })
+
+  it('opts in selected devices and keeps account credentials and serials server-side', async () => {
+    await expect(
+      startBambuMonitorSignIn(db, member, 'printer-user@example.test', 'password', provider),
+    ).rejects.toThrow()
+    const challenge = await startBambuMonitorSignIn(
+      db,
+      admin,
+      'printer-user@example.test',
+      'password',
+      provider,
+    )
+    if (challenge.state !== 'verification') throw new Error('Expected a verification challenge')
+    expect(JSON.stringify(challenge)).not.toContain('printer-user@example.test')
+    await verifyBambuMonitorSignIn(db, admin, challenge.challengeId, '123456', provider)
+    await expect(
+      verifyBambuMonitorSignIn(db, admin, challenge.challengeId, '123456', provider),
+    ).rejects.toThrow(/expired/)
+    const settings = await readBambuMonitorSettings(db)
+    expect(settings).toMatchObject({
+      connected: true,
+      devices: [{ name: 'Fixture printer', selected: false }],
+    })
+    expect(JSON.stringify(settings)).not.toContain(serial)
+    expect(await readBambuDashboard(db)).toEqual([])
+    const id = settings.devices[0]!.id
+    await expect(setBambuPrinterSelection(db, member, id, true)).rejects.toThrow()
+    await setBambuPrinterSelection(db, admin, id, true)
+    const [account] = await db.select().from(schema.bambuCloudConnection)
+    expect(account?.credentials).toMatch(/^v1\./)
+    expect(account?.credentials).not.toContain(token)
+    expect(await readBambuWorkerConfig(db)).toMatchObject({ token, printers: [{ id, serial }] })
+    expect(await readBambuDashboard(db)).toMatchObject([
+      { availability: 'waiting', snapshot: null },
+    ])
+
+    const reportAt = new Date()
+    const snapshot = {
+      state: 'printing',
+      jobName: 'Current part',
+      progress: 54,
+      minutesRemaining: 23,
+    } as const
+    const row = {
+      printerId: id,
+      connectionGeneration: account!.generation,
+      availability: 'online',
+      snapshot,
+      reportAt,
+      updatedAt: reportAt,
+    } as const
+    await writeBambuWorkerStatus(db, randomUUID(), [row])
+    expect(await readBambuDashboard(db)).toMatchObject([{ availability: 'waiting' }])
+    await writeBambuWorkerStatus(db, account!.generation, [row])
+    const dashboard = await readBambuDashboard(db)
+    expect(dashboard).toMatchObject([{ availability: 'online', snapshot }])
+    expect(JSON.stringify(dashboard)).not.toContain(serial)
+    expect(JSON.stringify(dashboard)).not.toContain(token)
+    expect(await readBambuDashboard(db, new Date(reportAt.getTime() + 130_000))).toMatchObject([
+      { availability: 'stale', snapshot: null },
+    ])
+    await writeBambuWorkerStatus(db, account!.generation, [
+      { ...row, availability: 'sign-in-required' },
+    ])
+    expect(await readBambuDashboard(db)).toMatchObject([
+      { availability: 'sign-in-required', snapshot: null },
+    ])
+    expect((await readBambuMonitorSettings(db)).signInRequired).toBe(true)
+    await disconnectBambuMonitor(db, admin)
+    expect(await readBambuDashboard(db)).toEqual([])
+    expect(await readBambuWorkerConfig(db)).toBeUndefined()
+  })
+})

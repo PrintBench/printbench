@@ -29,6 +29,7 @@ export const EXCLUDED_TABLES = new Set([
   'clipper_tokens',
   'app_logs',
   'process_status',
+  'bambu_cloud_status',
   // What this machine's scheduled backups did; the bucket is the real record.
   'backup_runs',
   // Which machine this is. A restore keeps the target's; see restore.ts.
@@ -63,6 +64,7 @@ export const SECRET_COLUMNS = [
   { table: 'libraries', column: 's3_secret_access_key', key: 'id', legacy: true },
   { table: 's3_connections', column: 'secret_access_key', key: 'id' },
   { table: 'print_hosts', column: 'credentials', key: 'id' },
+  { table: 'bambu_cloud_connection', column: 'credentials', key: 'id' },
   { table: 'provider_credentials', column: 'makerworld_cookie_encrypted', key: 'user_id' },
   { table: 'provider_credentials', column: 'thingiverse_token_encrypted', key: 'user_id' },
 ] as const

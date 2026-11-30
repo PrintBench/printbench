@@ -49,6 +49,7 @@ export type Action =
   | 'scan:trigger'
   | 'problem:resolve'
   | 'printhost:send'
+  | 'printhost:view-status'
   // Administration
   | 'library:manage'
   | 'printhost:manage'
@@ -95,6 +96,7 @@ const MINIMUM: Record<Action, Role> = {
   'scan:trigger': ROLES.member,
   'problem:resolve': ROLES.member,
   'printhost:send': ROLES.member,
+  'printhost:view-status': ROLES.member,
 
   'library:manage': ROLES.admin,
   'printhost:manage': ROLES.admin,
@@ -133,6 +135,7 @@ const DEMO_DENIED: ReadonlySet<Action> = new Set([
   'diagnostics:view',
   'printhost:manage',
   'printhost:send',
+  'printhost:view-status',
 ])
 
 /** Ownership-scoped resources: a viewer may edit their own list, not others'. */

@@ -20,6 +20,8 @@ export interface MakerWorldResponse {
   setCookies?: string[]
 }
 
+export const BAMBU_USER_AGENT = 'PrintBench (+https://github.com/PrintBench/printbench)'
+
 /** A narrow outbound policy, not a general URL fetcher. */
 export function validateMakerWorldRemoteUrl(value: string, api = false): URL {
   let url: URL
@@ -150,6 +152,18 @@ export async function requestBambuAuthJson(
     throw new Error('Invalid Bambu sign-in request')
   }
   return readJsonResponse(await openResponse(new URL(url), options), options)
+}
+
+/** Lists printers already bound to the account. The bind URL also accepts writes, so use GET. */
+export async function requestBambuBoundPrinters(token: string): Promise<MakerWorldResponse> {
+  const options = {
+    method: 'GET' as const,
+    headers: { Authorization: `Bearer ${token}`, 'User-Agent': BAMBU_USER_AGENT },
+    timeoutMs: 15_000,
+    maxBytes: 128 * 1024,
+  }
+  const url = new URL('https://api.bambulab.com/v1/iot-service/api/user/bind')
+  return readJsonResponse(await openResponse(url, options), options)
 }
 
 async function readJsonResponse(

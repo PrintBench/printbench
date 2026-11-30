@@ -1,0 +1,117 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { requireUser } from '@pb/auth'
+import { assertCan, PolicyError } from '@pb/core'
+import { BambuCloudError, BambuSignInError } from '@pb/core/bambu-cloud'
+import { disconnectBambuMonitor, setBambuPrinterSelection } from '@pb/core/bambu-monitor'
+import {
+  cancelBambuMonitorSignIn,
+  startBambuMonitorSignIn,
+  verifyBambuMonitorSignIn,
+} from '@pb/core/bambu-monitor-sign-in'
+import { getDb } from '@pb/db'
+import { audit } from '@/lib/audit'
+
+async function admin() {
+  const user = await requireUser()
+  assertCan({ id: user.id, role: user.role, banned: user.banned }, 'printhost:manage')
+  return user
+}
+
+function failure(error: unknown, fallback: string) {
+  if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' } as const
+  if (error instanceof BambuSignInError && error.code === 'blocked') {
+    return {
+      ok: false,
+      error: 'Bambu sign-in is temporarily paused. Wait five minutes and try again.',
+    } as const
+  }
+  if (error instanceof BambuCloudError) return { ok: false, error: error.message } as const
+  if (error instanceof BambuSignInError && error.code === 'rejected') {
+    return {
+      ok: false,
+      error: 'Bambu did not accept the credentials or verification code.',
+    } as const
+  }
+  return { ok: false, error: fallback } as const
+}
+
+function refreshPrinters() {
+  revalidatePath('/admin/printers')
+  revalidatePath('/')
+}
+
+export async function connectBambuCloud(email: string, password: string) {
+  try {
+    const actor = await admin()
+    const state = await startBambuMonitorSignIn(getDb(), actor.id, email, password)
+    if (state.state === 'connected') {
+      await audit(actor, 'printer.monitoring_connected', {
+        type: 'integration',
+        label: 'Bambu Cloud',
+      })
+      refreshPrinters()
+    }
+    return { ok: true, state } as const
+  } catch (error) {
+    return failure(error, 'Could not connect to Bambu Cloud.')
+  }
+}
+
+export async function verifyBambuCloud(challengeId: string, code: string) {
+  try {
+    const actor = await admin()
+    const state = await verifyBambuMonitorSignIn(getDb(), actor.id, challengeId, code)
+    await audit(actor, 'printer.monitoring_connected', {
+      type: 'integration',
+      label: 'Bambu Cloud',
+    })
+    refreshPrinters()
+    return { ok: true, state } as const
+  } catch (error) {
+    return failure(error, 'Could not verify the Bambu Cloud sign-in.')
+  }
+}
+
+export async function cancelBambuCloudSignIn(challengeId: string) {
+  try {
+    const actor = await admin()
+    await cancelBambuMonitorSignIn(getDb(), actor.id, challengeId)
+    return { ok: true } as const
+  } catch (error) {
+    return failure(error, 'Could not cancel the Bambu Cloud sign-in.')
+  }
+}
+
+export async function chooseBambuPrinter(id: string, selected: boolean) {
+  try {
+    const actor = await admin()
+    await setBambuPrinterSelection(getDb(), actor.id, id, selected)
+    await audit(
+      actor,
+      'printer.updated',
+      { type: 'printer', id },
+      { provider: 'Bambu Cloud', monitoring: selected },
+    )
+    refreshPrinters()
+    return { ok: true } as const
+  } catch (error) {
+    return failure(error, 'Could not update the printer selection.')
+  }
+}
+
+export async function disconnectBambuCloud() {
+  try {
+    const actor = await admin()
+    await disconnectBambuMonitor(getDb(), actor.id)
+    await audit(actor, 'printer.monitoring_disconnected', {
+      type: 'integration',
+      label: 'Bambu Cloud',
+    })
+    refreshPrinters()
+    return { ok: true } as const
+  } catch (error) {
+    return failure(error, 'Could not disconnect Bambu Cloud.')
+  }
+}

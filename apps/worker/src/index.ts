@@ -30,6 +30,7 @@ import { createBackupHandler } from './backup/http'
 import { runBucketBackup } from './backup/scheduled'
 import { activeWatchCount, startWatchReconciler } from './watch/watcher'
 import { createDemoScheduler } from './demo/schedule'
+import { startBambuMonitor } from './bambu/monitor'
 
 // Must run before anything reads DATABASE_URL.
 loadRootEnv()
@@ -218,11 +219,16 @@ async function startWork(): Promise<void> {
    * reacting to library changes directly — see watch/watcher.ts.
    */
   stopWatching = startWatchReconciler()
+  if (!isDemoMode() && process.env.DATABASE_URL) {
+    stopBambu = startBambuMonitor(db, process.env.DATABASE_URL)
+  }
   console.log('[worker] watch reconciler started, sweeping every 60s')
 }
 
 /** Stops handlers and watchers, waiting for running jobs to finish. */
 async function pauseWork(): Promise<void> {
+  await stopBambu?.()
+  stopBambu = undefined
   await stopWatching?.()
   stopWatching = undefined
   await queue.stop()
@@ -280,6 +286,7 @@ async function main(): Promise<void> {
  */
 let shuttingDown = false
 let stopWatching: (() => Promise<void>) | undefined
+let stopBambu: (() => Promise<void>) | undefined
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
@@ -293,6 +300,7 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     console.log(`[worker] closing ${activeWatchCount()} filesystem watcher(s)`)
+    await stopBambu?.()
     await stopWatching?.()
     await new Promise<void>((resolve) => server.close(() => resolve()))
     await queue.stop()

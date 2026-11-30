@@ -7,6 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "build": "tsc --build",
+    "verify:bambu-cloud": "node --import tsx src/bambu/cloud-trial.ts",
     "test": "vitest run"
   },
   "dependencies": {
@@ -20,6 +21,7 @@
     "archiver": "^8.0.0",
     "chokidar": "^6.0.0",
     "drizzle-orm": "^0.45.4",
+    "mqtt": "^5.17.0",
     "pg": "^8.23.1",
     "pg-copy-streams": "^7.0.0",
     "yauzl": "^3.4.0",
