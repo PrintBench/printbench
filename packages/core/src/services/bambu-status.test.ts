@@ -63,6 +63,55 @@ describe('Bambu print reports', () => {
     })
   })
 
+  it.each([
+    [
+      'the new ID and name arrive together before the state changes',
+      [{ subtask_id: '2', subtask_name: 'New part' }, { gcode_state: 'PREPARE' }],
+    ],
+    [
+      'the name arrives first, then the ID',
+      [{ subtask_name: 'New part' }, { subtask_id: '2' }, { gcode_state: 'PREPARE' }],
+    ],
+    [
+      'the ID arrives first, then the name',
+      [{ subtask_id: '2' }, { subtask_name: 'New part' }, { gcode_state: 'PREPARE' }],
+    ],
+    [
+      'an unrecognised state appears mid-print',
+      [
+        { gcode_state: 'PREPARE', subtask_id: '2', subtask_name: 'New part' },
+        { gcode_state: 'SOMETHING_ELSE' },
+      ],
+    ],
+  ])('keeps the new job name when %s', (_case, deltas) => {
+    for (const ended of ['FINISH', 'FAILED', 'IDLE']) {
+      let current = status({
+        msg: 0,
+        gcode_state: ended,
+        subtask_id: '1',
+        subtask_name: 'Old part',
+        mc_percent: 100,
+      }).status
+      for (const delta of [...deltas, { gcode_state: 'RUNNING' }]) {
+        current = status({ msg: 1, ...delta }, current).status
+      }
+
+      expect(current).toMatchObject({
+        state: 'printing',
+        subtaskName: 'New part',
+        progress: null,
+      })
+    }
+  })
+
+  it('drops the finished job name when the next print starts without saying which', () => {
+    const first = status({ msg: 0, gcode_state: 'FINISH', subtask_name: 'Old part' })
+    const unrecognised = status({ msg: 1, gcode_state: 'SOMETHING_ELSE' }, first.status)
+    const next = status({ msg: 1, gcode_state: 'RUNNING' }, unrecognised.status)
+
+    expect(next.status).toMatchObject({ state: 'printing', subtaskName: null })
+  })
+
   it('ignores malformed telemetry and recognises printer disconnect events', () => {
     expect(readBambuReport(Buffer.from('{'), null)).toBeNull()
     expect(

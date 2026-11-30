@@ -177,7 +177,7 @@ export async function observeBambuCloudStatus(
   client.on('message', (topic, payload, packet) => {
     if (topic !== reportTopic || packet.retain) return
     const report = readBambuReport(payload, status)
-    if (!report) return
+    if (!report || report.type === 'heartbeat') return
     if (report.type === 'status') {
       status = report.status
       receivedAt = new Date().toISOString()

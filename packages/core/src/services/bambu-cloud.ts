@@ -6,7 +6,7 @@ import {
 } from '../import/makerworld-network'
 
 export { BambuSignInError, beginBambuSignIn, finishBambuSignIn } from '../import/makerworld-auth'
-export { readBambuReport } from './bambu-status'
+export { isActiveBambuState, readBambuReport } from './bambu-status'
 export type { BambuPrintStatus } from './bambu-status'
 
 export const BAMBU_MQTT_HOST = 'us.mqtt.bambulab.com'

@@ -18,6 +18,8 @@ export interface BambuPrintStatus {
   fileName: string | null
   progress: number | null
   minutesRemaining: number | null
+  /** These details describe a print that is over, so the next start must not inherit them. */
+  jobEnded: boolean
 }
 
 type ReportedFields = {
@@ -35,7 +37,19 @@ const emptyStatus: BambuPrintStatus = {
   fileName: null,
   progress: null,
   minutesRemaining: null,
+  jobEnded: false,
 }
+
+const jobFields = ['jobId', 'subtaskId', 'subtaskName', 'fileName'] as const
+const readKeys = [
+  'gcode_state',
+  'job_id',
+  'subtask_id',
+  'subtask_name',
+  'gcode_file',
+  'mc_percent',
+  'mc_remaining_time',
+]
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -62,14 +76,28 @@ function idField(value: unknown): string | null | undefined {
   if (id && /^[A-Za-z0-9_-]{1,64}$/.test(id)) return id
 }
 
-function isActive(state: PrintState | null): boolean {
+export function isActiveBambuState(state: PrintState | null | undefined): boolean {
   return state === 'preparing' || state === 'printing' || state === 'paused'
 }
 
+function isEndedState(state: PrintState | null | undefined): boolean {
+  return state === 'idle' || state === 'finished' || state === 'failed'
+}
+
+/**
+ * A printer can name its next print while still reporting the last one as over.
+ * A report that states an ended state is describing the print that ended.
+ */
+function announcesNextJob(last: BambuPrintStatus, patch: Partial<BambuPrintStatus>): boolean {
+  if (!last.jobEnded || isEndedState(patch.state)) return false
+  const unnamed = jobFields.every((field) => !last[field])
+  return jobFields.some(
+    (field) => patch[field] && (last[field] ? patch[field] !== last[field] : unnamed),
+  )
+}
+
 function newJob(last: BambuPrintStatus, patch: Partial<BambuPrintStatus>): boolean {
-  if (patch.state && isActive(patch.state) && !isActive(last.state) && last.state !== null) {
-    return true
-  }
+  if (last.jobEnded && isActiveBambuState(patch.state)) return true
   const hasJobId = Boolean(last.jobId && patch.jobId)
   const hasSubtaskId = Boolean(last.subtaskId && patch.subtaskId)
   if (hasJobId || hasSubtaskId) {
@@ -88,7 +116,7 @@ export function readBambuReport(
   last: BambuPrintStatus | null,
 ):
   | { type: 'status'; status: BambuPrintStatus; fields: ReportedFields }
-  | { type: 'online' | 'offline' }
+  | { type: 'online' | 'offline' | 'heartbeat' }
   | null {
   if (payload.length > 256 * 1024) return null
   let report: Record<string, unknown> | null
@@ -125,13 +153,24 @@ export function readBambuReport(
   const minutes = countField(print.mc_remaining_time)
   if (minutes !== undefined) patch.minutesRemaining = minutes
 
-  if (Object.keys(patch).length === 0) return null
+  if (Object.keys(patch).length === 0) {
+    // Temperatures and the like say the printer is there. Unreadable job fields say nothing.
+    const other = print.command === 'push_status' && readKeys.every((key) => !(key in print))
+    return other ? { type: 'heartbeat' } : null
+  }
+  const announced = Boolean(last && announcesNextJob(last, patch))
   const base =
-    full || !last ? emptyStatus : newJob(last, patch) ? { ...emptyStatus, state: last.state } : last
-  const status = { ...base, ...patch }
+    full || !last
+      ? emptyStatus
+      : announced || newJob(last, patch)
+        ? { ...emptyStatus, state: last.state }
+        : last
+  const jobEnded =
+    isEndedState(patch.state) || (!announced && !isActiveBambuState(patch.state) && base.jobEnded)
+  const status = { ...base, ...patch, jobEnded }
   return {
     type: 'status',
-    status: status.state === 'idle' ? { ...emptyStatus, state: 'idle' } : status,
+    status: patch.state === 'idle' ? { ...emptyStatus, state: 'idle', jobEnded } : status,
     fields: {
       state: patch.state !== undefined && patch.state !== 'unknown',
       jobName: Boolean(patch.subtaskName || patch.fileName),

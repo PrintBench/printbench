@@ -6,6 +6,9 @@ import type { BambuDashboardPrinter } from '@pb/core/bambu-monitor'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 
+const REFRESH_MS = 10_000
+const REFRESH_TIMEOUT_MS = 8_000
+
 const statusLabels = {
   waiting: 'Waiting for a report',
   offline: 'Offline',
@@ -37,6 +40,12 @@ export function BambuPrinterStatus({ initial }: { initial: BambuDashboardPrinter
       if (document.visibilityState !== 'visible' || pending) return
       const request = new AbortController()
       pending = request
+      // A request that never settles would stop every later one and leave old progress on screen.
+      let timedOut = false
+      const timeout = window.setTimeout(() => {
+        timedOut = true
+        request.abort()
+      }, REFRESH_TIMEOUT_MS)
       try {
         const response = await fetch('/api/printer-status', {
           cache: 'no-store',
@@ -51,8 +60,9 @@ export function BambuPrinterStatus({ initial }: { initial: BambuDashboardPrinter
         setPrinters(data.printers)
         setUnavailable(false)
       } catch {
-        if (!request.signal.aborted) setUnavailable(true)
+        if (timedOut || !request.signal.aborted) setUnavailable(true)
       } finally {
+        window.clearTimeout(timeout)
         pending = undefined
       }
     }
@@ -60,7 +70,7 @@ export function BambuPrinterStatus({ initial }: { initial: BambuDashboardPrinter
       if (document.visibilityState === 'visible') void refresh()
       else pending?.abort()
     }
-    const interval = window.setInterval(() => void refresh(), 10_000)
+    const interval = window.setInterval(() => void refresh(), REFRESH_MS)
     document.addEventListener('visibilitychange', visibilityChanged)
     return () => {
       pending?.abort()
@@ -99,24 +109,26 @@ export function BambuPrinterStatus({ initial }: { initial: BambuDashboardPrinter
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--color-surface-2)] text-[var(--color-ink-muted)]">
                   <Printer aria-hidden className="size-4" />
                 </span>
-                <div className="min-w-0 flex-1">
-                  <h3 className="break-words text-sm font-medium">{name}</h3>
-                  {model && model !== name && (
-                    <p className="text-xs text-[var(--color-ink-muted)]">{model}</p>
-                  )}
+                {/* In a narrow card the badge moves below, so it cannot squeeze the name. */}
+                <div className="flex min-w-0 flex-1 flex-wrap items-start gap-2">
+                  <div className="min-w-0 flex-[1_1_8rem]">
+                    <h3 className="break-words text-sm font-medium">{name}</h3>
+                    {model && model !== name && (
+                      <p className="text-xs text-[var(--color-ink-muted)]">{model}</p>
+                    )}
+                  </div>
+                  <Badge
+                    tone={
+                      status === 'printing'
+                        ? 'accent'
+                        : status === 'failed' || status === 'sign-in-required'
+                          ? 'danger'
+                          : 'neutral'
+                    }
+                  >
+                    {statusLabels[status]}
+                  </Badge>
                 </div>
-                <Badge
-                  className="shrink-0"
-                  tone={
-                    status === 'printing'
-                      ? 'accent'
-                      : status === 'failed' || status === 'sign-in-required'
-                        ? 'danger'
-                        : 'neutral'
-                  }
-                >
-                  {statusLabels[status]}
-                </Badge>
               </div>
               {showJob && snapshot?.jobName && (
                 <p className="mt-3 break-words text-sm">{snapshot.jobName}</p>

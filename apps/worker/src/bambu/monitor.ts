@@ -2,7 +2,14 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Client as PgClient } from 'pg'
 import type { MqttClient } from 'mqtt'
 import type { Database } from '@pb/db'
-import { readBambuReport, type BambuPrintStatus } from '@pb/core/bambu-cloud'
+import {
+  BAMBU_MQTT_HOST,
+  BAMBU_MQTT_PORT,
+  BambuCloudError,
+  isActiveBambuState,
+  readBambuReport,
+  type BambuPrintStatus,
+} from '@pb/core/bambu-cloud'
 import {
   readBambuWorkerConfig,
   writeBambuWorkerStatus,
@@ -21,11 +28,13 @@ const TICK_MS = 5_000
 const HEARTBEAT_MS = 30_000
 const FIRST_REPORT_WAIT_MS = 15_000
 const SNAPSHOT_INTERVAL_MS = 120_000
+const SNAPSHOT_RETRY_MS = 300_000
+const BASELINE_MAX_AGE_MS = 120_000
 const FIRST_RETRY_MS = 30_000
 const LAST_RETRY_MS = 300_000
 
 type Config = NonNullable<Awaited<ReturnType<typeof readBambuWorkerConfig>>>
-type Printer = Config['printers'][number] & {
+export type Printer = Config['printers'][number] & {
   availability: BambuAvailability
   status: BambuPrintStatus | null
   reportAt: Date | null
@@ -44,22 +53,24 @@ function markConnectionLost(printers: Iterable<Printer>) {
 
 function completeBaseline(status: BambuPrintStatus | null) {
   if (!status?.state) return false
-  if (status.state === 'printing' || status.state === 'paused') {
-    return (
-      status.progress !== null &&
-      status.minutesRemaining !== null &&
-      Boolean(status.subtaskName || status.fileName)
-    )
-  }
-  return true
+  if (!isActiveBambuState(status.state)) return true
+  if (!status.subtaskName && !status.fileName) return false
+  // A print still being prepared has no progress or time remaining to wait for.
+  return (
+    status.state === 'preparing' || (status.progress !== null && status.minutesRemaining !== null)
+  )
 }
 
-function handleReport(printer: Printer, payload: Buffer) {
-  const now = new Date()
+/** Reports usually carry only changes, so missing details have to be asked for. */
+function requestSnapshotSoon(printer: Printer, now: Date) {
+  printer.snapshotDue ??= now.getTime() + FIRST_REPORT_WAIT_MS
+}
+
+export function handleReport(printer: Printer, payload: Buffer, now = new Date()) {
   // A report after a long gap needs a new baseline. A short reconnect can
   // recover immediately from progress-only deltas for the same job.
   const last =
-    printer.reportAt && now.getTime() - printer.reportAt.getTime() < SNAPSHOT_INTERVAL_MS
+    printer.reportAt && now.getTime() - printer.reportAt.getTime() < BASELINE_MAX_AGE_MS
       ? printer.status
       : null
   const report = readBambuReport(payload, last)
@@ -70,11 +81,69 @@ function handleReport(printer: Printer, payload: Buffer) {
     printer.reportAt = now
     printer.availability = report.status.state ? 'online' : 'waiting'
     if (completeBaseline(report.status)) printer.snapshotDue = null
+    else requestSnapshotSoon(printer, now)
+    return
+  }
+  if (report.type === 'heartbeat') {
+    // A paused print can go a long time with nothing but temperatures to report.
+    // That keeps known details current, but cannot restore ones already in doubt.
+    const online = printer.availability === 'online'
+    if (online && (last || !isActiveBambuState(printer.status?.state))) {
+      printer.reportAt = now
+      return
+    }
+    if (online) {
+      printer.status = null
+      printer.availability = 'waiting'
+    }
+    requestSnapshotSoon(printer, now)
     return
   }
   printer.status = null
   printer.availability = report.type === 'offline' ? 'offline' : 'waiting'
   printer.snapshotDue = report.type === 'online' ? now.getTime() + FIRST_REPORT_WAIT_MS : null
+}
+
+/** Whether to ask this printer for a snapshot now. Records the request if so. */
+export function claimSnapshot(
+  printer: Printer,
+  lastSnapshotBySerial: Map<string, number>,
+  now: number,
+): boolean {
+  if (printer.snapshotDue === null || printer.snapshotDue > now) return false
+  const last = lastSnapshotBySerial.get(printer.serial)
+  if (last !== undefined && now - last < SNAPSHOT_INTERVAL_MS) return false
+  // Ask again later unless a complete report arrives first. Either the request
+  // or its answer can be lost.
+  printer.snapshotDue = now + SNAPSHOT_RETRY_MS
+  lastSnapshotBySerial.set(printer.serial, now)
+  return true
+}
+
+function describeProblem(error: unknown): string {
+  if (!(error instanceof Error)) return String(error)
+  // A failed database query quotes itself in full; its cause says what went wrong.
+  const root =
+    !(error instanceof BambuCloudError) && error.cause instanceof Error ? error.cause : error
+  return root.message || ('code' in root ? String(root.code) : root.name)
+}
+
+/** Logs a problem when it starts or changes, not on every retry. */
+function problemLog() {
+  let current: string | undefined
+  return {
+    report(problem: string) {
+      if (problem !== current) console.warn(`[worker] Bambu Cloud: ${problem}`)
+      current = problem
+    },
+    recover(message: string) {
+      if (current !== undefined) console.log(`[worker] Bambu Cloud: ${message}`)
+      current = undefined
+    },
+    reset() {
+      current = undefined
+    },
+  }
 }
 
 async function claimLease(databaseUrl: string, onLost: () => void) {
@@ -114,6 +183,8 @@ export function startBambuMonitor(
   let authBlocked = false
   let lastWrite = 0
   let sequence = 0
+  const connectionLog = problemLog()
+  const updateLog = problemLog()
 
   async function closeClient() {
     const previous = client
@@ -158,13 +229,18 @@ export function startBambuMonitor(
     }
   }
 
-  function scheduleRetry() {
+  function scheduleRetry(problem: string) {
+    connectionLog.report(
+      `${problem} Retrying. The worker needs outbound TLS to ${BAMBU_MQTT_HOST}:${BAMBU_MQTT_PORT}.`,
+    )
     retryAt = Date.now() + backoff + Math.floor(Math.random() * 5_000)
     backoff = Math.min(backoff * 2, LAST_RETRY_MS)
     markConnectionLost(printers.values())
   }
 
-  function requireSignIn() {
+  /** Pass the problem when it is new, to have it logged. */
+  function requireSignIn(problem?: string) {
+    if (problem) connectionLog.report(`${problem} Sign in again under Admin → Printers.`)
     authBlocked = true
     for (const printer of printers.values()) {
       printer.availability = 'sign-in-required'
@@ -192,6 +268,7 @@ export function startBambuMonitor(
       for (const [topic, printer] of topics) {
         if (!granted.has(topic)) {
           printer.availability = 'sign-in-required'
+          printer.snapshotDue = null
           printer.changed = true
           continue
         }
@@ -202,29 +279,23 @@ export function startBambuMonitor(
           printer.snapshotDue = due
       }
       next.once('close', () => {
-        if (client === next) scheduleRetry()
+        if (client === next) scheduleRetry('The MQTT broker connection closed.')
       })
+      connectionLog.recover('connected to the MQTT broker.')
     } catch (error) {
       await closeClient()
       if (signal.aborted) throw error
-      if (error instanceof BambuBrokerAuthError) requireSignIn()
-      else scheduleRetry()
+      if (error instanceof BambuBrokerAuthError) requireSignIn(error.message)
+      else scheduleRetry(describeProblem(error))
     }
   }
 
   async function requestDueSnapshots() {
     if (!client?.connected) return
-    const now = Date.now()
-    for (const [serial, last] of lastSnapshotBySerial) {
-      if (now - last >= SNAPSHOT_INTERVAL_MS) lastSnapshotBySerial.delete(serial)
-    }
     for (const printer of printers.values()) {
       if (signal.aborted || !client.connected) return
-      if (printer.snapshotDue === null || printer.snapshotDue > now) continue
-      if (lastSnapshotBySerial.has(printer.serial)) continue
-      printer.snapshotDue = null
-      lastSnapshotBySerial.set(printer.serial, now)
-      // A failed snapshot can recover via normal reports or a later reconnect.
+      if (!claimSnapshot(printer, lastSnapshotBySerial, Date.now())) continue
+      // A failed request is retried once the printer's next snapshot is due.
       await requestBambuSnapshot(client, printer.serial, String(++sequence)).catch(() => {})
     }
   }
@@ -260,6 +331,7 @@ export function startBambuMonitor(
         generation = config.generation
         printers.clear()
         authBlocked = false
+        connectionLog.reset()
         backoff = FIRST_RETRY_MS
         retryAt = 0
       }
@@ -281,7 +353,7 @@ export function startBambuMonitor(
       if (authBlocked) requireSignIn()
       await flush()
     }
-    if (!config.token && !authBlocked) requireSignIn()
+    if (!config.token && !authBlocked) requireSignIn('The saved sign-in cannot be read.')
     if (config.token && !authBlocked && !client?.connected && Date.now() >= retryAt) {
       await closeClient()
       await openClient(config.token, config.username)
@@ -297,9 +369,13 @@ export function startBambuMonitor(
   const running = (async () => {
     try {
       while (!signal.aborted) {
-        await tick().catch(() => {
-          if (!signal.aborted) console.warn('[worker] could not update Bambu Cloud status')
-        })
+        await tick().then(
+          () => updateLog.recover('status updates have resumed.'),
+          (error: unknown) => {
+            if (!signal.aborted)
+              updateLog.report(`could not update status. ${describeProblem(error)}`)
+          },
+        )
         await delay(TICK_MS, undefined, { signal, ref: false })
       }
     } catch (error) {
