@@ -11,6 +11,7 @@ import {
   type BambuPrintStatus,
 } from '@pb/core/bambu-cloud'
 import { observeBambuCloudStatus } from './cloud-status'
+import { watchBambuPrinter } from './cloud-watch'
 
 const models = new Map([
   ['A1', 'A1'],
@@ -96,13 +97,32 @@ function complete(status: BambuPrintStatus | null) {
   )
 }
 
+/** A whole number of minutes given as --name=N. */
+function minutesOption(name: string, fallback: number): number {
+  const given = process.argv.find((argument) => argument.startsWith(`--${name}=`))
+  if (!given) return fallback
+  const value = given.slice(name.length + 3)
+  if (!/^[1-9]\d{0,2}$/.test(value))
+    throw new BambuCloudError(`--${name} needs a whole number of minutes.`)
+  return Number(value)
+}
+
 async function run(): Promise<void> {
   if (process.argv.includes('--help')) {
     stdout.write(
-      'Run on the PrintBench worker’s network with a Global Bambu account and an active print.\n',
+      [
+        'Run on the PrintBench worker’s network with a Global Bambu account and an active print.',
+        '--watch      Follow one printer to see how it reports while paused, requesting snapshots.',
+        '--minutes=N  How long to watch (default 20). Ctrl+C ends early and still summarises.',
+        '--every=N    Minutes between snapshot requests (default 5).',
+        '',
+      ].join('\n'),
     )
     return
   }
+  const watching = process.argv.includes('--watch')
+  const minutes = minutesOption('minutes', 20)
+  const every = minutesOption('every', 5)
   if (!stdin.isTTY || !stdout.isTTY)
     throw new BambuCloudError('Run this trial in a terminal with an interactive TTY.')
 
@@ -143,7 +163,9 @@ async function run(): Promise<void> {
 
   try {
     stdout.write(
-      'Start a print on an A1, P1 or X1 series printer and leave its status open in Bambu Handy. You’ll compare the numbers after each report.\n',
+      watching
+        ? `Start a print on an A1, P1 or X1 series printer. Close Bambu Studio and Handy and stop any PrintBench worker using this account, so only this check asks for snapshots. When the first snapshot is answered, pause at the printer for at least 10 minutes, then resume. This runs for ${minutes} minutes.\n`
+        : 'Start a print on an A1, P1 or X1 series printer and leave its status open in Bambu Handy. You’ll compare the numbers after each report.\n',
     )
     const email = await ask('Global Bambu account email (hidden) ', true)
     const signIn = await beginBambuSignIn(email, await ask('Bambu password (hidden) ', true))
@@ -177,6 +199,17 @@ async function run(): Promise<void> {
         : undefined
     if (!printer)
       throw new BambuCloudError('Printer selection did not identify exactly one printer.')
+    if (watching) {
+      const account = { token, username: await bambuMqttUsername(token), serial: printer.serial }
+      stdout.write(`Watching ${printer.model}, requesting a snapshot every ${every} minutes.\n`)
+      await watchBambuPrinter(account, {
+        durationMs: minutes * 60_000,
+        snapshotEveryMs: every * 60_000,
+        signal,
+        write: (line) => stdout.write(`${line}\n`),
+      })
+      return
+    }
     const jobName = await ask(
       'Current print name from Handy (use ... for any cut-off text, hidden) ',
       true,

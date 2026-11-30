@@ -68,6 +68,19 @@ describe('following a Bambu print', () => {
     expect(claimSnapshot(target, asked, at(315).getTime())).toBe(true)
   })
 
+  it('leaves five minutes between requests, even when the printer reconnects', () => {
+    const target = printer()
+    const asked = new Map<string, number>()
+    report(target, 0, { msg: 1, mc_percent: 41 })
+    expect(claimSnapshot(target, asked, at(15).getTime())).toBe(true)
+    report(target, 20, printing)
+    const reconnected = JSON.stringify({ event: { event: 'client.connected' } })
+    handleReport(target, Buffer.from(reconnected), at(100))
+
+    expect(claimSnapshot(target, asked, at(314).getTime())).toBe(false)
+    expect(claimSnapshot(target, asked, at(315).getTime())).toBe(true)
+  })
+
   it('asks for a snapshot when only temperatures arrive and nothing is known', () => {
     const target = printer()
     report(target, 0, { msg: 1, nozzle_temper: 25 })

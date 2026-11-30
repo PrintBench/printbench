@@ -27,8 +27,9 @@ import {
 const TICK_MS = 5_000
 const HEARTBEAT_MS = 30_000
 const FIRST_REPORT_WAIT_MS = 15_000
-const SNAPSHOT_INTERVAL_MS = 120_000
-const SNAPSHOT_RETRY_MS = 300_000
+// The least time between snapshot requests to one printer. Asking a P1P more often
+// than this can make it lag: https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md
+const SNAPSHOT_INTERVAL_MS = 300_000
 const BASELINE_MAX_AGE_MS = 120_000
 const FIRST_RETRY_MS = 30_000
 const LAST_RETRY_MS = 300_000
@@ -115,7 +116,7 @@ export function claimSnapshot(
   if (last !== undefined && now - last < SNAPSHOT_INTERVAL_MS) return false
   // Ask again later unless a complete report arrives first. Either the request
   // or its answer can be lost.
-  printer.snapshotDue = now + SNAPSHOT_RETRY_MS
+  printer.snapshotDue = now + SNAPSHOT_INTERVAL_MS
   lastSnapshotBySerial.set(printer.serial, now)
   return true
 }
