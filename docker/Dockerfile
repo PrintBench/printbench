@@ -4,7 +4,7 @@
 # Debian slim rather than Alpine — sharp's prebuilt binaries are glibc-linked,
 # and fighting musl to save a few MB is a false economy.
 
-FROM golang:1.26.11-alpine AS go-toolchain
+FROM golang:1.27.4-alpine AS go-toolchain
 
 FROM node:26-slim AS node-base
 # npm 11.21.3 bundles the patched Undici 6.29.1 used by node-gyp.
