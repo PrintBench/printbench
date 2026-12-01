@@ -1,8 +1,9 @@
 // @covers PRINTER-002
 import { randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDb, schema } from '@pb/db'
+import { installLogCapture } from '../diagnostics/log-capture'
 import { can } from '../policy/policy'
 import {
   disconnectBambuMonitor,
@@ -77,10 +78,19 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
     await db
       .insert(schema.processStatus)
       .values({ source: 'worker', startedAt: seenAt, seenAt, info: {} })
-      .onConflictDoUpdate({ target: schema.processStatus.source, set: { seenAt } })
+      .onConflictDoUpdate({ target: schema.processStatus.source, set: { seenAt, info: {} } })
   }
   const forgetWorker = () =>
     db.delete(schema.processStatus).where(eq(schema.processStatus.source, 'worker'))
+
+  /** Sign-ins are rate limited, and these tests make more than one admin would. */
+  const forgetSignInAttempts = () =>
+    db
+      .delete(schema.verification)
+      .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+  beforeEach(async () => {
+    await forgetSignInAttempts()
+  })
 
   beforeAll(async () => {
     ;({ db, pool } = createDb())
@@ -104,9 +114,7 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       await disconnectBambuMonitor(db, admin)
       await forgetWorker()
       await db.delete(schema.user).where(inArray(schema.user.id, [admin, member]))
-      await db
-        .delete(schema.verification)
-        .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+      await forgetSignInAttempts()
     }
     await pool?.end()
     vi.unstubAllEnvs()
@@ -269,5 +277,92 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       },
     ])
     expect(await status()).toBe('connected')
+  })
+
+  it('says so when a running worker records nothing for a selected printer', async () => {
+    const later = new Date(Date.now() + 100_000)
+    const status = async (now?: Date) => (await readBambuMonitorSettings(db, now)).brokerStatus
+    await disconnectBambuMonitor(db, admin)
+    await startBambuMonitorSignIn(db, admin, 'printer-user@example.test', 'password', {
+      ...provider,
+      beginBambuSignIn: async () => ({ state: 'authenticated', token }),
+    })
+    const id = (await readBambuMonitorSettings(db)).devices[0]!.id
+    await heartbeat()
+    await setBambuPrinterSelection(db, admin, id, true)
+    expect(await status()).toBe('waiting')
+    expect(await status(later)).toBe('not-reporting')
+    await heartbeat(100)
+    expect(await status(later)).toBe('worker-stopped')
+  })
+
+  it('sees at once that a worker has shut down', async () => {
+    await disconnectBambuMonitor(db, admin)
+    await forgetWorker()
+    const capture = installLogCapture({ role: 'worker' })
+    const status = async () => (await readBambuMonitorSettings(db)).brokerStatus
+    await expect.poll(status).toBe('inactive')
+
+    await capture.retire()
+
+    expect(await status()).toBe('worker-stopped')
+  })
+
+  it('keeps a selected printer Bambu stops listing until an admin unticks it', async () => {
+    const listed = (...serials: string[]) => ({
+      ...provider,
+      beginBambuSignIn: async () => ({ state: 'authenticated', token }) as const,
+      listBambuCloudPrinters: async () =>
+        serials.map((value) => ({ serial: value, name: value, model: 'A1 mini', online: true })),
+    })
+    const connect = (...serials: string[]) =>
+      startBambuMonitorSignIn(
+        db,
+        admin,
+        'printer-user@example.test',
+        'password',
+        listed(...serials),
+      )
+    const devices = async () => (await readBambuMonitorSettings(db)).devices
+    await disconnectBambuMonitor(db, admin)
+    await heartbeat()
+    await connect('KEPTPRINTER1', 'OTHERPRINTER', 'SPAREPRINTER')
+    const [kept, other] = await devices()
+    await setBambuPrinterSelection(db, admin, kept!.id, true)
+    await setBambuPrinterSelection(db, admin, other!.id, true)
+
+    // Sold, or unreadable: either way its selection is not Bambu's to remove.
+    await connect('OTHERPRINTER')
+    expect(await devices()).toMatchObject([
+      { name: 'KEPTPRINTER1', selected: true, missing: true },
+      { name: 'OTHERPRINTER', selected: true, missing: false },
+    ])
+
+    // Bambu refuses reports for a printer that has left the account.
+    const [account] = await db.select().from(schema.bambuCloudConnection)
+    const row = { connectionGeneration: account!.generation, snapshot: null, reportAt: null }
+    await writeBambuWorkerStatus(db, account!.generation, [
+      { ...row, printerId: kept!.id, availability: 'sign-in-required', updatedAt: new Date() },
+      { ...row, printerId: other!.id, availability: 'online', updatedAt: new Date() },
+    ])
+    expect(await readBambuMonitorSettings(db)).toMatchObject({
+      signInRequired: false,
+      brokerStatus: 'connected',
+    })
+    expect(await readBambuDashboard(db)).toMatchObject([
+      { name: 'KEPTPRINTER1', availability: 'waiting' },
+      { name: 'OTHERPRINTER', availability: 'online' },
+    ])
+
+    // With no listed printer left to vouch for the sign-in, it is in question.
+    await setBambuPrinterSelection(db, admin, other!.id, false)
+    expect((await readBambuMonitorSettings(db)).signInRequired).toBe(true)
+
+    await connect('KEPTPRINTER1', 'OTHERPRINTER')
+    expect(await devices()).toMatchObject([{ missing: false }, { missing: false }])
+
+    await connect('OTHERPRINTER')
+    await setBambuPrinterSelection(db, admin, kept!.id, false)
+    expect(await devices()).toMatchObject([{ name: 'OTHERPRINTER' }])
   })
 })

@@ -221,7 +221,14 @@ describe('the Bambu Cloud monitor', { tags: ['integration'] }, () => {
     fixtureCreated = true
   })
 
+  /** Sign-ins are rate limited, and these tests make more than one admin would. */
+  const forgetSignInAttempts = () =>
+    db
+      .delete(schema.verification)
+      .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+
   beforeEach(async () => {
+    await forgetSignInAttempts()
     await startBambuMonitorSignIn(db, admin, 'printer-user@example.test', 'password', {
       beginBambuSignIn: async () => ({ state: 'authenticated', token: 'example-fixture-token' }),
       finishBambuSignIn: async () => 'example-fixture-token',
@@ -247,9 +254,7 @@ describe('the Bambu Cloud monitor', { tags: ['integration'] }, () => {
   afterAll(async () => {
     if (fixtureCreated) {
       await db.delete(schema.user).where(eq(schema.user.id, admin))
-      await db
-        .delete(schema.verification)
-        .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+      await forgetSignInAttempts()
     }
     await pool?.end()
     vi.unstubAllEnvs()
@@ -310,6 +315,40 @@ describe('the Bambu Cloud monitor', { tags: ['integration'] }, () => {
       await expect.poll(brokerStatus, patience).toBe('reconnecting')
     },
   )
+
+  it('says at once that it has stopped when it shuts down', async () => {
+    const broker = fakeBroker()
+    const stop = start(broker)
+    await expect.poll(() => broker.attempts.length, patience).toBe(1)
+    await expect.poll(brokerStatus, patience).toBe('waiting')
+    broker.send(first, idle)
+    await expect.poll(brokerStatus, patience).toBe('connected')
+
+    await stop()
+
+    expect(await brokerStatus()).toBe('worker-stopped')
+    expect(await shown()).toEqual(['stale', 'stale'])
+  })
+
+  it('remembers after a restart that a printer was switched off', async () => {
+    const broker = fakeBroker()
+    const stop = start(broker, { firstRetryMs: 60_000 })
+    await expect.poll(() => broker.attempts.length, patience).toBe(1)
+    await expect.poll(brokerStatus, patience).toBe('waiting')
+    broker.send(first, switchedOff)
+    await expect.poll(shown, patience).toEqual(['offline', 'waiting'])
+    // An outage hides the printer's own state, which must survive that too.
+    broker.drop()
+    await expect.poll(brokerStatus, patience).toBe('reconnecting')
+    await stop()
+
+    const restarted = fakeBroker()
+    start(restarted)
+    await expect.poll(() => restarted.attempts.length, patience).toBe(1)
+    await delay(timing.tickMs * 10)
+
+    expect(await shown()).toEqual(['offline', 'waiting'])
+  })
 
   it('keeps saying the broker is unreachable if it loses its lease while waiting', async () => {
     const broker = fakeBroker()

@@ -25,6 +25,7 @@ const brokerLabels = {
   unreachable: 'Broker unreachable',
   reconnecting: 'Connection lost',
   'worker-stopped': 'Worker not responding',
+  'not-reporting': 'Status not updating',
 } as const
 
 const REFRESH_MS = 10_000
@@ -136,7 +137,8 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
               tone={
                 broker?.signInRequired ||
                 broker?.brokerStatus === 'unreachable' ||
-                broker?.brokerStatus === 'worker-stopped'
+                broker?.brokerStatus === 'worker-stopped' ||
+                broker?.brokerStatus === 'not-reporting'
                   ? 'danger'
                   : broker?.brokerStatus === 'connected'
                     ? 'accent'
@@ -199,6 +201,12 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
           <p className="text-sm text-[var(--color-danger)]">
             The background worker isn’t responding, so printer status won’t appear. Check that it is
             running, and look at its log.
+          </p>
+        )}
+        {broker?.brokerStatus === 'not-reporting' && (
+          <p className="text-sm text-[var(--color-danger)]">
+            The background worker is running but isn’t recording printer status. Look in its log for
+            Bambu Cloud messages, and check that it runs the same version as this page.
           </p>
         )}
         {(showForm || !settings.connected) && (
@@ -296,7 +304,7 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
               <ul className="divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
                 {settings.devices.map((printer) => (
                   <li key={printer.id}>
-                    <label className="flex items-center gap-3 px-3 py-2.5 text-sm">
+                    <label className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-sm">
                       <input
                         type="checkbox"
                         checked={printer.selected}
@@ -310,6 +318,11 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
                       {printer.model && printer.model !== printer.name && (
                         <span className="ml-auto text-xs text-[var(--color-ink-muted)]">
                           {printer.model}
+                        </span>
+                      )}
+                      {printer.missing && (
+                        <span className="basis-full pl-7 text-xs text-[var(--color-ink-muted)]">
+                          Not in Bambu’s list at the last sign-in. Untick to remove it.
                         </span>
                       )}
                     </label>

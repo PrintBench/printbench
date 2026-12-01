@@ -197,6 +197,13 @@
       "when": 1796063770382,
       "tag": "0027_bambu_cloud_status",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796139362212,
+      "tag": "0028_fearless_gravity",
+      "breakpoints": true
     }
   ]
 }

@@ -35,8 +35,6 @@ interface Entry {
 
 const FLUSH_MS = 2_000
 const HEARTBEAT_MS = 30_000
-/** A process whose heartbeat is older than this is taken to have stopped. */
-export const ALIVE_WITHIN_MS = 2 * 60_000
 const BATCH = 200
 /** Lines held while the database is unreachable. Oldest are dropped first. */
 const BUFFER_MAX = 2_000
@@ -64,6 +62,8 @@ export interface LogCaptureOptions {
 export interface LogCapture {
   /** Writes whatever is buffered. Call before closing the pool on shutdown. */
   flush: () => Promise<void>
+  /** Stops the heartbeat and marks the process as stopped, for a deliberate shutdown. */
+  retire: () => Promise<void>
 }
 
 /** Splits a formatted console line into its `[scope]` prefix and the rest. */
@@ -176,10 +176,25 @@ export function installLogCapture(options: LogCaptureOptions): LogCapture {
   }
 
   setInterval(() => void flush(), FLUSH_MS).unref()
-  setInterval(() => void heartbeat(), HEARTBEAT_MS).unref()
-  void heartbeat()
+  let beating = heartbeat()
+  const beat = setInterval(() => (beating = heartbeat()), HEARTBEAT_MS)
+  beat.unref()
 
-  const capture: LogCapture = { flush }
+  const retire = async () => {
+    clearInterval(beat)
+    // One already on its way would otherwise erase the mark.
+    await beating
+    try {
+      // Only this process's own heartbeat: another may have taken the row over.
+      await getDb().execute(sql`
+        UPDATE process_status SET info = info || '{"stopped": true}'::jsonb
+        WHERE source = ${options.role} AND started_at = ${startedAt.toISOString()}::timestamptz`)
+    } catch (error) {
+      complain('could not record the shutdown', error)
+    }
+  }
+
+  const capture: LogCapture = { flush, retire }
   globals[INSTALLED] = capture
   return capture
 }

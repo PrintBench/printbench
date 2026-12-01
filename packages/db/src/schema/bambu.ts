@@ -14,6 +14,10 @@ export const bambuCloudPrinters = pgTable('bambu_cloud_printers', {
   name: text('name').notNull(),
   model: text('model'),
   selected: boolean('selected').notNull().default(false),
+  /** When the monitor was last asked to start reporting this printer. */
+  watchedSince: timestamp('watched_since', { withTimezone: true }).notNull().defaultNow(),
+  /** Selected, but absent from the account's latest printer list. */
+  missing: boolean('missing').notNull().default(false),
 })
 
 /** Current telemetry belongs to this run of the worker and is left out of backups. */
@@ -40,5 +44,7 @@ export const bambuCloudStatus = pgTable('bambu_cloud_status', {
     minutesRemaining: number | null
   }>(),
   reportAt: timestamp('report_at', { withTimezone: true }),
+  /** The printer last said it was off, which an outage can hide from `availability`. */
+  offline: boolean('offline').notNull().default(false),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 })

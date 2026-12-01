@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto'
 import { and, asc, eq, gt, inArray, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
-import { ALIVE_WITHIN_MS } from '../diagnostics/log-capture'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
 import { assertCan } from '../policy/policy'
 import {
@@ -14,6 +13,8 @@ import {
 
 export const BAMBU_SIGN_IN_ID = 'printbench:bambu-cloud:sign-in'
 const CONNECTION_ID = 'instance'
+/** Both the worker and its monitor report every 30 seconds, so this is three missed. */
+const WORKER_MISSED_MS = 90_000
 const {
   bambuCloudConnection: connection,
   bambuCloudPrinters: printers,
@@ -53,15 +54,20 @@ export async function storeBambuAccount(
     .from(connection)
     .where(eq(connection.id, CONNECTION_ID))
   if (previous?.username !== mqttUsername) await tx.delete(printers)
-  // An empty list is more likely a fault at Bambu than every printer being unbound,
-  // and deleting on it would lose the admin's selections.
-  else if (devices.length)
-    await tx.delete(printers).where(
-      notInArray(
-        printers.serial,
-        devices.map(({ serial }) => serial),
-      ),
-    )
+  else {
+    // A printer can drop off the list through a fault at Bambu or an entry that
+    // cannot be read, so a selected one is only marked. The admin removes it.
+    const unlisted = devices.length
+      ? notInArray(
+          printers.serial,
+          devices.map(({ serial }) => serial),
+        )
+      : undefined
+    await tx.delete(printers).where(and(eq(printers.selected, false), unlisted))
+    await tx.update(printers).set({ missing: true }).where(unlisted)
+  }
+  const watchedSince = new Date()
+  await tx.update(printers).set({ watchedSince })
 
   if (devices.length) {
     await tx
@@ -71,11 +77,12 @@ export async function storeBambuAccount(
           serial,
           model,
           name: name?.trim() || model || 'Bambu printer',
+          watchedSince,
         })),
       )
       .onConflictDoUpdate({
         target: printers.serial,
-        set: { name: sql`excluded.name`, model: sql`excluded.model` },
+        set: { name: sql`excluded.name`, model: sql`excluded.model`, missing: false },
       })
   }
   const values = { mqttUsername, credentials: encryptSecret(token), generation: randomUUID() }
@@ -108,40 +115,69 @@ export async function setBambuPrinterSelection(
   await db.transaction(async (tx) => {
     await lockBambuSettings(tx)
     await authorizeBambuAdmin(tx, userId)
-    const result = await tx.update(printers).set({ selected }).where(eq(printers.id, id))
-    if (result.rowCount === 0) throw new BambuCloudError('This printer is no longer available.')
-    if (!selected) await tx.delete(statuses).where(eq(statuses.printerId, id))
+    const [printer] = await tx.select().from(printers).where(eq(printers.id, id))
+    if (!printer) throw new BambuCloudError('This printer is no longer available.')
+    if (selected) {
+      if (!printer.selected)
+        await tx
+          .update(printers)
+          .set({ selected, watchedSince: new Date() })
+          .where(eq(printers.id, id))
+      return
+    }
+    // Its status goes with it. One Bambu no longer lists has nothing left to offer.
+    if (printer.missing) await tx.delete(printers).where(eq(printers.id, id))
+    else {
+      await tx.update(printers).set({ selected }).where(eq(printers.id, id))
+      await tx.delete(statuses).where(eq(statuses.printerId, id))
+    }
   })
 }
 
 async function workerSeenRecently(db: Database) {
   // Compared on the database's clock, which also stamped the heartbeat.
-  const alive = sql`now() - make_interval(secs => ${ALIVE_WITHIN_MS / 1_000})`
+  const alive = sql`now() - make_interval(secs => ${WORKER_MISSED_MS / 1_000})`
   const { processStatus } = schema
   const rows = await db
     .select({ source: processStatus.source })
     .from(processStatus)
-    .where(and(eq(processStatus.source, 'worker'), gt(processStatus.seenAt, alive)))
+    .where(
+      and(
+        eq(processStatus.source, 'worker'),
+        gt(processStatus.seenAt, alive),
+        // Set on the way out by a worker that shut down cleanly.
+        sql`${processStatus.info} ->> 'stopped' is null`,
+      ),
+    )
   return rows.length > 0
 }
 
-export async function readBambuMonitorSettings(db: Database) {
+export async function readBambuMonitorSettings(db: Database, now = new Date()) {
   const [account] = await db
     .select({ credentials: connection.credentials })
     .from(connection)
     .where(eq(connection.id, CONNECTION_ID))
-  const devices = await readBambuPrinterStatus(db, new Date(), true)
+  const devices = await readBambuPrinterStatus(db, now, true)
   const selected = devices.filter((device) => device.selected)
-  // What the monitor records says whether it is working. Until it has recorded
-  // anything, only the worker process's own heartbeat can say if it ever will.
+  // What the monitor records says whether it is working. Where it has recorded
+  // nothing, only the worker process's own heartbeat can say if it ever will.
   const recorded = selected.flatMap((device) => device.workerMissed ?? [])
-  const workerStopped = recorded.length ? recorded.includes(true) : !(await workerSeenRecently(db))
+  const overdue = selected.some((device) => device.overdue)
+  const workerStopped =
+    recorded.includes(true) || ((overdue || !recorded.length) && !(await workerSeenRecently(db)))
   const any = (...states: BambuAvailability[]) =>
     selected.some((device) => states.includes(device.availability))
   const brokerStatus:
-    'inactive' | 'waiting' | 'connected' | 'unreachable' | 'reconnecting' | 'worker-stopped' =
-    workerStopped
-      ? 'worker-stopped'
+    | 'inactive'
+    | 'waiting'
+    | 'connected'
+    | 'unreachable'
+    | 'reconnecting'
+    | 'worker-stopped'
+    | 'not-reporting' = workerStopped
+    ? 'worker-stopped'
+    : overdue
+      ? 'not-reporting'
       : !selected.length
         ? 'inactive'
         : any('broker-unreachable')
@@ -156,15 +192,14 @@ export async function readBambuMonitorSettings(db: Database) {
     brokerStatus,
     brokerAddress: `${BAMBU_MQTT_HOST}:${BAMBU_MQTT_PORT}`,
     signInRequired: Boolean(
-      account &&
-      (!decryptSecret(account.credentials) ||
-        selected.some((device) => device.availability === 'sign-in-required')),
+      account && (!decryptSecret(account.credentials) || any('sign-in-required')),
     ),
-    devices: devices.map(({ id, name, model, selected, availability }) => ({
+    devices: devices.map(({ id, name, model, selected, missing, availability }) => ({
       id,
       name,
       model,
       selected,
+      missing,
       availability,
     })),
   }
@@ -175,6 +210,8 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
     .select({
       ...publicPrinter,
       selected: printers.selected,
+      missing: printers.missing,
+      watchedSince: printers.watchedSince,
       hasCredentials: sql<boolean>`${connection.credentials} is not null`,
       availability: statuses.availability,
       snapshot: statuses.snapshot,
@@ -193,12 +230,19 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
     .where(includeUnselected ? undefined : eq(printers.selected, true))
     .orderBy(asc(printers.name), asc(printers.id))
 
+  // Whether Bambu is accepting this account's sign-in for any printer it lists.
+  const accountWorks = rows.some(
+    (row) => row.selected && !row.missing && row.availability !== 'sign-in-required',
+  )
+
   return rows.map(
     ({
       id,
       name,
       model,
       selected,
+      missing,
+      watchedSince,
       hasCredentials,
       availability,
       snapshot,
@@ -210,10 +254,16 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
         snapshot?.state === 'printing' ||
         snapshot?.state === 'paused'
       // Null when the monitor has recorded nothing for this printer yet.
-      const workerMissed = heartbeat ? now.getTime() - heartbeat.getTime() > 90_000 : null
+      const workerMissed = heartbeat ? now.getTime() - heartbeat.getTime() > WORKER_MISSED_MS : null
+      const overdue =
+        selected && !heartbeat && now.getTime() - watchedSince.getTime() > WORKER_MISSED_MS
       const stalePrint = active && now.getTime() - (reportAt?.getTime() ?? 0) > 120_000
       let current = availability ?? 'waiting'
       if (!hasCredentials) current = 'sign-in-required'
+      // Bambu refuses reports for a printer that has left the account, which
+      // signing in again would not change. With no other printer to show that
+      // the sign-in still works, it is left to say sign-in is required.
+      else if (missing && current === 'sign-in-required' && accountWorks) current = 'waiting'
       else if (
         current !== 'sign-in-required' &&
         (workerMissed || (current === 'online' && stalePrint))
@@ -224,6 +274,8 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
         name,
         model,
         selected,
+        missing,
+        overdue,
         availability: current,
         snapshot: current === 'online' ? snapshot : null,
         reportAt: reportAt?.toISOString() ?? null,
@@ -239,6 +291,8 @@ export async function readBambuDashboard(db: Database, now = new Date()) {
     ({
       availability,
       workerMissed: _workerMissed,
+      overdue: _overdue,
+      missing: _missing,
       ...device
     }): BambuDashboardPrinter & { selected: boolean } => ({
       ...device,
@@ -260,9 +314,17 @@ export async function readBambuWorkerConfig(db: Database) {
       username: connection.mqttUsername,
       id: printers.id,
       serial: printers.serial,
+      offline: statuses.offline,
     })
     .from(connection)
     .innerJoin(printers, eq(printers.selected, true))
+    .leftJoin(
+      statuses,
+      and(
+        eq(statuses.printerId, printers.id),
+        eq(statuses.connectionGeneration, connection.generation),
+      ),
+    )
     .where(eq(connection.id, CONNECTION_ID))
     .orderBy(asc(printers.id))
   const account = rows[0]
@@ -271,7 +333,7 @@ export async function readBambuWorkerConfig(db: Database) {
       generation: account.generation,
       token: decryptSecret(account.credentials),
       username: account.username,
-      printers: rows.map(({ id, serial }) => ({ id, serial })),
+      printers: rows.map(({ id, serial, offline }) => ({ id, serial, offline: Boolean(offline) })),
     }
   )
 }
@@ -314,6 +376,7 @@ export async function writeBambuWorkerStatus(
             availability: sql`excluded.availability`,
             snapshot: sql`excluded.snapshot`,
             reportAt: sql`excluded.report_at`,
+            offline: sql`excluded.offline`,
             updatedAt: sql`excluded.updated_at`,
           },
         })

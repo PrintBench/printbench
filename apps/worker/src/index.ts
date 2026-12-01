@@ -301,6 +301,7 @@ async function shutdown(signal: string): Promise<void> {
   try {
     console.log(`[worker] closing ${activeWatchCount()} filesystem watcher(s)`)
     await stopBambu?.()
+    await logs.retire()
     await stopWatching?.()
     await new Promise<void>((resolve) => server.close(() => resolve()))
     await queue.stop()

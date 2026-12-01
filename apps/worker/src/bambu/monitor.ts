@@ -45,8 +45,6 @@ export type Printer = Config['printers'][number] & {
   reportAt: Date | null
   snapshotDue: number | null
   changed: boolean
-  /** The last word from this printer was that it is switched off or cut off. */
-  offline: boolean
 }
 
 /**
@@ -212,7 +210,8 @@ export function startBambuMonitor(
     await previous?.endAsync(true)
   }
 
-  async function flush(force = false) {
+  /** A stopping monitor dates its records as never updated, so no one waits to find out. */
+  async function flush(force = false, stopping = false) {
     if (!generation) return
     const now = new Date()
     const heartbeat = now.getTime() - lastWrite >= HEARTBEAT_MS
@@ -239,7 +238,8 @@ export function startBambuMonitor(
               }
             : null,
           reportAt: printer.reportAt,
-          updatedAt: now,
+          offline: printer.offline,
+          updatedAt: stopping ? new Date(0) : now,
         })),
       )
       if (heartbeat || force) lastWrite = now.getTime()
@@ -385,7 +385,6 @@ export function startBambuMonitor(
             reportAt: null,
             snapshotDue: null,
             changed: true,
-            offline: false,
           })
       }
       markConnectionLost(printers.values(), brokerFailure)
@@ -423,7 +422,7 @@ export function startBambuMonitor(
       await closeClient().catch(() => {})
       if (lease && !leaseLost) {
         markConnectionLost(printers.values())
-        await flush(true).catch(() => {})
+        await flush(true, true).catch(() => {})
       }
       await lease?.end().catch(() => {})
     }
