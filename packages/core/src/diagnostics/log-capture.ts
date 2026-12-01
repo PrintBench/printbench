@@ -35,6 +35,8 @@ interface Entry {
 
 const FLUSH_MS = 2_000
 const HEARTBEAT_MS = 30_000
+/** A process whose heartbeat is older than this is taken to have stopped. */
+export const ALIVE_WITHIN_MS = 2 * 60_000
 const BATCH = 200
 /** Lines held while the database is unreachable. Oldest are dropped first. */
 const BUFFER_MAX = 2_000

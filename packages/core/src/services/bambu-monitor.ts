@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, inArray, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
+import { ALIVE_WITHIN_MS } from '../diagnostics/log-capture'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
 import { assertCan } from '../policy/policy'
 import {
@@ -113,6 +114,17 @@ export async function setBambuPrinterSelection(
   })
 }
 
+async function workerSeenRecently(db: Database) {
+  // Compared on the database's clock, which also stamped the heartbeat.
+  const alive = sql`now() - make_interval(secs => ${ALIVE_WITHIN_MS / 1_000})`
+  const { processStatus } = schema
+  const rows = await db
+    .select({ source: processStatus.source })
+    .from(processStatus)
+    .where(and(eq(processStatus.source, 'worker'), gt(processStatus.seenAt, alive)))
+  return rows.length > 0
+}
+
 export async function readBambuMonitorSettings(db: Database) {
   const [account] = await db
     .select({ credentials: connection.credentials })
@@ -120,14 +132,18 @@ export async function readBambuMonitorSettings(db: Database) {
     .where(eq(connection.id, CONNECTION_ID))
   const devices = await readBambuPrinterStatus(db, new Date(), true)
   const selected = devices.filter((device) => device.selected)
+  // What the monitor records says whether it is working. Until it has recorded
+  // anything, only the worker process's own heartbeat can say if it ever will.
+  const recorded = selected.flatMap((device) => device.workerMissed ?? [])
+  const workerStopped = recorded.length ? recorded.includes(true) : !(await workerSeenRecently(db))
   const any = (...states: BambuAvailability[]) =>
     selected.some((device) => states.includes(device.availability))
   const brokerStatus:
     'inactive' | 'waiting' | 'connected' | 'unreachable' | 'reconnecting' | 'worker-stopped' =
-    !selected.length
-      ? 'inactive'
-      : selected.some((device) => device.workerMissed)
-        ? 'worker-stopped'
+    workerStopped
+      ? 'worker-stopped'
+      : !selected.length
+        ? 'inactive'
         : any('broker-unreachable')
           ? 'unreachable'
           : any('broker-disconnected')
@@ -193,7 +209,8 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
         snapshot?.state === 'preparing' ||
         snapshot?.state === 'printing' ||
         snapshot?.state === 'paused'
-      const workerMissed = Boolean(heartbeat && now.getTime() - heartbeat.getTime() > 90_000)
+      // Null when the monitor has recorded nothing for this printer yet.
+      const workerMissed = heartbeat ? now.getTime() - heartbeat.getTime() > 90_000 : null
       const stalePrint = active && now.getTime() - (reportAt?.getTime() ?? 0) > 120_000
       let current = availability ?? 'waiting'
       if (!hasCredentials) current = 'sign-in-required'

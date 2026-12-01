@@ -40,10 +40,9 @@ type BrokerState = Pick<Settings, 'brokerStatus' | 'signInRequired'>
 function useBrokerState(settings: Settings, paused: boolean): BrokerState | null {
   // Remembers which settings it followed, so newer ones from the server take over.
   const [latest, setLatest] = useState<{ since: Settings; state: BrokerState | null }>()
-  const active = settings.connected && settings.brokerStatus !== 'inactive' && !paused
 
   useEffect(() => {
-    if (!active) return
+    if (paused) return
     let stopped = false
     let pending: AbortController | undefined
     async function refresh() {
@@ -75,7 +74,7 @@ function useBrokerState(settings: Settings, paused: boolean): BrokerState | null
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', visibilityChanged)
     }
-  }, [active, settings])
+  }, [paused, settings])
 
   return latest?.since === settings ? latest.state : settings
 }
@@ -198,8 +197,8 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
         )}
         {broker?.brokerStatus === 'worker-stopped' && (
           <p className="text-sm text-[var(--color-danger)]">
-            The worker has stopped updating printer status. Check that it is running, and look at
-            its log.
+            The background worker isn’t responding, so printer status won’t appear. Check that it is
+            running, and look at its log.
           </p>
         )}
         {(showForm || !settings.connected) && (

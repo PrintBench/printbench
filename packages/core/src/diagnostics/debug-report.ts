@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
 import { getSettings, type Settings } from '../settings/settings-service'
 import { redactSecrets } from './redact'
+import { ALIVE_WITHIN_MS } from './log-capture'
 
 /**
  * A snapshot of the instance, for attaching to a bug report.
@@ -110,8 +111,6 @@ export interface DebugReportOptions {
   /** Collected by the caller: the queue lives in a package core does not depend on. */
   queues?: () => Promise<DebugQueue[]>
 }
-
-const ALIVE_WITHIN_MS = 2 * 60_000
 
 function flag(name: string): string {
   const value = process.env[name]?.trim()

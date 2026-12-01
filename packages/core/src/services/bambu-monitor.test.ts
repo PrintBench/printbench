@@ -71,6 +71,17 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
     ],
   }
 
+  /** Records that the worker process was last seen this long ago. */
+  async function heartbeat(secondsAgo = 0) {
+    const seenAt = new Date(Date.now() - secondsAgo * 1_000)
+    await db
+      .insert(schema.processStatus)
+      .values({ source: 'worker', startedAt: seenAt, seenAt, info: {} })
+      .onConflictDoUpdate({ target: schema.processStatus.source, set: { seenAt } })
+  }
+  const forgetWorker = () =>
+    db.delete(schema.processStatus).where(eq(schema.processStatus.source, 'worker'))
+
   beforeAll(async () => {
     ;({ db, pool } = createDb())
     const configured = await db
@@ -85,11 +96,13 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       { id: member, name: 'Bambu member fixture', email: `${member}@example.test`, role: 'member' },
     ])
     fixturesCreated = true
+    await heartbeat()
   })
 
   afterAll(async () => {
     if (fixturesCreated) {
       await disconnectBambuMonitor(db, admin)
+      await forgetWorker()
       await db.delete(schema.user).where(inArray(schema.user.id, [admin, member]))
       await db
         .delete(schema.verification)
@@ -220,5 +233,41 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       listBambuCloudPrinters: async () => [],
     })
     expect((await readBambuMonitorSettings(db)).devices).toEqual([])
+  })
+
+  it('relies on the worker heartbeat until the monitor has recorded a status', async () => {
+    const status = async () => (await readBambuMonitorSettings(db)).brokerStatus
+    await disconnectBambuMonitor(db, admin)
+    // Before there is an account, so an admin learns this before signing in.
+    await forgetWorker()
+    expect(await status()).toBe('worker-stopped')
+    await heartbeat(300)
+    expect(await status()).toBe('worker-stopped')
+    await heartbeat()
+    expect(await status()).toBe('inactive')
+
+    await startBambuMonitorSignIn(db, admin, 'printer-user@example.test', 'password', {
+      ...provider,
+      beginBambuSignIn: async () => ({ state: 'authenticated', token }),
+    })
+    const id = (await readBambuMonitorSettings(db)).devices[0]!.id
+    await setBambuPrinterSelection(db, admin, id, true)
+    expect(await status()).toBe('waiting')
+    await heartbeat(300)
+    expect(await status()).toBe('worker-stopped')
+
+    // Once the monitor records a status, that says more than the process heartbeat.
+    const [account] = await db.select().from(schema.bambuCloudConnection)
+    await writeBambuWorkerStatus(db, account!.generation, [
+      {
+        printerId: id,
+        connectionGeneration: account!.generation,
+        availability: 'online',
+        snapshot: null,
+        reportAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ])
+    expect(await status()).toBe('connected')
   })
 })
