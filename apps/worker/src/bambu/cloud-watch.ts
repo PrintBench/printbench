@@ -55,6 +55,7 @@ export function createBambuWatch(startedAt: number, write: (line: string) => voi
     reportAt: null,
     snapshotDue: null,
     changed: false,
+    offline: false,
   }
   const phases = new Map<string, Phase>()
   let state = 'unknown'

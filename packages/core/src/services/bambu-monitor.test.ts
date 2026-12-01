@@ -12,6 +12,7 @@ import {
   setBambuPrinterSelection,
   writeBambuWorkerStatus,
 } from './bambu-monitor'
+import { listBambuCloudPrinters } from './bambu-cloud'
 import { startBambuMonitorSignIn, verifyBambuMonitorSignIn } from './bambu-monitor-sign-in'
 
 describe('Bambu status access', () => {
@@ -22,6 +23,30 @@ describe('Bambu status access', () => {
     expect(can({ ...user, role: 'admin' }, 'printhost:view-status')).toBe(true)
     expect(can({ ...user, role: 'member' }, 'printhost:manage')).toBe(false)
     expect(can({ ...user, role: 'admin', banned: true }, 'printhost:view-status')).toBe(false)
+  })
+})
+
+describe('the Bambu printer list', () => {
+  const answering = (devices: unknown[]) => async () => ({
+    status: 200,
+    body: Buffer.from(JSON.stringify({ devices })),
+  })
+
+  it('refuses a list in which no printer can be read', async () => {
+    const unreadable = [{ dev_id: 'not a serial' }, { serial: 'TESTPRINTER01' }]
+
+    await expect(listBambuCloudPrinters('token', answering(unreadable))).rejects.toThrow(
+      /unrecognised printer list/,
+    )
+  })
+
+  it('keeps the printers it can read and accepts an account with none', async () => {
+    const mixed = [{ dev_id: 'not a serial' }, { dev_id: 'TESTPRINTER01' }]
+
+    expect(await listBambuCloudPrinters('token', answering(mixed))).toMatchObject([
+      { serial: 'TESTPRINTER01' },
+    ])
+    expect(await listBambuCloudPrinters('token', answering([]))).toEqual([])
   })
 })
 
@@ -124,16 +149,43 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       reportAt,
       updatedAt: reportAt,
     } as const
+    await writeBambuWorkerStatus(db, account!.generation, [
+      { ...row, availability: 'broker-unreachable', snapshot: null, reportAt: null },
+    ])
+    expect(await readBambuMonitorSettings(db)).toMatchObject({
+      brokerStatus: 'unreachable',
+      signInRequired: false,
+    })
+    expect(settings.brokerStatus).toBe('inactive')
     await writeBambuWorkerStatus(db, randomUUID(), [row])
     expect(await readBambuDashboard(db)).toMatchObject([{ availability: 'waiting' }])
     await writeBambuWorkerStatus(db, account!.generation, [row])
     const dashboard = await readBambuDashboard(db)
     expect(dashboard).toMatchObject([{ availability: 'online', snapshot }])
+    expect((await readBambuMonitorSettings(db)).brokerStatus).toBe('connected')
     expect(JSON.stringify(dashboard)).not.toContain(serial)
     expect(JSON.stringify(dashboard)).not.toContain(token)
     expect(await readBambuDashboard(db, new Date(reportAt.getTime() + 130_000))).toMatchObject([
       { availability: 'stale', snapshot: null },
     ])
+    await writeBambuWorkerStatus(db, account!.generation, [
+      { ...row, availability: 'broker-unreachable' },
+    ])
+    expect(await readBambuDashboard(db)).toMatchObject([{ availability: 'stale', snapshot: null }])
+    await writeBambuWorkerStatus(db, account!.generation, [
+      { ...row, availability: 'broker-disconnected' },
+    ])
+    expect((await readBambuMonitorSettings(db)).brokerStatus).toBe('reconnecting')
+    expect(await readBambuDashboard(db)).toMatchObject([{ availability: 'stale', snapshot: null }])
+    // A worker that has stopped can no longer vouch for what it last recorded.
+    await writeBambuWorkerStatus(db, account!.generation, [
+      {
+        ...row,
+        availability: 'broker-unreachable',
+        updatedAt: new Date(reportAt.getTime() - 100_000),
+      },
+    ])
+    expect((await readBambuMonitorSettings(db)).brokerStatus).toBe('worker-stopped')
     await writeBambuWorkerStatus(db, account!.generation, [
       { ...row, availability: 'sign-in-required' },
     ])
@@ -144,5 +196,29 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
     await disconnectBambuMonitor(db, admin)
     expect(await readBambuDashboard(db)).toEqual([])
     expect(await readBambuWorkerConfig(db)).toBeUndefined()
+  })
+
+  it('keeps printer selections when a reconnect lists none, but not across accounts', async () => {
+    const signedIn = {
+      ...provider,
+      beginBambuSignIn: async () => ({ state: 'authenticated', token }) as const,
+    }
+    const connect = (changes: Partial<typeof signedIn> = {}) =>
+      startBambuMonitorSignIn(db, admin, 'printer-user@example.test', 'password', {
+        ...signedIn,
+        ...changes,
+      })
+    await connect()
+    const id = (await readBambuMonitorSettings(db)).devices[0]!.id
+    await setBambuPrinterSelection(db, admin, id, true)
+
+    await connect({ listBambuCloudPrinters: async () => [] })
+    expect((await readBambuMonitorSettings(db)).devices).toMatchObject([{ id, selected: true }])
+
+    await connect({
+      bambuMqttUsername: async () => 'u_999',
+      listBambuCloudPrinters: async () => [],
+    })
+    expect((await readBambuMonitorSettings(db)).devices).toEqual([])
   })
 })

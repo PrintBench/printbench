@@ -60,8 +60,8 @@ export async function bambuMqttUsername(token: string): Promise<string> {
   return `u_${user.data.uid}`
 }
 
-export async function listBambuCloudPrinters(token: string) {
-  const response = await requestBambuBoundPrinters(token).catch(() => {
+export async function listBambuCloudPrinters(token: string, request = requestBambuBoundPrinters) {
+  const response = await request(token).catch(() => {
     throw new BambuCloudError('Could not reach Bambu’s printer list API.')
   })
   if (response.status !== 200) {
@@ -83,6 +83,11 @@ export async function listBambuCloudPrinters(token: string) {
       model: dev_product_name ?? null,
       online: online ?? null,
     })
+  }
+  // An account with no printers is possible. One whose printers are all unreadable
+  // means Bambu changed the format, and must not pass for an empty account.
+  if (parsed.data.devices.length > 0 && printers.size === 0) {
+    throw new BambuCloudError('Bambu returned an unrecognised printer list.')
   }
   return Array.from(printers, ([serial, info]) => ({ serial, ...info }))
 }

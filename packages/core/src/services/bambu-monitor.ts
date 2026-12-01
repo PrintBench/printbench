@@ -4,7 +4,12 @@ import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
 import { assertCan } from '../policy/policy'
-import { BambuCloudError, type listBambuCloudPrinters } from './bambu-cloud'
+import {
+  BAMBU_MQTT_HOST,
+  BAMBU_MQTT_PORT,
+  BambuCloudError,
+  type listBambuCloudPrinters,
+} from './bambu-cloud'
 
 export const BAMBU_SIGN_IN_ID = 'printbench:bambu-cloud:sign-in'
 const CONNECTION_ID = 'instance'
@@ -22,7 +27,7 @@ export type BambuDashboardPrinter = {
   id: string
   name: string
   model: string | null
-  availability: BambuAvailability
+  availability: Exclude<BambuAvailability, 'broker-unreachable' | 'broker-disconnected'>
   snapshot: BambuSnapshot | null
   reportAt: string | null
 }
@@ -46,8 +51,10 @@ export async function storeBambuAccount(
     .select({ username: connection.mqttUsername })
     .from(connection)
     .where(eq(connection.id, CONNECTION_ID))
-  if (previous?.username !== mqttUsername || devices.length === 0) await tx.delete(printers)
-  else
+  if (previous?.username !== mqttUsername) await tx.delete(printers)
+  // An empty list is more likely a fault at Bambu than every printer being unbound,
+  // and deleting on it would lose the admin's selections.
+  else if (devices.length)
     await tx.delete(printers).where(
       notInArray(
         printers.serial,
@@ -111,13 +118,31 @@ export async function readBambuMonitorSettings(db: Database) {
     .select({ credentials: connection.credentials })
     .from(connection)
     .where(eq(connection.id, CONNECTION_ID))
-  const devices = await readBambuDashboard(db, new Date(), true)
+  const devices = await readBambuPrinterStatus(db, new Date(), true)
+  const selected = devices.filter((device) => device.selected)
+  const any = (...states: BambuAvailability[]) =>
+    selected.some((device) => states.includes(device.availability))
+  const brokerStatus:
+    'inactive' | 'waiting' | 'connected' | 'unreachable' | 'reconnecting' | 'worker-stopped' =
+    !selected.length
+      ? 'inactive'
+      : selected.some((device) => device.workerMissed)
+        ? 'worker-stopped'
+        : any('broker-unreachable')
+          ? 'unreachable'
+          : any('broker-disconnected')
+            ? 'reconnecting'
+            : any('online', 'offline')
+              ? 'connected'
+              : 'waiting'
   return {
     connected: Boolean(account),
+    brokerStatus,
+    brokerAddress: `${BAMBU_MQTT_HOST}:${BAMBU_MQTT_PORT}`,
     signInRequired: Boolean(
       account &&
       (!decryptSecret(account.credentials) ||
-        devices.some((device) => device.selected && device.availability === 'sign-in-required')),
+        selected.some((device) => device.availability === 'sign-in-required')),
     ),
     devices: devices.map(({ id, name, model, selected, availability }) => ({
       id,
@@ -129,11 +154,7 @@ export async function readBambuMonitorSettings(db: Database) {
   }
 }
 
-export async function readBambuDashboard(
-  db: Database,
-  now = new Date(),
-  includeUnselected = false,
-) {
+async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected: boolean) {
   const rows = await db
     .select({
       ...publicPrinter,
@@ -167,18 +188,18 @@ export async function readBambuDashboard(
       snapshot,
       reportAt,
       heartbeat,
-    }): BambuDashboardPrinter & { selected: boolean } => {
+    }) => {
       const active =
         snapshot?.state === 'preparing' ||
         snapshot?.state === 'printing' ||
         snapshot?.state === 'paused'
-      const staleWorker = heartbeat && now.getTime() - heartbeat.getTime() > 90_000
+      const workerMissed = Boolean(heartbeat && now.getTime() - heartbeat.getTime() > 90_000)
       const stalePrint = active && now.getTime() - (reportAt?.getTime() ?? 0) > 120_000
       let current = availability ?? 'waiting'
       if (!hasCredentials) current = 'sign-in-required'
       else if (
         current !== 'sign-in-required' &&
-        (staleWorker || (current === 'online' && stalePrint))
+        (workerMissed || (current === 'online' && stalePrint))
       )
         current = 'stale'
       return {
@@ -189,8 +210,28 @@ export async function readBambuDashboard(
         availability: current,
         snapshot: current === 'online' ? snapshot : null,
         reportAt: reportAt?.toISOString() ?? null,
+        workerMissed,
       }
     },
+  )
+}
+
+export async function readBambuDashboard(db: Database, now = new Date()) {
+  const devices = await readBambuPrinterStatus(db, now, false)
+  return devices.map(
+    ({
+      availability,
+      workerMissed: _workerMissed,
+      ...device
+    }): BambuDashboardPrinter & { selected: boolean } => ({
+      ...device,
+      availability:
+        availability === 'broker-unreachable' || availability === 'broker-disconnected'
+          ? device.reportAt
+            ? 'stale'
+            : 'waiting'
+          : availability,
+    }),
   )
 }
 

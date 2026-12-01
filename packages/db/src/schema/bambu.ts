@@ -23,7 +23,15 @@ export const bambuCloudStatus = pgTable('bambu_cloud_status', {
     .references(() => bambuCloudPrinters.id, { onDelete: 'cascade' }),
   connectionGeneration: uuid('connection_generation').notNull(),
   availability: text('availability', {
-    enum: ['waiting', 'online', 'offline', 'stale', 'sign-in-required'],
+    enum: [
+      'waiting',
+      'online',
+      'offline',
+      'stale',
+      'sign-in-required',
+      'broker-unreachable',
+      'broker-disconnected',
+    ],
   }).notNull(),
   snapshot: jsonb('snapshot').$type<{
     state: 'idle' | 'preparing' | 'printing' | 'paused' | 'finished' | 'failed' | 'unknown'

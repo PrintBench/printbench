@@ -33,20 +33,35 @@ const SNAPSHOT_INTERVAL_MS = 300_000
 const BASELINE_MAX_AGE_MS = 120_000
 const FIRST_RETRY_MS = 30_000
 const LAST_RETRY_MS = 300_000
+// The jitter keeps installations that were cut off together from returning together.
+const TIMING = { tickMs: TICK_MS, firstRetryMs: FIRST_RETRY_MS, retryJitterMs: 5_000 }
 
 type Config = NonNullable<Awaited<ReturnType<typeof readBambuWorkerConfig>>>
+/** Why there is no broker connection, until an attempt to restore it succeeds. */
+type BrokerFailure = Extract<BambuAvailability, 'broker-unreachable' | 'broker-disconnected'>
 export type Printer = Config['printers'][number] & {
   availability: BambuAvailability
   status: BambuPrintStatus | null
   reportAt: Date | null
   snapshotDue: number | null
   changed: boolean
+  /** The last word from this printer was that it is switched off or cut off. */
+  offline: boolean
 }
 
-function markConnectionLost(printers: Iterable<Printer>) {
+/**
+ * What to show for a printer until it is heard from again. One that said it was
+ * offline sends nothing more, so a reconnect must not forget that it did.
+ */
+function unheardAvailability(printer: Printer): BambuAvailability {
+  if (printer.offline) return 'offline'
+  return printer.reportAt ? 'stale' : 'waiting'
+}
+
+function markConnectionLost(printers: Iterable<Printer>, failure?: BrokerFailure) {
   for (const printer of printers) {
     if (printer.availability === 'sign-in-required') continue
-    printer.availability = printer.reportAt ? 'stale' : 'waiting'
+    printer.availability = failure ?? unheardAvailability(printer)
     printer.changed = true
     printer.snapshotDue = null
   }
@@ -77,6 +92,7 @@ export function handleReport(printer: Printer, payload: Buffer, now = new Date()
   const report = readBambuReport(payload, last)
   if (!report) return
   printer.changed = true
+  printer.offline = report.type === 'offline'
   if (report.type === 'status') {
     printer.status = report.status
     printer.reportAt = now
@@ -93,7 +109,8 @@ export function handleReport(printer: Printer, payload: Buffer, now = new Date()
       printer.reportAt = now
       return
     }
-    if (online) {
+    // Temperatures from an offline printer mean it is back.
+    if (online || printer.availability === 'offline') {
       printer.status = null
       printer.availability = 'waiting'
     }
@@ -168,6 +185,7 @@ export function startBambuMonitor(
   db: Database,
   databaseUrl: string,
   connectClient = createBambuClient,
+  timing = TIMING,
 ) {
   const controller = new AbortController()
   const { signal } = controller
@@ -180,8 +198,9 @@ export function startBambuMonitor(
   let leaseLost = false
   let client: MqttClient | undefined
   let retryAt = 0
-  let backoff = FIRST_RETRY_MS
+  let backoff = timing.firstRetryMs
   let authBlocked = false
+  let brokerFailure: BrokerFailure | undefined
   let lastWrite = 0
   let sequence = 0
   const connectionLog = problemLog()
@@ -230,13 +249,16 @@ export function startBambuMonitor(
     }
   }
 
-  function scheduleRetry(problem: string) {
-    connectionLog.report(
-      `${problem} Retrying. The worker needs outbound TLS to ${BAMBU_MQTT_HOST}:${BAMBU_MQTT_PORT}.`,
-    )
-    retryAt = Date.now() + backoff + Math.floor(Math.random() * 5_000)
+  function scheduleRetry(problem: string, failure: BrokerFailure) {
+    const advice =
+      failure === 'broker-unreachable'
+        ? ` The worker needs outbound TLS to ${BAMBU_MQTT_HOST}:${BAMBU_MQTT_PORT}.`
+        : ''
+    connectionLog.report(`${problem} Retrying.${advice}`)
+    retryAt = Date.now() + backoff + Math.floor(Math.random() * timing.retryJitterMs)
     backoff = Math.min(backoff * 2, LAST_RETRY_MS)
-    markConnectionLost(printers.values())
+    brokerFailure = failure
+    markConnectionLost(printers.values(), brokerFailure)
   }
 
   /** Pass the problem when it is new, to have it logged. */
@@ -260,8 +282,10 @@ export function startBambuMonitor(
       if (client !== next || !printer || packet.retain) return
       handleReport(printer, payload)
     })
+    let reached = false
     try {
       await startBambuConnection(next, signal)
+      reached = true
       const granted = await subscribeBambuReports(next, [...topics.keys()], signal)
       if (granted.size === 0)
         throw new BambuBrokerAuthError('Bambu refused the report subscriptions.')
@@ -274,20 +298,32 @@ export function startBambuMonitor(
           continue
         }
         if (
+          printer.availability === 'broker-unreachable' ||
+          printer.availability === 'broker-disconnected'
+        ) {
+          printer.availability = unheardAvailability(printer)
+          printer.changed = true
+        }
+        if (
           printer.availability !== 'offline' &&
           (printer.availability !== 'online' || !completeBaseline(printer.status))
         )
           printer.snapshotDue = due
       }
       next.once('close', () => {
-        if (client === next) scheduleRetry('The MQTT broker connection closed.')
+        if (client === next)
+          scheduleRetry('The MQTT broker connection closed.', 'broker-disconnected')
       })
+      brokerFailure = undefined
       connectionLog.recover('connected to the MQTT broker.')
     } catch (error) {
       await closeClient()
       if (signal.aborted) throw error
       if (error instanceof BambuBrokerAuthError) requireSignIn(error.message)
-      else scheduleRetry(describeProblem(error))
+      else {
+        const failure = reached ? 'broker-disconnected' : 'broker-unreachable'
+        scheduleRetry(describeProblem(error), failure)
+      }
     }
   }
 
@@ -307,7 +343,7 @@ export function startBambuMonitor(
       await lease?.end().catch(() => {})
       lease = undefined
       leaseLost = false
-      markConnectionLost(printers.values())
+      markConnectionLost(printers.values(), brokerFailure)
     }
     const config = await readBambuWorkerConfig(db)
     if (!config) {
@@ -332,8 +368,9 @@ export function startBambuMonitor(
         generation = config.generation
         printers.clear()
         authBlocked = false
+        brokerFailure = undefined
         connectionLog.reset()
-        backoff = FIRST_RETRY_MS
+        backoff = timing.firstRetryMs
         retryAt = 0
       }
       selection = key
@@ -348,9 +385,10 @@ export function startBambuMonitor(
             reportAt: null,
             snapshotDue: null,
             changed: true,
+            offline: false,
           })
       }
-      markConnectionLost(printers.values())
+      markConnectionLost(printers.values(), brokerFailure)
       if (authBlocked) requireSignIn()
       await flush()
     }
@@ -360,7 +398,7 @@ export function startBambuMonitor(
       await openClient(config.token, config.username)
     }
     if (Array.from(printers.values()).some((printer) => printer.availability === 'online')) {
-      backoff = FIRST_RETRY_MS
+      backoff = timing.firstRetryMs
       retryAt = 0
     }
     await requestDueSnapshots()
@@ -377,7 +415,7 @@ export function startBambuMonitor(
               updateLog.report(`could not update status. ${describeProblem(error)}`)
           },
         )
-        await delay(TICK_MS, undefined, { signal, ref: false })
+        await delay(timing.tickMs, undefined, { signal, ref: false })
       }
     } catch (error) {
       if (!signal.aborted) throw error

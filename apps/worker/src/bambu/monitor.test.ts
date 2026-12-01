@@ -1,6 +1,19 @@
 // @covers PRINTER-002
-import { describe, expect, it } from 'vitest'
-import { claimSnapshot, handleReport, type Printer } from './monitor'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { eq, sql } from 'drizzle-orm'
+import type { MqttClient } from 'mqtt'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  disconnectBambuMonitor,
+  readBambuDashboard,
+  readBambuMonitorSettings,
+  setBambuPrinterSelection,
+} from '@pb/core/bambu-monitor'
+import { startBambuMonitorSignIn } from '@pb/core/bambu-monitor-sign-in'
+import { createDb, schema } from '@pb/db'
+import { claimSnapshot, handleReport, startBambuMonitor, type Printer } from './monitor'
 
 const START = Date.parse('2026-01-01T00:00:00Z')
 const at = (seconds: number) => new Date(START + seconds * 1_000)
@@ -14,6 +27,7 @@ function printer(): Printer {
     reportAt: null,
     snapshotDue: null,
     changed: false,
+    offline: false,
   }
 }
 
@@ -99,10 +113,247 @@ describe('following a Bambu print', () => {
     expect(claimSnapshot(target, new Map(), at(615).getTime())).toBe(true)
   })
 
+  it('stops calling a printer offline once it sends temperatures again', () => {
+    const target = printer()
+    const disconnected = JSON.stringify({ event: { event: 'client.disconnected' } })
+    handleReport(target, Buffer.from(disconnected), at(0))
+    report(target, 60, { msg: 1, nozzle_temper: 25 })
+
+    expect(target.availability).toBe('waiting')
+    expect(claimSnapshot(target, new Map(), at(75).getTime())).toBe(true)
+  })
+
   it('asks for the job name when a print starts preparing without one', () => {
     const target = printer()
     report(target, 0, { msg: 0, gcode_state: 'PREPARE' })
 
     expect(claimSnapshot(target, new Map(), at(15).getTime())).toBe(true)
+  })
+})
+
+/** Stands in for Bambu's broker, as far as the monitor can tell. */
+function fakeBroker() {
+  let client: FakeClient | undefined
+  const broker = {
+    reachable: true,
+    refusesSignIn: false,
+    refusesSubscription: false,
+    attempts: [] as number[],
+    connect: () => (client = new FakeClient()) as unknown as MqttClient,
+    send(serial: string, message: object) {
+      const payload = Buffer.from(JSON.stringify(message))
+      client!.emit('message', `device/${serial}/report`, payload, { retain: false })
+    },
+    drop() {
+      client!.connected = false
+      client!.emit('close')
+    },
+  }
+  class FakeClient extends EventEmitter {
+    connected = false
+    constructor() {
+      super()
+      this.on('error', () => {})
+    }
+    connect() {
+      broker.attempts.push(Date.now())
+      queueMicrotask(() => {
+        if (broker.refusesSignIn)
+          return this.emit('error', Object.assign(new Error('refused'), { code: 5 }))
+        if (!broker.reachable)
+          return this.emit('error', Object.assign(new Error('down'), { code: 'ECONNREFUSED' }))
+        this.connected = true
+        this.emit('connect')
+      })
+    }
+    async subscribeAsync(topics: string[]) {
+      if (broker.refusesSubscription) throw new Error('subscription failed')
+      return topics.map((topic) => ({ topic, qos: 0 }))
+    }
+    async publishAsync() {}
+    async endAsync() {
+      this.connected = false
+    }
+  }
+  return broker
+}
+
+describe('the Bambu Cloud monitor', { tags: ['integration'] }, () => {
+  let db: ReturnType<typeof createDb>['db']
+  let pool: ReturnType<typeof createDb>['pool']
+  let fixtureCreated = false
+  let running: (() => Promise<void>)[] = []
+  const admin = randomUUID()
+  const timing = { tickMs: 20, firstRetryMs: 200, retryJitterMs: 0 }
+  const patience = { timeout: 5_000, interval: 20 }
+  const first = 'MONITORTEST01'
+  const second = 'MONITORTEST02'
+  const idle = { print: { command: 'push_status', msg: 0, gcode_state: 'IDLE' } }
+  const switchedOff = { event: { event: 'client.disconnected' } }
+
+  function start(broker: ReturnType<typeof fakeBroker>, changes: Partial<typeof timing> = {}) {
+    const stop = startBambuMonitor(db, process.env.DATABASE_URL!, broker.connect, {
+      ...timing,
+      ...changes,
+    })
+    running.push(stop)
+    return stop
+  }
+  const brokerStatus = async () => (await readBambuMonitorSettings(db)).brokerStatus
+  const shown = async () => (await readBambuDashboard(db)).map(({ availability }) => availability)
+  async function select(index: number, selected: boolean) {
+    const { devices } = await readBambuMonitorSettings(db)
+    await setBambuPrinterSelection(db, admin, devices[index]!.id, selected)
+  }
+
+  beforeAll(async () => {
+    ;({ db, pool } = createDb())
+    const configured = await db
+      .select({ id: schema.bambuCloudConnection.id })
+      .from(schema.bambuCloudConnection)
+      .limit(1)
+    if (configured.length)
+      throw new Error('Use a disposable database without a configured Bambu account.')
+    vi.stubEnv('BETTER_AUTH_SECRET', 'bambu-worker-only-test-secret')
+    await db
+      .insert(schema.user)
+      .values({ id: admin, name: 'Monitor fixture', email: `${admin}@example.test`, role: 'admin' })
+    fixtureCreated = true
+  })
+
+  beforeEach(async () => {
+    await startBambuMonitorSignIn(db, admin, 'printer-user@example.test', 'password', {
+      beginBambuSignIn: async () => ({ state: 'authenticated', token: 'example-fixture-token' }),
+      finishBambuSignIn: async () => 'example-fixture-token',
+      bambuMqttUsername: async () => 'u_372',
+      listBambuCloudPrinters: async () =>
+        [first, second].map((serial, index) => ({
+          serial,
+          name: `Printer ${index + 1}`,
+          model: 'A1 mini',
+          online: true,
+        })),
+    })
+    await select(0, true)
+    await select(1, true)
+  })
+
+  afterEach(async () => {
+    await Promise.all(running.map((stop) => stop()))
+    running = []
+    await disconnectBambuMonitor(db, admin)
+  })
+
+  afterAll(async () => {
+    if (fixtureCreated) {
+      await db.delete(schema.user).where(eq(schema.user.id, admin))
+      await db
+        .delete(schema.verification)
+        .where(eq(schema.verification.identifier, `printbench:makerworld:attempt:${admin}`))
+    }
+    await pool?.end()
+    vi.unstubAllEnvs()
+  })
+
+  it('says the broker is unreachable, retries less often, and recovers', async () => {
+    const broker = fakeBroker()
+    broker.reachable = false
+    start(broker)
+    await expect.poll(brokerStatus, patience).toBe('unreachable')
+    await expect.poll(() => broker.attempts.length, patience).toBeGreaterThanOrEqual(3)
+    const [one, two, three] = broker.attempts as [number, number, number]
+    expect(two - one).toBeGreaterThanOrEqual(timing.firstRetryMs)
+    expect(three - two).toBeGreaterThanOrEqual(timing.firstRetryMs * 2)
+
+    broker.reachable = true
+    await expect.poll(brokerStatus, patience).toBe('waiting')
+    broker.send(first, idle)
+    await expect.poll(shown, patience).toEqual(['online', 'waiting'])
+    expect(await brokerStatus()).toBe('connected')
+  })
+
+  it('keeps a switched-off printer offline through reconnects and outages', async () => {
+    const broker = fakeBroker()
+    start(broker)
+    await expect.poll(() => broker.attempts.length, patience).toBe(1)
+    await expect.poll(brokerStatus, patience).toBe('waiting')
+    broker.send(first, switchedOff)
+    broker.send(second, idle)
+    await expect.poll(shown, patience).toEqual(['offline', 'online'])
+
+    // Changing the selection reconnects.
+    await select(1, false)
+    await expect.poll(() => broker.attempts.length, patience).toBe(2)
+    expect(await shown()).toEqual(['offline'])
+
+    broker.reachable = false
+    broker.drop()
+    await expect.poll(brokerStatus, patience).toBe('unreachable')
+    broker.reachable = true
+    await expect.poll(brokerStatus, patience).not.toBe('unreachable')
+    expect(await shown()).toEqual(['offline'])
+  })
+
+  it.each(['the connection drops', 'the subscription fails'])(
+    'says it is reconnecting, not unreachable, when %s',
+    async (problem) => {
+      const broker = fakeBroker()
+      broker.refusesSubscription = problem === 'the subscription fails'
+      // Long enough to read the state before the next attempt replaces it.
+      start(broker, { firstRetryMs: 60_000 })
+      if (!broker.refusesSubscription) {
+        await expect.poll(() => broker.attempts.length, patience).toBe(1)
+        await expect.poll(brokerStatus, patience).toBe('waiting')
+        broker.drop()
+      }
+
+      await expect.poll(brokerStatus, patience).toBe('reconnecting')
+    },
+  )
+
+  it('keeps saying the broker is unreachable if it loses its lease while waiting', async () => {
+    const broker = fakeBroker()
+    broker.reachable = false
+    start(broker, { firstRetryMs: 60_000 })
+    await expect.poll(brokerStatus, patience).toBe('unreachable')
+    const lease = async () => {
+      const { rows } = await db.execute<{ pid: number }>(
+        sql`select pid from pg_stat_activity where datname = current_database()
+          and pid <> pg_backend_pid() and query like '%printbench:bambu-cloud-worker%'`,
+      )
+      return rows[0]?.pid
+    }
+    const held = (await lease())!
+    expect(held).toBeDefined()
+
+    await db.execute(sql`select pg_terminate_backend(${held})`)
+    await expect.poll(async () => ((await lease()) ?? held) !== held, patience).toBe(true)
+    await delay(timing.tickMs * 10)
+
+    expect(await brokerStatus()).toBe('unreachable')
+    expect(broker.attempts).toHaveLength(1)
+  })
+
+  it('stops retrying when Bambu refuses the saved sign-in', async () => {
+    const broker = fakeBroker()
+    broker.refusesSignIn = true
+    start(broker)
+    await expect.poll(shown, patience).toEqual(['sign-in-required', 'sign-in-required'])
+    await delay(timing.firstRetryMs * 3)
+
+    expect(broker.attempts).toHaveLength(1)
+  })
+
+  it('lets one worker connect at a time and hands over when it stops', async () => {
+    const holder = fakeBroker()
+    const waiting = fakeBroker()
+    const stopHolder = start(holder)
+    await expect.poll(() => holder.attempts.length, patience).toBe(1)
+    start(waiting)
+    await delay(timing.tickMs * 10)
+    expect(waiting.attempts).toHaveLength(0)
+
+    await stopHolder()
+    await expect.poll(() => waiting.attempts.length, patience).toBe(1)
   })
 })

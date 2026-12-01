@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import type { readBambuMonitorSettings } from '@pb/core/bambu-monitor'
 import type { BambuMonitorSignIn } from '@pb/core/bambu-monitor-sign-in'
 import { Badge } from '@/components/ui/badge'
@@ -18,11 +18,74 @@ import {
 type Settings = Awaited<ReturnType<typeof readBambuMonitorSettings>>
 type Challenge = Extract<BambuMonitorSignIn, { state: 'verification' }>
 
+const brokerLabels = {
+  inactive: 'Account saved',
+  waiting: 'Waiting for printer status',
+  connected: 'Broker connected',
+  unreachable: 'Broker unreachable',
+  reconnecting: 'Connection lost',
+  'worker-stopped': 'Worker not responding',
+} as const
+
+const REFRESH_MS = 10_000
+const REFRESH_TIMEOUT_MS = 8_000
+
+type BrokerState = Pick<Settings, 'brokerStatus' | 'signInRequired'>
+
+/**
+ * The connection state, kept current while the page is open, or null if the latest check failed.
+ * It is fetched as JSON because a failed `router.refresh()` reloads the page, which would lose a
+ * half-finished sign-in.
+ */
+function useBrokerState(settings: Settings, paused: boolean): BrokerState | null {
+  // Remembers which settings it followed, so newer ones from the server take over.
+  const [latest, setLatest] = useState<{ since: Settings; state: BrokerState | null }>()
+  const active = settings.connected && settings.brokerStatus !== 'inactive' && !paused
+
+  useEffect(() => {
+    if (!active) return
+    let stopped = false
+    let pending: AbortController | undefined
+    async function refresh() {
+      if (document.visibilityState !== 'visible' || pending) return
+      const request = new AbortController()
+      pending = request
+      const timeout = window.setTimeout(() => request.abort(), REFRESH_TIMEOUT_MS)
+      try {
+        const response = await fetch('/api/admin/bambu-status', {
+          cache: 'no-store',
+          signal: request.signal,
+        })
+        if (!response.ok) throw new Error('Bambu Cloud status unavailable')
+        const state = (await response.json()) as BrokerState
+        if (!stopped) setLatest({ since: settings, state })
+      } catch {
+        if (!stopped) setLatest({ since: settings, state: null })
+      } finally {
+        window.clearTimeout(timeout)
+        pending = undefined
+      }
+    }
+    const interval = window.setInterval(() => void refresh(), REFRESH_MS)
+    const visibilityChanged = () => void refresh()
+    document.addEventListener('visibilitychange', visibilityChanged)
+    return () => {
+      stopped = true
+      pending?.abort()
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+    }
+  }, [active, settings])
+
+  return latest?.since === settings ? latest.state : settings
+}
+
 export function BambuCloudSettings({ settings }: { settings: Settings }) {
   const [showForm, setShowForm] = useState(!settings.connected)
   const [challenge, setChallenge] = useState<Challenge | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  const broker = useBrokerState(settings, pending)
 
   function run(action: () => Promise<{ ok: true } | { ok: false; error: string }>) {
     setError(null)
@@ -69,11 +132,24 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
       <CardContent className="space-y-4">
         {settings.connected && (
           <div className="flex flex-wrap items-center gap-2">
-            {settings.signInRequired ? (
-              <Badge tone="danger">Sign-in required</Badge>
-            ) : (
-              <Badge tone="accent">Account connected</Badge>
-            )}
+            <Badge
+              role="status"
+              tone={
+                broker?.signInRequired ||
+                broker?.brokerStatus === 'unreachable' ||
+                broker?.brokerStatus === 'worker-stopped'
+                  ? 'danger'
+                  : broker?.brokerStatus === 'connected'
+                    ? 'accent'
+                    : 'neutral'
+              }
+            >
+              {!broker
+                ? 'Status unavailable'
+                : broker.signInRequired
+                  ? 'Sign-in required'
+                  : brokerLabels[broker.brokerStatus]}
+            </Badge>
             <Button
               type="button"
               variant="secondary"
@@ -91,7 +167,10 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
               variant="ghost"
               size="sm"
               disabled={pending}
-              onClick={() =>
+              onClick={() => {
+                const warning =
+                  'Disconnect Bambu Cloud? The saved sign-in and your printer selections are removed.'
+                if (!confirm(warning)) return
                 run(async () => {
                   const result = await disconnectBambuCloud()
                   if (result.ok) {
@@ -100,11 +179,28 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
                   }
                   return result
                 })
-              }
+              }}
             >
               Disconnect
             </Button>
           </div>
+        )}
+        {broker?.brokerStatus === 'unreachable' && (
+          <p className="text-sm text-[var(--color-danger)]">
+            The worker is retrying its connection to Bambu Cloud. Check that it can reach{' '}
+            <code>{settings.brokerAddress}</code> over outbound TLS.
+          </p>
+        )}
+        {broker?.brokerStatus === 'reconnecting' && (
+          <p className="text-sm text-[var(--color-ink-muted)]">
+            The worker reached Bambu Cloud but lost the connection, and is retrying.
+          </p>
+        )}
+        {broker?.brokerStatus === 'worker-stopped' && (
+          <p className="text-sm text-[var(--color-danger)]">
+            The worker has stopped updating printer status. Check that it is running, and look at
+            its log.
+          </p>
         )}
         {(showForm || !settings.connected) && (
           <form action={signIn} className="space-y-3" key={challenge?.challengeId ?? 'signin'}>

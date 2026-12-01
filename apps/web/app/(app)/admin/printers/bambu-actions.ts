@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { requireUser } from '@pb/auth'
-import { assertCan, PolicyError } from '@pb/core'
+import { assertCan, PolicyError, SecretUnavailableError } from '@pb/core'
 import { BambuCloudError, BambuSignInError } from '@pb/core/bambu-cloud'
 import { disconnectBambuMonitor, setBambuPrinterSelection } from '@pb/core/bambu-monitor'
 import {
@@ -19,19 +19,35 @@ async function admin() {
   return user
 }
 
+/**
+ * Worded here because most of core's sign-in messages suggest pasting a cookie,
+ * which works for MakerWorld imports but cannot connect printer monitoring.
+ */
+function signInFailure({ code, message }: BambuSignInError): string {
+  switch (code) {
+    case 'invalid':
+      return message
+    case 'rejected':
+      return 'Bambu did not accept the credentials or verification code.'
+    case 'blocked':
+      return 'Bambu sign-in is temporarily paused. Wait five minutes and try again.'
+    case 'unavailable':
+      return 'Bambu could not be reached or is temporarily unavailable. Check the server’s internet connection and try again later.'
+    case 'unsupported':
+      return 'PrintBench cannot complete this sign-in because Bambu asked for a method or sent a reply that it does not support.'
+  }
+}
+
 function failure(error: unknown, fallback: string) {
   if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' } as const
-  if (error instanceof BambuSignInError && error.code === 'blocked') {
-    return {
-      ok: false,
-      error: 'Bambu sign-in is temporarily paused. Wait five minutes and try again.',
-    } as const
+  if (error instanceof BambuSignInError) {
+    return { ok: false, error: signInFailure(error) } as const
   }
   if (error instanceof BambuCloudError) return { ok: false, error: error.message } as const
-  if (error instanceof BambuSignInError && error.code === 'rejected') {
+  if (error instanceof SecretUnavailableError) {
     return {
       ok: false,
-      error: 'Bambu did not accept the credentials or verification code.',
+      error: 'Set BETTER_AUTH_SECRET on the server before connecting Bambu Cloud.',
     } as const
   }
   return { ok: false, error: fallback } as const
