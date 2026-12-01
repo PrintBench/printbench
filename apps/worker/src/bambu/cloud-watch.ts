@@ -17,7 +17,7 @@ import { handleReport, type Printer } from './monitor'
  * the names of report fields, never their values.
  */
 
-/** Home calls an active print stale after this long without a report. */
+/** The Dashboard calls an active print stale after this long without a report. */
 const STALE_AFTER_MS = 120_000
 const REPLY_WITHIN_MS = 60_000
 const FIRST_SNAPSHOT_MS = 15_000
@@ -198,7 +198,7 @@ export function createBambuWatch(startedAt: number, write: (line: string) => voi
         const { longestQuietMs: quiet, longestUnrefreshedMs: unrefreshed } = paused
         const passed = Math.max(quiet, unrefreshed) <= STALE_AFTER_MS
         lines.push(
-          `PAUSED: ${passed ? 'PASS' : 'FAIL'}. Longest quiet spell ${seconds(quiet)}, longest without a refresh ${seconds(unrefreshed)}; Home calls a print stale after ${seconds(STALE_AFTER_MS)}.`,
+          `PAUSED: ${passed ? 'PASS' : 'FAIL'}. Longest quiet spell ${seconds(quiet)}, longest without a refresh ${seconds(unrefreshed)}; the Dashboard calls a print stale after ${seconds(STALE_AFTER_MS)}.`,
         )
       }
       // A request made as the watch ended has not had its chance to be answered.

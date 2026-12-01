@@ -125,7 +125,7 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
           <Badge>Beta</Badge>
         </div>
         <CardDescription>
-          Show live print status on Home using a Global Bambu account.
+          Show live print status on the Dashboard using a Global Bambu account.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -286,7 +286,7 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
               className="max-w-xl"
               aria-describedby="bambu-printer-visibility"
             >
-              <legend className="mb-2 text-sm font-medium">Show on Home</legend>
+              <legend className="mb-2 text-sm font-medium">Show on Dashboard</legend>
               <p
                 className="mb-2 text-xs text-[var(--color-ink-muted)]"
                 id="bambu-printer-visibility"
