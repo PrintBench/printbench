@@ -13,6 +13,8 @@ import {
 import { getDb } from '@pb/db'
 import { audit } from '@/lib/audit'
 
+type SignInStep = 'credentials' | 'code'
+
 async function admin() {
   const user = await requireUser()
   assertCan({ id: user.id, role: user.role, banned: user.banned }, 'printhost:manage')
@@ -23,12 +25,14 @@ async function admin() {
  * Worded here because most of core's sign-in messages suggest pasting a cookie,
  * which works for MakerWorld imports but cannot connect printer monitoring.
  */
-function signInFailure({ code, message }: BambuSignInError): string {
+function signInFailure({ code, message }: BambuSignInError, step: SignInStep): string {
   switch (code) {
     case 'invalid':
       return message
     case 'rejected':
-      return 'Bambu did not accept the credentials or verification code.'
+      return step === 'credentials'
+        ? 'Bambu did not accept the sign-in. Check your Bambu account email and password.'
+        : 'Bambu did not accept that code. Try a fresh code or start sign-in again.'
     case 'blocked':
       return 'Bambu sign-in is temporarily paused. Wait five minutes and try again.'
     case 'unavailable':
@@ -38,10 +42,10 @@ function signInFailure({ code, message }: BambuSignInError): string {
   }
 }
 
-function failure(error: unknown, fallback: string) {
+function failure(error: unknown, fallback: string, step?: SignInStep) {
   if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' } as const
-  if (error instanceof BambuSignInError) {
-    return { ok: false, error: signInFailure(error) } as const
+  if (step && error instanceof BambuSignInError) {
+    return { ok: false, error: signInFailure(error, step) } as const
   }
   if (error instanceof BambuCloudError) return { ok: false, error: error.message } as const
   if (error instanceof SecretUnavailableError) {
@@ -71,7 +75,7 @@ export async function connectBambuCloud(email: string, password: string) {
     }
     return { ok: true, state } as const
   } catch (error) {
-    return failure(error, 'Could not connect to Bambu Cloud.')
+    return failure(error, 'Could not connect to Bambu Cloud.', 'credentials')
   }
 }
 
@@ -86,7 +90,7 @@ export async function verifyBambuCloud(challengeId: string, code: string) {
     refreshPrinters()
     return { ok: true, state } as const
   } catch (error) {
-    return failure(error, 'Could not verify the Bambu Cloud sign-in.')
+    return failure(error, 'Could not verify the Bambu Cloud sign-in.', 'code')
   }
 }
 

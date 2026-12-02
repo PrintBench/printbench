@@ -104,8 +104,8 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
       const result = challenge
         ? await verifyBambuCloud(challenge.challengeId, String(data.get('code') ?? '').trim())
         : await connectBambuCloud(
-            String(data.get('email') ?? ''),
-            String(data.get('password') ?? ''),
+            String(data.get('bambu-email') ?? ''),
+            String(data.get('bambu-password') ?? ''),
           )
       if (result.ok) {
         if (result.state.state === 'verification') setChallenge(result.state)
@@ -232,9 +232,9 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
                 <label className="space-y-1 text-sm font-medium">
                   <span>Bambu account email</span>
                   <Input
-                    name="email"
+                    name="bambu-email"
                     type="email"
-                    autoComplete="username"
+                    autoComplete="off"
                     maxLength={254}
                     required
                     disabled={pending}
@@ -243,9 +243,9 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
                 <label className="space-y-1 text-sm font-medium">
                   <span>Bambu password</span>
                   <Input
-                    name="password"
+                    name="bambu-password"
                     type="password"
-                    autoComplete="current-password"
+                    autoComplete="off"
                     maxLength={1024}
                     required
                     disabled={pending}
@@ -335,9 +335,6 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
               No printers are bound to this Bambu account.
             </p>
           ))}
-        <p className="text-xs text-[var(--color-ink-muted)]">
-          Cloud monitoring verified on A1 mini with firmware 01.09.00.00.
-        </p>
       </CardContent>
     </Card>
   )
