@@ -1,8 +1,17 @@
 import Link from 'next/link'
 import { sql } from 'drizzle-orm'
-import { Boxes, ClipboardList, HardDrive, History, Printer, Wrench } from 'lucide-react'
+import {
+  Boxes,
+  ClipboardList,
+  HardDrive,
+  History,
+  Printer,
+  TriangleAlert,
+  Wrench,
+} from 'lucide-react'
 import {
   can,
+  countEmptySpools,
   listRequests,
   modelFormatSql,
   modelGeometrySql,
@@ -143,7 +152,7 @@ export default async function DashboardPage() {
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [stats, prints, models, latestPrints, queued] = await Promise.all([
+  const [stats, prints, models, latestPrints, queued, emptySpools] = await Promise.all([
     counts(),
     printStats(getDb()),
     recentModels(),
@@ -156,6 +165,7 @@ export default async function DashboardPage() {
     canQueue
       ? listRequests(getDb(), { status: ['requested', 'printing'], limit: 5 })
       : Promise.resolve([]),
+    can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
   ])
 
   return (
@@ -164,6 +174,25 @@ export default async function DashboardPage() {
         title={`Welcome, ${user.name.split(' ')[0]}`}
         description="Your print library at a glance."
       />
+
+      {emptySpools > 0 && (
+        <Card className="mb-6">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <TriangleAlert
+                aria-hidden="true"
+                className="size-4 shrink-0 text-[var(--color-warning)]"
+              />
+              {emptySpools === 1
+                ? '1 filament spool needs attention'
+                : `${NUMBER.format(emptySpools)} filament spools need attention`}
+            </div>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/filaments?stock=empty">Review empty spools</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Models" value={NUMBER.format(stats.models)} icon={Boxes} href="/models" />

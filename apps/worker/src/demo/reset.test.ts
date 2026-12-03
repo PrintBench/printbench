@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import pg from 'pg'
 import {
+  countEmptySpools,
   createStorageAdapter,
   demoUploadsPath,
   getSettings,
@@ -107,6 +108,7 @@ describe('demo reset', { tags: ['integration'] }, () => {
     // Fifteen logged prints, plus the one that marking a queue request done records.
     expect(await count(schema.printRuns)).toBe(16)
     expect(await count(schema.printRequests)).toBe(6)
+    expect(await countEmptySpools(scratch.db)).toBe(0)
 
     // Sidecar metadata came through the scan, not the seed.
     const tagged = await scratch.db.execute<{ n: number }>(
