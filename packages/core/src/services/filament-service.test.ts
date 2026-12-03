@@ -1,10 +1,12 @@
 // @covers FILAMENT-001
+// @bug 7ee3ec9
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import {
   archiveFilament,
   archiveSpool,
+  countEmptySpools,
   createSpool,
   editFilament,
   editSpool,
@@ -222,12 +224,75 @@ describe('filament inventory with Postgres', { tags: ['integration'] }, () => {
     await deletePrint(db, id)
     expect(await balance(b.id)).toBe(1000)
   })
-  it('saves negative balances and accepts a new measurement', async () => {
+  it('rejects an overdraw without saving the print or deducting from its other spool', async () => {
     const a = await add({ remainingG: 10 })
-    await logPrint(db, { modelId: MODEL, filamentUsage: [{ spoolId: a.id, grams: 20 }] })
-    expect(await balance(a.id)).toBe(-10)
-    await measureSpool(db, a.id, 0, 'Empty')
+    const b = await add({ remainingG: 50 })
+    await expect(
+      logPrint(db, {
+        modelId: MODEL,
+        filamentUsage: [
+          { spoolId: b.id, grams: 5 },
+          { spoolId: a.id, grams: 10.01 },
+        ],
+      }),
+    ).rejects.toThrow('only 10 g remaining')
+    expect(await listPrints(db, { modelId: MODEL })).toHaveLength(0)
+    expect(await balance(a.id)).toBe(10)
+    expect(await balance(b.id)).toBe(50)
+
+    const print = await logPrint(db, {
+      modelId: MODEL,
+      filamentUsage: [{ spoolId: a.id, grams: 10 }],
+    })
     expect(await balance(a.id)).toBe(0)
+    await expect(
+      updatePrint(db, print.id, { filamentUsage: [{ spoolId: a.id, grams: 10.01 }] }),
+    ).rejects.toThrow('only 0 g remaining')
+    expect(await balance(a.id)).toBe(0)
+    expect((await getPrintUsage(db, [print.id])).get(print.id)?.[0]?.grams).toBe(10)
+  })
+  it('rejects concurrent ledger debits that together exceed the remaining stock', async () => {
+    const spool = await add({ remainingG: 10 })
+    const debit = () =>
+      pool.query(
+        `INSERT INTO filament_stock_changes (spool_id, amount_g, kind, reason)
+         VALUES ($1, -6, 'correction', 'Fixture correction')`,
+        [spool.id],
+      )
+    const results = await Promise.allSettled([debit(), debit()])
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ constraint: 'filament_stock_balance_nonnegative' }),
+      }),
+    )
+    expect(await balance(spool.id)).toBe(4)
+  })
+  it('shows the remaining grams when concurrent print logging would overdraw a spool', async () => {
+    const spool = await add({ remainingG: 10 })
+    const print = { modelId: MODEL, filamentUsage: [{ spoolId: spool.id, grams: 6 }] }
+    const results = await Promise.allSettled([logPrint(db, print), logPrint(db, print)])
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        status: 'rejected',
+        reason: expect.objectContaining({ message: expect.stringContaining('only 4 g remaining') }),
+      }),
+    )
+    expect(await listPrints(db, { modelId: MODEL })).toHaveLength(1)
+    expect(await balance(spool.id)).toBe(4)
+  })
+  it('counts empty active spools and clears the count after reweighing or archiving', async () => {
+    const before = await countEmptySpools(db)
+    const a = await add({ remainingG: 10 })
+    const b = await add({ remainingG: 0 })
+    const c = await add({ remainingG: 0 })
+    const d = await add({ remainingG: 0 })
+    await logPrint(db, { modelId: MODEL, filamentUsage: [{ spoolId: a.id, grams: 10 }] })
+    expect(await countEmptySpools(db)).toBe(before + 4)
+    await measureSpool(db, b.id, 50, 'Weighed')
+    await archiveSpool(db, c.id, true)
+    await archiveFilament(db, d.filamentId, true)
+    expect(await countEmptySpools(db)).toBe(before + 1)
   })
   it('handles missing prices, explicit costs and a return to automatic cost', async () => {
     const a = await add({ purchaseCost: null })
@@ -324,6 +389,32 @@ describe('filament inventory with Postgres', { tags: ['integration'] }, () => {
     expect(await balance(a.id)).toBe(300)
     await deletePrint(db, run.id)
     expect(await balance(a.id)).toBe(330)
+  })
+  it('restores a legacy negative balance to zero while keeping its history', async () => {
+    const spool = await add({ remainingG: 10 })
+    const all = await exportFilamentInventory(db)
+    const [opening] = all.changes.filter((change) => change.spoolId === spool.id)
+    await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id = ${spool.id}`)
+    await db.execute(sql`DELETE FROM filament_spools WHERE id = ${spool.id}`)
+    await restoreFilamentInventory(db, {
+      filaments: all.filaments.filter((f) => f.id === spool.filamentId),
+      spools: all.spools.filter((s) => s.id === spool.id),
+      changes: [
+        {
+          ...opening!,
+          id: crypto.randomUUID(),
+          amountG: '-16.25',
+          kind: 'consumption',
+          reason: 'Recorded print usage',
+        },
+        opening!,
+      ],
+      usage: [],
+    })
+    expect(await balance(spool.id)).toBe(0)
+    expect((await spoolHistory(db, spool.id)).map((change) => change.amount_g)).toEqual(
+      expect.arrayContaining([10, -16.25, 6.25]),
+    )
   })
   it('keeps catalogue links through edits and backups, and restores older backups', async () => {
     const VARIANT = 'ca7a0000-0000-4000-8000-0000000000aa'

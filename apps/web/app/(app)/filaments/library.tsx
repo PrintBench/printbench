@@ -11,24 +11,20 @@ import { SpoolForm } from './spool-form'
 export function StockIndicator({ spool }: { spool: Spool }) {
   const percent = Math.max(0, Math.min(100, (spool.remainingG / spool.nominalWeightG) * 100))
   const label =
-    spool.remainingG < 0
-      ? 'Needs correction'
-      : spool.remainingG === 0
-        ? 'Empty'
-        : spool.remainingG <= spool.lowStockG
-          ? 'Low stock'
-          : 'In stock'
+    spool.remainingG === 0
+      ? 'Empty'
+      : spool.remainingG <= spool.lowStockG
+        ? 'Low stock'
+        : 'In stock'
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
         <span className="font-medium">{spool.remainingG.toLocaleString()} g remaining</span>
         <span
           className={
-            spool.remainingG < 0
-              ? 'text-[var(--color-danger)]'
-              : spool.remainingG <= spool.lowStockG
-                ? 'text-[var(--color-warning)]'
-                : 'text-[var(--color-ink-muted)]'
+            spool.remainingG <= spool.lowStockG
+              ? 'text-[var(--color-warning)]'
+              : 'text-[var(--color-ink-muted)]'
           }
         >
           {spool.archived ? 'Archived · ' : ''}
@@ -59,6 +55,7 @@ export function FilamentLibrary({
   materials: catalogMaterials = [],
   initialPick = null,
   initialSizeUuid = null,
+  initialStock = 'active',
 }: {
   spools: Spool[]
   filaments: Filament[]
@@ -67,6 +64,7 @@ export function FilamentLibrary({
   /** A catalogue colour to start a new spool from ("Add spool" in the catalogue). */
   initialPick?: CatalogPick | null
   initialSizeUuid?: string | null
+  initialStock?: 'active' | 'empty'
 }) {
   const router = useRouter()
   const [adding, setAdding] = useState(initialPick !== null)
@@ -78,7 +76,7 @@ export function FilamentLibrary({
   const [query, setQuery] = useState('')
   const [material, setMaterial] = useState('')
   const [location, setLocation] = useState('')
-  const [state, setState] = useState('active')
+  const [state, setState] = useState<string>(initialStock)
   const materials = [...new Set(spools.map((s) => s.filament.material))].sort()
   const locations = [...new Set(spools.map((s) => s.location).filter(Boolean))].sort()
   const matches = spools.filter((s) => {
@@ -97,7 +95,7 @@ export function FilamentLibrary({
       (!location || s.location === location) &&
       (state === 'archived' ? s.archived : !s.archived) &&
       (state !== 'low' || s.remainingG <= s.lowStockG) &&
-      (state !== 'empty' || s.remainingG <= 0)
+      (state !== 'empty' || s.remainingG === 0)
     )
   })
   return (
@@ -153,7 +151,7 @@ export function FilamentLibrary({
         <Select aria-label="Filter stock" value={state} onChange={(e) => setState(e.target.value)}>
           <option value="active">Active spools</option>
           <option value="low">Low stock</option>
-          <option value="empty">Empty / needs correction</option>
+          <option value="empty">Empty</option>
           <option value="archived">Archived</option>
         </Select>
       </div>

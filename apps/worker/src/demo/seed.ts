@@ -275,7 +275,7 @@ const SPOOLS = [
       nozzleTempC: 220,
       bedTempC: 60,
     },
-    remaining: 85,
+    remaining: 130,
     cost: 21.0,
     label: 'Shelf B2',
   },

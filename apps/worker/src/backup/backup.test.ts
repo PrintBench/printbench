@@ -180,9 +180,20 @@ describe('backup and restore', { tags: ['integration'] }, () => {
 
   it('restores a backup into an empty database as an exact copy', async () => {
     const source = await seeded(path.join(work, 'managed-a', 'uploads'))
+    await source.query(`
+      WITH filament AS (
+        INSERT INTO filaments (name, material) VALUES ('Backup fixture', 'PLA') RETURNING id
+      ), spool AS (
+        INSERT INTO filament_spools (filament_id) SELECT id FROM filament RETURNING id
+      )
+      INSERT INTO filament_stock_changes (spool_id, amount_g, kind, reason)
+      SELECT spool.id, delta.grams, delta.kind, 'Backup fixture'
+      FROM spool CROSS JOIN (VALUES (50, 'opening'), (-25, 'consumption')) AS delta(grams, kind)
+    `)
     const { file, manifest } = await exportTo(source)
 
     expect(manifest.tables.find((table) => table.name === 'models')?.rows).toBe(1)
+    expect(manifest.tables.find((table) => table.name === 'filament_stock_changes')?.rows).toBe(2)
     for (const excluded of EXCLUDED_TABLES) {
       expect(manifest.tables.some((table) => table.name === excluded)).toBe(false)
     }

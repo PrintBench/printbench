@@ -1,9 +1,10 @@
 'use server'
 
-import { eq } from 'drizzle-orm'
+import { DrizzleQueryError, eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
 import {
+  FilamentValidationError,
   PolicyError,
   PrintValidationError,
   assertCan,
@@ -187,6 +188,7 @@ export async function editPrint(
     revalidatePath(`/models/${publicId}`)
     revalidatePath('/prints')
     revalidatePath('/filaments', 'layout')
+    revalidatePath('/')
     return { ok: true }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not save the change.') }
@@ -415,7 +417,16 @@ async function originFromRequest(): Promise<string | null> {
 }
 
 function describe(error: unknown, fallback: string): string {
-  if (error instanceof PrintValidationError) return error.message
+  if (error instanceof PrintValidationError || error instanceof FilamentValidationError)
+    return error.message
   if (error instanceof PolicyError) return 'Not permitted.'
+  const databaseError = error instanceof DrizzleQueryError ? error.cause : error
+  if (
+    databaseError instanceof Error &&
+    'constraint' in databaseError &&
+    databaseError.constraint === 'filament_stock_balance_nonnegative'
+  ) {
+    return 'A selected spool no longer has enough filament. Check its remaining weight or adjust the filament used.'
+  }
   return fallback
 }
