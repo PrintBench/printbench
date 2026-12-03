@@ -413,6 +413,14 @@
       "source": "admin/printers.md"
     },
     {
+      "id": "PRINTER-002",
+      "title": "I opt in to Bambu Cloud and members can follow the current job on Home",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "admin/printers.md"
+    },
+    {
       "id": "QUEUE-001",
       "title": "I request a print and a member works through the queue",
       "persona": "viewer",
