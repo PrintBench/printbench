@@ -17,6 +17,10 @@
 </p>
 
 <p align="center">
+  <a href="https://discord.gg/6xwqYj4Rh"><img src=".github/assets/discord.svg"></a>
+</p>
+
+<p align="center">
   <img src="screenshots/models.png" alt="The PrintBench model library" width="860">
 </p>
 
