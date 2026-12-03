@@ -5,6 +5,7 @@ import { Printer } from 'lucide-react'
 import type { BambuDashboardPrinter } from '@pb/core/bambu-monitor'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
+import { demoPrinterStatus } from '@/lib/demo-printer-status'
 
 const REFRESH_MS = 10_000
 const REFRESH_TIMEOUT_MS = 8_000
@@ -79,12 +80,38 @@ export function BambuPrinterStatus({ initial }: { initial: BambuDashboardPrinter
     }
   }, [])
 
+  return <PrinterStatus printers={printers} unavailable={unavailable} />
+}
+
+export function DemoPrinterStatus({ initial }: { initial: BambuDashboardPrinter }) {
+  const [printer, setPrinter] = useState(initial)
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setPrinter(demoPrinterStatus()), REFRESH_MS)
+    return () => window.clearInterval(interval)
+  }, [])
+
+  return <PrinterStatus printers={[printer]} simulated />
+}
+
+function PrinterStatus({
+  printers,
+  unavailable = false,
+  simulated = false,
+}: {
+  printers: BambuDashboardPrinter[]
+  unavailable?: boolean
+  simulated?: boolean
+}) {
   if (printers.length === 0) return null
   return (
     <section aria-labelledby="printer-status-heading" className="mb-8">
-      <h2 id="printer-status-heading" className="mb-3 text-sm font-semibold">
-        Printer status
-      </h2>
+      <div className="mb-3 flex items-center gap-2">
+        <h2 id="printer-status-heading" className="text-sm font-semibold">
+          Printer status
+        </h2>
+        {simulated && <Badge>Simulated</Badge>}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {printers.map(({ id, name, model, availability, snapshot, reportAt }) => {
           const status = unavailable

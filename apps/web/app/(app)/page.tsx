@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm'
 import { Boxes, ClipboardList, HardDrive, History, Printer, Wrench } from 'lucide-react'
 import {
   can,
+  isDemoMode,
   listRequests,
   modelFormatSql,
   modelGeometrySql,
@@ -18,7 +19,8 @@ import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import { ModelCard, formatDimensions } from '@/components/model/model-card'
-import { BambuPrinterStatus } from './bambu-printer-status'
+import { demoPrinterStatus } from '@/lib/demo-printer-status'
+import { BambuPrinterStatus, DemoPrinterStatus } from './bambu-printer-status'
 
 export const dynamic = 'force-dynamic'
 
@@ -142,6 +144,7 @@ export default async function DashboardPage() {
 
   const policyUser = { id: user.id, role: user.role ?? 'viewer', banned: user.banned }
   const canManage = can(policyUser, 'library:manage')
+  const demo = isDemoMode()
 
   const canQueue = can(policyUser, 'request:create')
 
@@ -158,7 +161,7 @@ export default async function DashboardPage() {
     canQueue
       ? listRequests(getDb(), { status: ['requested', 'printing'], limit: 5 })
       : Promise.resolve([]),
-    can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : Promise.resolve([]),
+    !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
   ])
 
   return (
@@ -168,7 +171,11 @@ export default async function DashboardPage() {
         description="Your print library at a glance."
       />
 
-      {printers.length > 0 && <BambuPrinterStatus initial={printers} />}
+      {demo ? (
+        <DemoPrinterStatus initial={demoPrinterStatus()} />
+      ) : (
+        printers.length > 0 && <BambuPrinterStatus initial={printers} />
+      )}
 
       <div className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Models" value={NUMBER.format(stats.models)} icon={Boxes} href="/models" />
