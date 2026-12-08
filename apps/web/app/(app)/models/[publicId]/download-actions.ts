@@ -1,15 +1,11 @@
 'use server'
 
-import { createHmac } from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { PolicyError, assertCan } from '@pb/core'
+import { PolicyError, assertCan, modelArchiveLink } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
 
 type Result = { ok: true; url: string } | { ok: false; error: string }
-
-/** Long enough to start a large download, short enough that a leaked URL dies. */
-const TOKEN_TTL_MS = 10 * 60 * 1000
 
 /**
  * Mints a signed link to the worker's ZIP endpoint.
@@ -40,15 +36,7 @@ export async function createModelDownloadLink(publicId: string): Promise<Result>
     const model = rows[0]
     if (!model) return { ok: false, error: 'That model no longer exists.' }
 
-    const expires = Date.now() + TOKEN_TTL_MS
-    const token = createHmac('sha256', secret).update(`${model.id}:${expires}`).digest('hex')
-
-    // Relative: nginx routes /api/download/ to the worker in production, and the
-    // dev proxy does the same, so the browser never needs to know the port.
-    return {
-      ok: true,
-      url: `/api/download/model?model=${model.id}&expires=${expires}&token=${token}`,
-    }
+    return { ok: true, url: modelArchiveLink(secret, model.id) }
   } catch (error) {
     if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
     return { ok: false, error: 'Could not prepare the download.' }

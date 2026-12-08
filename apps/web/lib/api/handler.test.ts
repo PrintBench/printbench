@@ -8,6 +8,7 @@ import { ApiTokenError, createApiToken } from '@pb/auth/api-tokens'
 import { getDb, schema } from '@pb/db'
 import { GET as me } from '@/app/api/v1/me/route'
 import { DELETE as revoke } from '@/app/api/v1/me/tokens/[id]/route'
+import { GET as library } from '@/app/api/v1/libraries/[id]/route'
 import { apiRoute } from './handler'
 
 /*
@@ -169,5 +170,27 @@ describe('API tokens', { tags: ['integration'] }, () => {
       await expect(mint(member, 'member', ['settings:read'])).rejects.toThrow(ApiTokenError)
       await expect(mint(member, 'member', ['no:such-scope'])).rejects.toThrow(ApiTokenError)
     })
+  })
+  it('shows where a library lives only to an admin whose token may change libraries', async () => {
+    const libraryId = randomUUID()
+    await getDb()
+      .insert(schema.libraries)
+      .values({ id: libraryId, name: 'Hidden path ' + libraryId, path: '/srv/private/prints' })
+    try {
+      const read = async (userId: string, role: string, scopes: string[]) => {
+        const { token } = await mint(userId, role, scopes)
+        const response = await call(library, token, { id: libraryId })
+        expect(response.status).toBe(200)
+        return JSON.stringify(await response.json())
+      }
+      // The admin role alone is not enough: a read-only token can be handed to a dashboard.
+      expect(await read(member, 'member', ['library:read'])).not.toContain('/srv/private')
+      expect(await read(admin, 'admin', ['library:read'])).not.toContain('/srv/private')
+      expect(await read(admin, 'admin', ['library:read', 'library:write'])).toContain(
+        '"path":"/srv/private/prints"',
+      )
+    } finally {
+      await getDb().delete(schema.libraries).where(eq(schema.libraries.id, libraryId))
+    }
   })
 })

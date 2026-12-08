@@ -685,6 +685,39 @@ _Status 2026-12-08: done on branch `feat/api-phase1-foundations`. Notes:_
 Libraries, models, files (redirects), creators, collections, tags, search, likes (read), queue, prints,
 filaments, spools, filament catalogue, printers.
 
+_Status 2026-12-08: done on branch `feat/api-phase2-reads` (stacked on phase 1). 29 read routes. Where it
+differs from §5 and §7:_
+
+- _**Page size:** the maximum is 100, not 200. The core list queries already cap at 200 and each page
+  asks for one row more than it returns, so 200 would hide the last page. `/system/info` reports the
+  limit._
+- _**Cursors:**_
+  - _Models, prints and likes use keyset cursors on their sort order with the id as tie-breaker.
+    Timestamps are compared at millisecond precision, because Postgres keeps microseconds and a cursor
+    cannot._
+  - _Creators, collections, tags, filaments, printers and libraries are paged by (name, id) in memory._
+  - _Search, the filament catalogue and the queue use position cursors, because their order is rank or
+    urgency and shifts anyway. They are still opaque, so they can move to keysets later._
+- _**Search:** type-ahead is its own route, `/search/quick`, not `?mode=quick`, because its response
+  has a different shape._
+- _**Files:**_
+  - _`/files/{id}/content` and `/models/{publicId}/archive` answer 302 with a 10-minute signed link.
+    A redirect to the session-authenticated routes would have failed for token clients._
+  - _`/files/{id}/thumbnail` serves the image itself, through the helper the UI route now shares._
+  - _The links are minted in core (`download-links.ts`) for both the UI and the API._
+- _**Library configuration** (path, bucket, schedule, last scan) needs an admin and a token holding
+  `library:write`, so a read-only token handed to a dashboard never shows filesystem paths._
+- _**Moved to Phase 3:** `GET /libraries/{id}/scans`, `GET /scans/{id}` and the printer `?probe=true`
+  check. They belong with the writes that start a scan or a send._
+- _**Not done:** the `/models` filters `liked`, `printed` and `updatedSince`. Use `/me/likes` and
+  `/search?neverPrinted=true` instead._
+- _**Tests:**_
+  - _A secrets whitelist over every response schema, in `contracts.test.ts`._
+  - _Library configuration visibility, in `handler.test.ts` (API-002)._
+  - _`lib/api/pagination.test.ts`, a new module contract `api/pagination`. It walks each keyset list one
+    row at a time, including rows a microsecond apart and a model inserted mid-walk. It fails without
+    the millisecond truncation._
+
 ### Phase 3: write endpoints
 
 Libraries (create/edit/remove/scan), model edit/delete, uploads (tus tickets + status tracking), imports,

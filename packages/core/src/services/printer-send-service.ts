@@ -28,6 +28,22 @@ export async function listPrinterChoices(db: Database): Promise<{ id: string; na
     .orderBy(schema.printHosts.name)
 }
 
+/**
+ * Printers as anyone who can browse may see them: never the address or the
+ * credentials, which stay with the admin who added the printer.
+ */
+export async function listPrinterSummaries(db: Database) {
+  return db
+    .select({
+      id: schema.printHosts.id,
+      name: schema.printHosts.name,
+      protocol: schema.printHosts.protocol,
+      lastSeenOk: schema.printHosts.lastSeenOk,
+    })
+    .from(schema.printHosts)
+    .orderBy(schema.printHosts.name)
+}
+
 export type PrinterSendResult =
   /** Refused before anything was sent: nothing reached the printer. */
   | { attempted: false; error: string }

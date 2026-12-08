@@ -1,6 +1,7 @@
 {
   "contracts": [
     "api/contracts",
+    "api/pagination",
     "clipper/client",
     "core/delivery",
     "core/demo",

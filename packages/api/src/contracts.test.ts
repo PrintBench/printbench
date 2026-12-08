@@ -81,6 +81,24 @@ describe('OpenAPI document', () => {
     for (const [, name] of refs) expect(document.components.schemas).toHaveProperty(name!)
   })
 
+  it('never describes a secret, an address or a credential in a response', () => {
+    // Printers are listed to everyone who browses; their endpoints and keys must stay with the admin.
+    const forbidden = /hash|password|secret|credential|cookie|apikey|endpoint|ip$/i
+    const names = new Set<string>()
+    const collect = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(collect)
+      if (!node || typeof node !== 'object') return
+      const properties = (node as { properties?: Record<string, unknown> }).properties
+      for (const name of Object.keys(properties ?? {})) names.add(name)
+      Object.values(node).forEach(collect)
+    }
+    collect(document.components.schemas)
+    for (const path of Object.values(document.paths)) {
+      for (const operation of Object.values(path)) collect(operation.responses)
+    }
+    expect([...names].filter((name) => forbidden.test(name))).toEqual([])
+  })
+
   it('never tells clients that objects are closed', () => {
     expect(JSON.stringify(document)).not.toContain('"additionalProperties":false')
   })

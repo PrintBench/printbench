@@ -416,17 +416,25 @@ export async function deletePrint(db: Database, printId: string, actorId?: strin
 export async function listPrints(
   db: Database,
   options: {
+    /** One print by id; the API's single-print lookup. */
+    id?: string
     modelId?: string
     /** Empty or absent means every outcome. */
     status?: PrintStatus[]
     limit?: number
     offset?: number
+    /** Keyset for the API: continue after this print, in the same order. */
+    after?: { sortAt: Date; createdAt: Date; id: string }
   } = {},
 ): Promise<PrintRun[]> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200)
 
   const conditions = [
+    options.id ? sql`p.id = ${options.id}` : null,
     options.modelId ? sql`p.model_id = ${options.modelId}` : null,
+    options.after
+      ? sql`(date_trunc('milliseconds', coalesce(p.started_at, p.created_at)), date_trunc('milliseconds', p.created_at), p.id) < (${options.after.sortAt.toISOString()}::timestamptz, ${options.after.createdAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
+      : null,
     /*
      * sql.param() rather than a bare array: Drizzle spreads a plain array into
      * separate placeholders, which turns `= ANY($1)` into `= ANY($1,$2)` and
@@ -490,7 +498,10 @@ export async function listPrints(
     LEFT JOIN "user" u ON u.id = p.user_id
     ${where}
     -- Newest first, falling back to created_at for a print with no start time.
-    ORDER BY coalesce(p.started_at, p.created_at) DESC, p.created_at DESC
+    -- Milliseconds, because a cursor carries a JS Date and Postgres keeps
+    -- microseconds; the id breaks ties, so a cursor has one place to resume.
+    ORDER BY date_trunc('milliseconds', coalesce(p.started_at, p.created_at)) DESC,
+             date_trunc('milliseconds', p.created_at) DESC, p.id DESC
     LIMIT ${limit} OFFSET ${Math.max(options.offset ?? 0, 0)}
   `)
 

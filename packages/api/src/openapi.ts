@@ -78,7 +78,18 @@ export function buildOpenApiDocument(
             description: 'Success',
             content: { 'application/json': { schema: convert(contract.response, 'output') } },
           }
-        : { description: 'Success, no content' },
+        : contract.binary
+          ? {
+              description: 'The bytes.',
+              content: { [contract.binary]: { schema: { type: 'string', format: 'binary' } } },
+            }
+          : status === '302'
+            ? {
+                description:
+                  'Redirect to the bytes. The link is signed and expires in minutes: follow it now, do not store it. It needs no Authorization header.',
+                headers: { Location: { schema: { type: 'string' } } },
+              }
+            : { description: 'Success, no content' },
     }
     for (const code of errorStatuses(contract)) {
       responses[code] = {

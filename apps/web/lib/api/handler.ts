@@ -210,6 +210,10 @@ export function apiRoute<C extends RouteContract>(
       }
 
       const status = successStatus(contract)
+      if (contract.binary || status === 302) {
+        // These routes answer with their own Response; anything else is a bug in the route.
+        throw new Error(`${contract.id} must return a Response`)
+      }
       if (!contract.response || status === 204) return new Response(null, { status: 204, headers })
       const output = contract.response.safeParse(result)
       if (!output.success) {

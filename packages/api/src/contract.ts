@@ -41,10 +41,12 @@ export interface RouteContract<
   params?: Params
   query?: Query
   body?: Body
-  /** Absent for 204 responses. */
+  /** Absent for 204 responses, redirects and binary bodies. */
   response?: Response
   /** Success status. Defaults to 200, or 204 without a response schema. */
-  status?: 200 | 201 | 202 | 204
+  status?: 200 | 201 | 202 | 204 | 302
+  /** The media type of a binary success body, such as `image/webp`. The handler returns a Response. */
+  binary?: string
   /** Write an audit event for a successful call. Mutating routes should. */
   audited?: boolean
 }
@@ -70,5 +72,15 @@ export type ContractResult<C> = C extends { response: infer S extends z.ZodType 
   : void
 
 export function successStatus(contract: RouteContract): number {
-  return contract.status ?? (contract.response ? 200 : 204)
+  return contract.status ?? (contract.response || contract.binary ? 200 : 204)
+}
+
+/**
+ * The values of a union type as a tuple for z.enum, refusing to compile if one
+ * is missing. Keeps response enums in step with the domain types they mirror.
+ */
+export function allOf<T extends string>() {
+  return <const V extends readonly [T, ...T[]]>(
+    values: V & ([Exclude<T, V[number]>] extends [never] ? unknown : 'missing a value'),
+  ): V => values
 }
