@@ -479,6 +479,15 @@
       "source": "guide/filaments.md"
     },
     {
+      "id": "BUG-7ee3ec9",
+      "title": "Logging more filament than a spool holds could make its stock negative",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "7ee3ec9",
+      "bug": "7ee3ec9"
+    },
+    {
       "id": "SETTINGS-001",
       "title": "I change instance settings and unsafe values are refused",
       "persona": "admin",
