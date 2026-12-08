@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { eq, inArray, sql } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   createWebhook,
   emitEvent,
@@ -52,6 +52,8 @@ async function deliveriesFor(webhookId: string) {
 
 describe('webhook delivery', { tags: ['integration'] }, () => {
   beforeAll(async () => {
+    // Webhook secrets are stored encrypted; CI has no .env to supply the key.
+    vi.stubEnv('BETTER_AUTH_SECRET', 'webhook-sender-integration-test-secret')
     const db = getDb()
     await db.insert(schema.user).values({
       id: user,
@@ -84,6 +86,7 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
   afterAll(async () => {
     const db = getDb()
     await new Promise((resolve) => server.close(resolve))
+    vi.unstubAllEnvs()
     if (webhookIds.length)
       await db.delete(schema.webhooks).where(inArray(schema.webhooks.id, webhookIds))
     await db.execute(sql`DELETE FROM domain_events WHERE data->>'modelId' = ${model}`)
