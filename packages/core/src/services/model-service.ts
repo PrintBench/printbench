@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { Database } from '@pb/db'
+import { emitEvent, modelHref } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { slugify } from '../library/paths'
 import { refreshModelSearchVectors } from '../search/refresh'
@@ -252,6 +253,13 @@ export async function updateModel(
   // Rebuilt in the same operation: a renamed model that is not findable by its
   // new name until some later sweep is worse than a slightly slower save.
   await refreshModelSearchVectors(db, [modelId])
+  await emitEvent(db, 'model.updated', {
+    id: modelId,
+    publicId: row.model.publicId,
+    href: modelHref(row.model.publicId),
+    name: updates.name ?? row.model.name,
+    libraryId: row.model.libraryId,
+  })
 
   // A surrounding transaction must commit before an external filesystem write.
   const sidecarWritten = options.deferSidecar ? false : await syncSidecar(db, modelId)

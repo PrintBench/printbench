@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { Database } from '@pb/db'
 import { slugify } from '../library/paths'
@@ -85,7 +85,16 @@ export async function listCreators(db: Database): Promise<CreatorSummary[]> {
   return rows.rows.map(toCreator)
 }
 
-export async function creatorBySlug(db: Database, slug: string): Promise<CreatorSummary | null> {
+export function creatorBySlug(db: Database, slug: string): Promise<CreatorSummary | null> {
+  return findCreator(db, sql`c.slug = ${slug}`)
+}
+
+/** By id, for the API: a slug changes when a creator is renamed. */
+export function creatorById(db: Database, id: string): Promise<CreatorSummary | null> {
+  return findCreator(db, sql`c.id = ${id}`)
+}
+
+async function findCreator(db: Database, where: SQL): Promise<CreatorSummary | null> {
   const rows = await db.execute<{
     id: string
     name: string
@@ -104,7 +113,7 @@ export async function creatorBySlug(db: Database, slug: string): Promise<Creator
              WHERE m.creator_id = c.id AND m.missing_at IS NULL
                AND m.is_package) AS package_count,
            NULL::uuid AS preview_file_id
-    FROM creators c WHERE c.slug = ${slug} LIMIT 1`)
+    FROM creators c WHERE ${where} LIMIT 1`)
 
   const row = rows.rows[0]
   return row ? toCreator(row) : null
@@ -310,10 +319,16 @@ export async function listCollections(db: Database): Promise<CollectionSummary[]
   return rows.rows.map(toCollection)
 }
 
-export async function collectionBySlug(
-  db: Database,
-  slug: string,
-): Promise<CollectionSummary | null> {
+export function collectionBySlug(db: Database, slug: string): Promise<CollectionSummary | null> {
+  return findCollection(db, sql`c.slug = ${slug}`)
+}
+
+/** By id, for the API: a slug changes when a collection is renamed. */
+export function collectionById(db: Database, id: string): Promise<CollectionSummary | null> {
+  return findCollection(db, sql`c.id = ${id}`)
+}
+
+async function findCollection(db: Database, where: SQL): Promise<CollectionSummary | null> {
   const rows = await db.execute<{
     id: string
     name: string
@@ -329,7 +344,7 @@ export async function collectionBySlug(
               JOIN models m ON m.id = cm.model_id
              WHERE cm.collection_id = c.id AND m.missing_at IS NULL) AS model_count,
            NULL::uuid AS preview_file_id
-    FROM collections c WHERE c.slug = ${slug} LIMIT 1`)
+    FROM collections c WHERE ${where} LIMIT 1`)
 
   const row = rows.rows[0]
   return row ? toCollection(row) : null

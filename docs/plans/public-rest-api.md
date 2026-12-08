@@ -665,29 +665,262 @@ Server actions and the API must share code, and `CLAUDE.md` forbids domain rules
 limiting, audit, redaction; `proxy.ts` exemption; Settings → API tokens UI; `/me`, `/me/tokens`,
 `/system/info`, `/openapi.json`; contract and matrix tests.
 
+_Status 2026-12-08: done on branch `feat/api-phase1-foundations`. Notes:_
+
+- _No `proxy.ts` exemption was needed: apps/web has no proxy, and `/api/v1` routes authenticate
+  themselves through `apiRoute`._
+- _Clipper tokens are rows in `api_tokens` (scopes `library:read` + `model:upload`). They keep the
+  `pb_clip_` prefix because the released extension checks for it. Migrations 0027–0029 create the
+  table, copy the old rows across and drop `clipper_tokens`. A suspended owner still gets 403 on the
+  clipper routes, as before. On `/api/v1` they get 401, the same answer as an unknown token._
+- _Tests: `packages/api/src/contracts.test.ts` (scope × role × contract matrix, OpenAPI shape),
+  `apps/web/lib/api/routes.test.ts` (every contract has a route file bound through `apiRoute`, and
+  vice versa), `apps/web/lib/api/handler.test.ts` (token lifecycle and enforcement against
+  Postgres). New catalogue entries: API-001, API-002 and the contract `api/contracts`. Editing the
+  catalogue needs the maintainer's `test-policy` label._
+- _CORS is not handled yet; add it when a browser-based client needs it._
+
 ### Phase 2: read endpoints
 
 Libraries, models, files (redirects), creators, collections, tags, search, likes (read), queue, prints,
 filaments, spools, filament catalogue, printers.
+
+_Status 2026-12-08: done on branch `feat/api-phase2-reads` (stacked on phase 1). 29 read routes. Where it
+differs from §5 and §7:_
+
+- _**Page size:** the maximum is 100, not 200. The core list queries already cap at 200 and each page
+  asks for one row more than it returns, so 200 would hide the last page. `/system/info` reports the
+  limit._
+- _**Cursors:**_
+  - _Models, prints and likes use keyset cursors on their sort order with the id as tie-breaker.
+    Timestamps are compared at millisecond precision, because Postgres keeps microseconds and a cursor
+    cannot._
+  - _Creators, collections, tags, filaments, printers and libraries are paged by (name, id) in memory._
+  - _Search, the filament catalogue and the queue use position cursors, because their order is rank or
+    urgency and shifts anyway. They are still opaque, so they can move to keysets later._
+- _**Search:** type-ahead is its own route, `/search/quick`, not `?mode=quick`, because its response
+  has a different shape._
+- _**Files:**_
+  - _`/files/{id}/content` and `/models/{publicId}/archive` answer 302 with a 10-minute signed link.
+    A redirect to the session-authenticated routes would have failed for token clients._
+  - _`/files/{id}/thumbnail` serves the image itself, through the helper the UI route now shares._
+  - _The links are minted in core (`download-links.ts`) for both the UI and the API._
+- _**Library configuration** (path, bucket, schedule, last scan) needs an admin and a token holding
+  `library:write`, so a read-only token handed to a dashboard never shows filesystem paths._
+- _**Moved to Phase 3:** `GET /libraries/{id}/scans`, `GET /scans/{id}` and the printer `?probe=true`
+  check. They belong with the writes that start a scan or a send._
+- _**Not done:** the `/models` filters `liked`, `printed` and `updatedSince`. Use `/me/likes` and
+  `/search?neverPrinted=true` instead._
+- _**Tests:**_
+  - _A secrets whitelist over every response schema, in `contracts.test.ts`._
+  - _Library configuration visibility, in `handler.test.ts` (API-002)._
+  - _`lib/api/pagination.test.ts`, a new module contract `api/pagination`. It walks each keyset list one
+    row at a time, including rows a microsecond apart and a model inserted mid-walk. It fails without
+    the millisecond truncation._
 
 ### Phase 3: write endpoints
 
 Libraries (create/edit/remove/scan), model edit/delete, uploads (tus tickets + status tracking), imports,
 likes, queue, prints, filaments/spools, printer jobs; `Idempotency-Key` support.
 
+_Status 2026-12-08: done on branch `feat/api-phase3-writes` (stacked on phase 2). 33 write and status
+routes, 67 operations in all. Where it differs from §5–§7:_
+
+- _**Idempotency:**_
+  - _Keys belong to a token, not a user, so two integrations cannot collide._
+  - _A key is claimed before the work runs, so a racing repeat gets 409 `idempotency_in_progress`
+    rather than running twice. The same key with a different request gets 422
+    `idempotency_key_reused`. A failed call releases its key._
+  - _Repeats carry `Idempotent-Replayed: true`. The worker prunes keys nightly._
+- _**Uploads:**_
+  - _The ticket signs the upload record's id (`upload:<libraryId>:<uploadId>:<expires>`), not the
+    user id. The record already names the user, and the worker files the upload at the record's
+    path, whatever the tus metadata says. One ticket takes one file._
+  - _The path is checked when the ticket is asked for, with the worker's rules (now in core)._
+  - _"Done" is not stored: it is when a scan has indexed a model at the stored path. `api_uploads`
+    is the Q7 tracking table._
+  - _The ticket URL field is `uploadUrl`; the secrets whitelist rightly refuses anything named
+    `…Endpoint`._
+- _**Shapes:**_
+  - _`POST /queue` takes one request per call, not an array, so a retry with a key means one thing._
+  - _`DELETE /models/{publicId}` takes `?deleteFiles=true` rather than a body._
+  - _Collection membership is `PUT`/`DELETE /models/{publicId}/collections/{id}`: an idempotent set._
+  - _`DELETE /libraries/{id}` also offers `forget`, which the UI has. It answers 202 with
+    `{ queued }`._
+  - _Printer jobs answer 201 once the printer has the file. The send is synchronous today, as in the
+    UI._
+- _**Scans:**_
+  - _`POST /libraries/{id}/scans` points `Location` at the library's scan list, because the run row
+    is made by the worker when the job starts._
+  - _`force` and `restoreSidecars` also need `library:write` on the token._
+  - _Scan errors are reported as a count only: the details carry file paths._
+- _**Printers:** the online check is `GET /printers/{id}/status` (scope `printer:send`), not
+  `?probe=true`. It needs a different permission from reading the printer, and it never passes on
+  the printer's error text, which can name its address. The probe now lives in core
+  (`probePrinter`), and the admin page uses it too._
+- _**Removal preview:** the file count is opt-in (`?countFiles=true`) because it walks the
+  library._
+- _**Audit:** new actions `filament.*`, `spool.*` and `model.uploaded`. Filament changes made in the
+  UI are still not audited; that is a separate change. Likes and collection membership are not
+  audited, as in the UI._
+- _**Not done:** a catalogue scenario for an end-to-end API upload (proposed API-003). It needs the
+  maintainer's `test-policy` label, so the upload path is covered by a ticket-binding unit test and
+  a manual run instead._
+- _**Tests:**_
+  - _`lib/api/writes.test.ts` (API-002 and `api/contracts`): idempotent replay, key reuse, key
+    release and per-token keys; PATCH merge semantics; the queue's viewer and member rules; and
+    `force` needing `library:write`. The replay tests fail with idempotency switched off._
+  - _`upload.test.ts`: a ticket is bound to its upload record._
+
 ### Phase 4: admin endpoints
 
 Users (read), settings, health problems, audit events, logs, debug report; Admin → API page.
+
+_Status 2026-12-08: done on branch `feat/api-phase4-admin` (stacked on phase 3). 13 routes, so 80
+operations in all. Where it differs from §7.10–7.12:_
+
+- _`lastSeenAt` on users is the latest session activity or token use still on record. Sessions are
+  deleted when they end, so it means "seen at least this recently", not a full history._
+- _`POST /problems/ignore` with `{ kind }` covers every library. The core `ignoreKind` has no
+  `libraryId`, and the health page does the same._
+- _Audit events are keyset-paginated on (time to the millisecond, id). The request address is named
+  `fromAddress`, because the contract test forbids field names ending in `ip`. CSV comes from
+  `?format=csv`, not `Accept: text/csv`, so a link or `curl -o` works without headers. It is capped
+  at 5,000 rows like the admin export, and audited as `diagnostics.exported`. `since` filters only
+  audit events; logs take the cursor, `process`, `level` and `q`._
+- _Settings: the contract checks types and ranges for the OpenAPI document, but the core's
+  `validate` stays the authority. A PATCH in demo mode silently skips the locked keys, as the
+  admin page does. A PATCH or reset clears the API's 30-second settings cache, so a new rate limit
+  applies at once. No setting is secret today, so there is no `"set": true` form yet._
+- _Admin → API (`/admin/api`, `user:manage`) lists every live token with its owner, last use and
+  address. It flags tokens the current policy would not allow (never expires, lives too long,
+  scopes beyond a demoted owner's role) and lets an admin revoke any token, audited as
+  `token.revoked` with the owner. It shows the policy and links to System settings and
+  `openapi.json`._
+- _A bug found in the live run: `lastSeenAt` subqueries compared against an unqualified `"id"`.
+  Fixed, and `writes.test.ts` now lists users, a test seen to fail without the fix._
+- _CORS is still deferred (no `apiCorsOrigins` setting)._
 
 ### Phase 5: webhooks
 
 Outbox + `emitEvent` calls across core services, dispatcher and delivery jobs in the worker, SSRF guard,
 webhook endpoints, Admin → Webhooks UI, delivery pruning.
 
+_Status 2026-12-08: done on branch `feat/api-phase5-webhooks` (stacked on phase 4). New tables
+`webhooks`, `domain_events` and `webhook_deliveries` (migration 0031). Ten routes:
+`/webhooks` CRUD, `/ping`, `/deliveries` (keyset), `/deliveries/{id}/retry` and
+`/webhook-events`. Where it differs from §8:_
+
+- _Events are thin: `data` carries the resource id, an `href` to fetch it from the API and a few
+  identifying fields, not the full resource. Core cannot build API response shapes without a
+  package cycle (`@pb/api` depends on `@pb/core`). Thin events are also never stale when a retry
+  arrives hours later._
+- _Delivery does not use pg-boss jobs. `webhook_deliveries` is the queue: the worker claims due
+  rows with `FOR UPDATE SKIP LOCKED` and a two-minute lease, woken by `LISTEN pb_webhooks`
+  (`emitEvent` sends `pg_notify`) and a 30-second sweep. Retries after 1 min, 5 min, 30 min, 2 h,
+  6 h, 12 h and 24 h (±10%): 8 attempts over about two days. A webhook whose every delivery has
+  failed for three days is switched off with a reason, audited as `webhook.disabled`._
+- _Signing secrets never appear in an API response, because the contract test forbids
+  `secret` fields. An admin sees the secret once on creation, reveals it later and rotates it in
+  Admin → Webhooks. There is no rotate-secret endpoint. During a rotation both signatures are sent
+  for 24 hours._
+- _The health page reports `problems.changed` (one event per check, with counts) instead of
+  `problem.detected` and `problem.resolved`. `spool.low` fires when a spool's stock crosses its
+  own `lowStockG` downwards._
+- _`emitEvent` stores nothing when no active webhook wants that type. Each process caches which
+  types are wanted for 30 seconds, so a webhook added in the web process can miss up to 30 seconds
+  of the worker's events (scans, imports)._
+- _A library that is forgotten emits `library.removed` but no `model.deleted` per model, because
+  the models stay until the removal finishes. Pruned missing models do emit `model.deleted` with
+  `reason: "missing"`._
+- _SSRF: link-local, cloud metadata, multicast and reserved addresses are always refused,
+  IPv4-mapped forms included. Private ranges follow the new `webhookAllowPrivateNetworks` setting
+  (default on, for Home Assistant and n8n). DNS is resolved and checked when the request is sent,
+  and the connection goes to the checked address. There are no redirects, a 10-second timeout and
+  a 4 KiB cap on the stored response._
+- _Events and their deliveries are pruned after 30 days in the nightly maintenance job._
+- _A new scenario, API-004, is in `tests/scenarios/catalogue.json`. It needs the maintainer's
+  `test-policy` label. Behind it, `apps/worker/src/webhooks/sender.test.ts` checks signing, retry,
+  auto-disable and the private-network guard against a real local receiver. The Standard Webhooks
+  reference vector is in `security.test.ts`._
+- _Live run: a webhook added in the UI received a ping. A `*` webhook added over the API received
+  `library.created`, `model.created` ×2, `scan.completed`, `problems.changed`, `webhook.ping` and
+  `print.logged`. A retry redelivered with the same `webhook-id`, and all 10 received signatures
+  verified. Metadata addresses, including `::ffff:169.254.169.254`, were refused with 422, and no
+  response carried a secret._
+
 ### Phase 6: clipper switch-over and docs
 
 Clipper aliases with deprecation headers, extension update, docs site pages, release notes, stale-spec and
 breaking-change checks in CI.
+
+_Status 2026-12-08: done on branch `feat/api-phase6-clipper-docs` (stacked on phase 5), with
+the docs site pages on `docs/public-api` in `printbench-docs`. Where it differs from §8 and §11:_
+
+- _The clipper routes keep their own response shapes, because the released extension reads
+  `{ libraries }`, `publicId` and `{ error }`. They call the same core functions as the new
+  routes, so they are thin already. Every answer carries `Deprecation`, `Sunset` and a
+  `Link` to https://docs.printbench.app/api/clipper._
+- _The sunset is a date, 30 June 2027, not "two minor releases" (Q10). Releases ship days apart
+  and the extension is installed by hand from a release asset, so two releases would be about a
+  week. Change `CLIPPER_DEPRECATION` in `apps/web/lib/clipper-api.ts` and the docs page together
+  if the maintainer wants another date._
+- _The extension now calls `/libraries?acceptsUploads=true` (every page), `/imports` and
+  `/imports/{id}`. A 404 that is not a problem document means a server from before the API, so it
+  falls back to the clipper routes. It accepts `pb_pat_` tokens as well as `pb_clip_`. Account
+  settings still makes `pb_clip_` tokens in the clipper section, because extensions already
+  installed only accept that prefix._
+- _`acceptsUploads` lists a library with scanning switched off, which the clipper route did not.
+  An import into one is refused with "That library needs working storage and scanning enabled",
+  and the extension shows that message._
+- _The OpenAPI document is committed at `docs/api/openapi.json` (`npm run api:openapi`).
+  `docs/api/openapi.baseline.json` is the document clients were last promised; a release step
+  (`npm run api:openapi -- --release`) refreshes it and refuses if that would break a client.
+  The stale check and the breaking-change check are tests in `packages/api/src/contracts.test.ts`,
+  so CI needed no workflow change and no `oasdiff` binary. `breakingChanges()` in
+  `packages/api/src/openapi-diff.ts` flags removed operations, parameters and fields, a changed
+  scope or success status, new required inputs, narrowed request enums and changed types. It
+  allows anything added. The baseline is the unreleased v1 for now, so an intentional pre-release
+  break means refreshing the baseline in the same pull request._
+- _Webhook payloads: `import.completed` and the `print.*` events now name the model by
+  `modelPublicId` and `modelHref`, not the internal row id the API never accepts._
+- _A phase 5 bug: portable backups copied `webhooks.secret`, which is encrypted under the
+  instance's own secret, so a restore elsewhere would have kept webhooks that could never sign.
+  The backup guard looked for columns named `encrypted` or `credentials` and missed it.
+  `webhooks`, `webhook_deliveries` and `domain_events` are now left out of backups, like API
+  tokens: restored pending deliveries would also have been sent again. The guard in
+  `backup.test.ts` now also matches `secret` in any table that is backed up, and was seen to fail
+  without the fix. Carrying webhook secrets re-encrypted, as S3 keys are, would need the column
+  renamed and made nullable; left for later if re-adding webhooks after a restore proves a
+  nuisance._
+- _Docs site (`printbench-docs`): a new API section covering the overview, tokens and scopes,
+  requests and responses, endpoints, uploads (curl, JS and Python with tus), webhooks
+  (verification in Node and Python), errors, clipper routes and the changelog. Every error code
+  has a page at `/api/errors/<code>`, where problem `type` URLs point; they are generated from
+  `docs/api/errors/codes.mjs`, which must follow `ERROR_CODES`. It also links the API from the
+  account, imports, settings, admin and HTTP reference pages, and syncs the releasing change.
+  No interactive reference (Scalar or Redoc) yet: the pages point at `openapi.json`._
+- _Scenario API-005 is new in the catalogue and needs the maintainer's `test-policy` label. Behind
+  it, `apps/web/lib/api/handler.test.ts` (no mocks) uses a token shaped as migration 0028 wrote
+  it to list upload targets and get an upload ticket, and is refused anything more.
+  `clipper.test.ts` checks the old routes' deprecation headers and the new import routes._
+- _The test guard also flags `.github/workflows/gitlab-mirror.yml`. That is commit `ca1f98c`,
+  which has been on this branch stack since phase 1, not a phase 6 change._
+- _Release note, for the release that ships the API (draft):_
+
+  > **A public REST API.** Scripts, home automation and other apps can now use PrintBench
+  > through `/api/v1`, with personal API tokens made in Account settings, scoped to what each
+  > app needs. Admins set the token policy and see every token in Manage → API, and can send
+  > signed webhooks to Home Assistant, n8n and the like from Manage → Webhooks. See
+  > https://docs.printbench.app/api/.
+  >
+  > **Browser clipper.** Update the extension: the new version uses the API. The clipper's old
+  > routes still work, and say so in `Deprecation` and `Sunset` headers, until 30 June 2027.
+  > Existing connection tokens keep working.
+  >
+  > _Upgrade notes:_ migrations add API tokens (existing clipper tokens are moved into them),
+  > idempotency keys, uploads and webhook tables. No action is needed. Portable backups do not
+  > include API tokens or webhooks: after a restore, make new tokens and add webhooks again.
 
 ### v1.x candidates (not in v1)
 

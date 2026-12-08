@@ -1,5 +1,6 @@
 import { asc, eq, inArray, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import type { FilamentSnapshot } from '@pb/db'
 import {
   combineUsage,
@@ -100,7 +101,47 @@ export async function createFilament(db: FilamentDb, input: FilamentInput): Prom
     .insert(schema.filaments)
     .values(validateFilament(input))
     .returning({ id: schema.filaments.id })
+  await emitEvent(db, 'filament.created', { id: row!.id, href: filamentHref(row!.id) })
   return row!.id
+}
+
+function filamentHref(id: string): string {
+  return `/api/v1/filaments/${id}`
+}
+
+function spoolHref(id: string): string {
+  return `/api/v1/spools/${id}`
+}
+
+/**
+ * Tells webhooks a spool's stock changed by `deltaG`, and sends `spool.low`
+ * when that took it across its low-stock warning. Only on the crossing, so a
+ * nearly empty spool used for ten more prints is reported once, not ten times.
+ */
+async function spoolStockChanged(db: FilamentDb, spoolId: string, deltaG: number) {
+  const result = await db.execute<{
+    balance: string
+    low_stock_g: string
+    filament_id: string
+  }>(sql`
+    SELECT coalesce((SELECT sum(amount_g) FROM filament_stock_changes WHERE spool_id = s.id), 0)
+             AS balance,
+           s.low_stock_g, s.filament_id
+    FROM filament_spools s WHERE s.id = ${spoolId}`)
+  const row = result.rows[0]
+  if (!row) return
+  const balance = Number(row.balance)
+  const low = Number(row.low_stock_g)
+  const data = {
+    id: spoolId,
+    href: spoolHref(spoolId),
+    filamentId: row.filament_id,
+    remainingG: balance,
+  }
+  await emitEvent(db, 'spool.updated', data)
+  if (deltaG < 0 && balance <= low && balance - deltaG > low) {
+    await emitEvent(db, 'spool.low', { ...data, lowStockG: low })
+  }
 }
 export async function editFilament(db: Database, id: string, input: FilamentInput) {
   await db.transaction(async (tx) => {
@@ -111,6 +152,7 @@ export async function editFilament(db: Database, id: string, input: FilamentInpu
       .where(eq(schema.filaments.id, id))
       .returning({ id: schema.filaments.id })
     if (!rows.length) throw new FilamentValidationError('That filament no longer exists.')
+    await emitEvent(tx, 'filament.updated', { id, href: filamentHref(id) })
   })
 }
 export async function listSpools(db: FilamentDb): Promise<Spool[]> {
@@ -181,6 +223,7 @@ export async function createSpool(
       reason: 'Starting filament weight',
       actorId,
     })
+    await spoolStockChanged(tx, spool!.id, 0)
     return spool!.id
   })
 }
@@ -191,6 +234,7 @@ export async function editSpool(db: Database, id: string, input: SpoolInput) {
       .update(schema.filamentSpools)
       .set({ ...spoolValues(input), updatedAt: new Date() })
       .where(eq(schema.filamentSpools.id, id))
+    await spoolStockChanged(tx, id, 0)
   })
 }
 export async function archiveSpool(db: Database, id: string, archived: boolean) {
@@ -200,6 +244,7 @@ export async function archiveSpool(db: Database, id: string, archived: boolean) 
       .update(schema.filamentSpools)
       .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
       .where(eq(schema.filamentSpools.id, id))
+    await spoolStockChanged(tx, id, 0)
   })
 }
 export async function archiveFilament(db: Database, id: string, archived: boolean) {
@@ -222,6 +267,10 @@ export async function archiveFilament(db: Database, id: string, archived: boolea
       .update(schema.filaments)
       .set({ archivedAt: archived ? new Date() : null, updatedAt: new Date() })
       .where(eq(schema.filaments.id, id))
+    await emitEvent(tx, archived ? 'filament.archived' : 'filament.updated', {
+      id,
+      href: filamentHref(id),
+    })
   })
 }
 export async function measureSpool(
@@ -246,6 +295,7 @@ export async function measureSpool(
       reason: text(reason)!,
       actorId,
     })
+    await spoolStockChanged(tx, id, delta)
   })
 }
 export async function spoolHistory(db: FilamentDb, id: string) {
@@ -398,6 +448,7 @@ export async function reconcilePrintUsage(
         printRunId: printId,
         actorId,
       })
+    if (delta) await spoolStockChanged(db, spoolId, delta)
   }
   await db
     .delete(schema.printFilamentUsage)

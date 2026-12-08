@@ -12,14 +12,31 @@
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { and, eq, isNull, or } from 'drizzle-orm'
+import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
+import { isIndexable } from '../library/media-types'
+import { isIgnoredName, isSafeRelativePath, normalizePath } from '../library/paths'
 
 /** Long enough for a multi-gigabyte upload on a slow connection. */
 export const UPLOAD_TTL_MS = 6 * 60 * 60 * 1000
 
-export function signUploadToken(libraryId: string, expiresAt: number, secret: string): string {
-  return createHmac('sha256', secret).update(`upload:${libraryId}:${expiresAt}`).digest('hex')
+/**
+ * A ticket from the API also names its upload record (`apiUploadId`), so the
+ * worker files the upload where the record says, attributes it to the record's
+ * user, and reports how it went. The record id is part of what is signed, so
+ * it cannot be swapped for another.
+ */
+export function signUploadToken(
+  libraryId: string,
+  expiresAt: number,
+  secret: string,
+  apiUploadId?: string,
+): string {
+  const subject = apiUploadId
+    ? `upload:${libraryId}:${apiUploadId}:${expiresAt}`
+    : `upload:${libraryId}:${expiresAt}`
+  return createHmac('sha256', secret).update(subject).digest('hex')
 }
 
 export function verifyUploadToken(
@@ -27,9 +44,10 @@ export function verifyUploadToken(
   expiresAt: number,
   token: string,
   secret: string,
+  apiUploadId?: string,
 ): boolean {
   if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false
-  const expected = signUploadToken(libraryId, expiresAt, secret)
+  const expected = signUploadToken(libraryId, expiresAt, secret, apiUploadId)
   const a = Buffer.from(expected, 'utf8')
   const b = Buffer.from(token, 'utf8')
   return a.length === b.length && timingSafeEqual(a, b)
@@ -92,26 +110,222 @@ export async function issueUploadTicket(
   secret: string,
   now = Date.now(),
 ): Promise<UploadTicketResult> {
-  const { libraries } = schema
-  const [library] = await db
-    .select({ id: libraries.id, kind: libraries.kind, allowWrites: libraries.allowWrites })
-    .from(libraries)
-    .where(eq(libraries.id, libraryId))
-    .limit(1)
-
-  if (!library) return { ok: false, reason: 'library_not_found' }
-  // The read-only promise holds for uploads too.
-  if (library.kind !== 'managed' && !library.allowWrites) return { ok: false, reason: 'read_only' }
+  const refusal = await uploadRefusal(db, libraryId)
+  if (refusal) return { ok: false, reason: refusal }
 
   const expiresAt = now + UPLOAD_TTL_MS
-  const token = signUploadToken(library.id, expiresAt, secret)
+  const token = signUploadToken(libraryId, expiresAt, secret)
   return {
     ok: true,
-    libraryId: library.id,
+    libraryId,
     expiresAt,
     token,
     // Relative: nginx routes /api/upload to the worker in production, and the
     // dev server proxies it, so a browser never needs to know the port.
-    endpoint: `/api/upload?library=${library.id}&expires=${expiresAt}&token=${token}`,
+    endpoint: `/api/upload?library=${libraryId}&expires=${expiresAt}&token=${token}`,
+  }
+}
+
+/**
+ * Where an uploaded file is allowed to land.
+ *
+ * The relative path comes from the browser — from a folder drag-and-drop, so it
+ * genuinely carries directory structure worth preserving — and is therefore
+ * fully untrusted. Every segment is checked, and the storage adapter checks
+ * again when it actually writes.
+ */
+export function sanitizeUploadPath(relativePath: string): string | null {
+  /*
+   * Validate the RAW input before normalising it.
+   *
+   * normalizePath strips leading slashes, so checking afterwards would see
+   * "/etc/passwd.stl" as the perfectly ordinary relative path "etc/passwd.stl"
+   * and accept it. Silently reinterpreting an absolute path as a relative one
+   * is the wrong answer even when the result stays inside the library.
+   */
+  if (!isSafeRelativePath(relativePath)) return null
+
+  const normalized = normalizePath(relativePath)
+  if (!normalized || !isSafeRelativePath(normalized)) return null
+  if (normalized.length > 1000) return null
+
+  const segments = normalized.split('/')
+  if (segments.length > 12) return null
+  // Rubbish the scanner would ignore anyway, and dotfiles that could shadow our
+  // own sidecar.
+  if (segments.some((segment) => isIgnoredName(segment))) return null
+  // Only formats the library is willing to index. Anything else is a mystery
+  // file taking up space with no way to view or search it.
+  if (!isIndexable(normalized)) return null
+
+  return normalized
+}
+
+/** Why a library cannot take an upload, or null when it can. */
+async function uploadRefusal(
+  db: Database,
+  libraryId: string,
+): Promise<'library_not_found' | 'read_only' | null> {
+  const { libraries } = schema
+  const [library] = await db
+    .select({ kind: libraries.kind, allowWrites: libraries.allowWrites })
+    .from(libraries)
+    .where(eq(libraries.id, libraryId))
+    .limit(1)
+  if (!library) return 'library_not_found'
+  // The read-only promise holds for uploads too.
+  if (library.kind !== 'managed' && !library.allowWrites) return 'read_only'
+  return null
+}
+
+/* ------------------------------------------------------------------ *
+ * Uploads made through the public API
+ * ------------------------------------------------------------------ */
+
+export type ApiUploadState = 'pending' | 'uploading' | 'processing' | 'done' | 'failed'
+
+export interface ApiUploadStatus {
+  id: string
+  libraryId: string
+  path: string
+  size: number
+  state: ApiUploadState
+  error: string | null
+  /** Set once a scan has indexed what was uploaded. */
+  modelPublicId: string | null
+  expiresAt: Date
+  createdAt: Date
+}
+
+export type ApiUploadResult =
+  | { ok: true; upload: ApiUploadStatus; endpoint: string }
+  | { ok: false; reason: 'library_not_found' | 'read_only' | 'bad_path' }
+
+/**
+ * Records an upload an API client is about to make and mints its ticket.
+ *
+ * The path is checked now, with the same rules the worker applies, so a
+ * client learns before sending gigabytes that the name would be refused.
+ */
+export async function createApiUpload(
+  db: Database,
+  input: { userId: string; tokenId: string | null; libraryId: string; path: string; size: number },
+  secret: string,
+  now = Date.now(),
+): Promise<ApiUploadResult> {
+  const relativePath = sanitizeUploadPath(input.path)
+  if (!relativePath) return { ok: false, reason: 'bad_path' }
+  const refusal = await uploadRefusal(db, input.libraryId)
+  if (refusal) return { ok: false, reason: refusal }
+
+  const expiresAt = now + UPLOAD_TTL_MS
+  const [row] = await db
+    .insert(schema.apiUploads)
+    .values({
+      userId: input.userId,
+      tokenId: input.tokenId,
+      libraryId: input.libraryId,
+      relativePath,
+      size: input.size,
+      expiresAt: new Date(expiresAt),
+    })
+    .returning()
+  const token = signUploadToken(input.libraryId, expiresAt, secret, row!.id)
+  return {
+    ok: true,
+    upload: (await apiUploadStatus(db, input.userId, row!.id))!,
+    endpoint:
+      `/api/upload?library=${input.libraryId}&upload=${row!.id}` +
+      `&expires=${expiresAt}&token=${token}`,
+  }
+}
+
+/**
+ * Where an API upload has got to, for the user who made it. "Done" is not
+ * stored: it is the moment a scan has indexed a model holding the stored file
+ * (or, for a ZIP, a model inside the folder it was unpacked into).
+ */
+export async function apiUploadStatus(
+  db: Database,
+  userId: string,
+  id: string,
+): Promise<ApiUploadStatus | null> {
+  const [row] = await db
+    .select()
+    .from(schema.apiUploads)
+    .where(and(eq(schema.apiUploads.id, id), eq(schema.apiUploads.userId, userId)))
+    .limit(1)
+  if (!row) return null
+
+  let modelPublicId: string | null = null
+  if (row.state === 'processing' && row.storedPath) {
+    const found = await db.execute<{ public_id: string }>(sql`
+      SELECT m.public_id
+      FROM model_files f
+      JOIN models m ON m.id = f.model_id
+      WHERE m.library_id = ${row.libraryId} AND m.missing_at IS NULL
+        AND (
+          (CASE WHEN m.path = '' THEN f.filename ELSE m.path || '/' || f.filename END)
+            = ${row.storedPath}
+          OR m.path = ${row.storedPath}
+          OR m.path LIKE ${likePrefix(row.storedPath)}
+        )
+      ORDER BY m.path
+      LIMIT 1`)
+    modelPublicId = found.rows[0]?.public_id ?? null
+  }
+
+  return {
+    id: row.id,
+    libraryId: row.libraryId,
+    path: row.relativePath,
+    size: row.size,
+    state: modelPublicId ? 'done' : row.state,
+    error: row.error,
+    modelPublicId,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  }
+}
+
+function likePrefix(folder: string): string {
+  return folder.replace(/[\\%_]/g, (match) => '\\' + match) + '/%'
+}
+
+/** The worker's side: an API upload's record, if the ticket named one that can still be used. */
+export async function openApiUpload(db: Database, id: string, libraryId: string) {
+  const [row] = await db
+    .select()
+    .from(schema.apiUploads)
+    .where(and(eq(schema.apiUploads.id, id), eq(schema.apiUploads.libraryId, libraryId)))
+    .limit(1)
+  if (!row || (row.state !== 'pending' && row.state !== 'uploading')) return null
+  return row
+}
+
+/** The worker moves an API upload along as the transfer and the ingest go. */
+export async function markApiUpload(
+  db: Database,
+  id: string,
+  change:
+    | { state: 'uploading' }
+    | { state: 'processing'; storedPath: string }
+    | { state: 'failed'; error: string },
+): Promise<void> {
+  await db
+    .update(schema.apiUploads)
+    .set({
+      state: change.state,
+      storedPath: change.state === 'processing' ? change.storedPath : undefined,
+      error: change.state === 'failed' ? change.error : null,
+      updatedAt: new Date(),
+    })
+    .where(eq(schema.apiUploads.id, id))
+  const href = `/api/v1/uploads/${id}`
+  if (change.state === 'processing') {
+    // Stored and handed to the scan that indexes it; `model.created` follows.
+    await emitEvent(db, 'upload.completed', { id, href, path: change.storedPath })
+  } else if (change.state === 'failed') {
+    await emitEvent(db, 'upload.failed', { id, href, error: change.error })
   }
 }

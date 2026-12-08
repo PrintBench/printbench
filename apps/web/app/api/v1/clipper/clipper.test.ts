@@ -1,4 +1,4 @@
-// @covers IMPORT-003
+// @covers IMPORT-003 API-005
 import { randomUUID } from 'node:crypto'
 import { eq, inArray } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,6 +13,9 @@ import { createClipperToken, listClipperTokens } from '@pb/auth/clipper-tokens'
 import { GET as libraries } from './libraries/route'
 import { POST as submit } from './imports/route'
 import { GET as status } from './imports/[id]/route'
+import { GET as apiLibraries } from '../libraries/route'
+import { POST as apiSubmit } from '../imports/route'
+import { GET as apiStatus } from '../imports/[id]/route'
 
 const { requireUser, send } = vi.hoisted(() => ({ requireUser: vi.fn(), send: vi.fn() }))
 vi.mock('server-only', () => ({}))
@@ -124,10 +127,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
     expect(generated.token).toMatch(/^pb_clip_[A-Za-z0-9_-]{43}$/)
     const id = generated.entry.id
     const db = getDb()
-    const [saved] = await db
-      .select()
-      .from(schema.clipperTokens)
-      .where(eq(schema.clipperTokens.id, id))
+    const [saved] = await db.select().from(schema.apiTokens).where(eq(schema.apiTokens.id, id))
     expect(saved!.tokenHash).toMatch(/^[a-f0-9]{64}$/)
     expect(JSON.stringify(await listClipperTokens(db, owner))).not.toContain(saved!.tokenHash)
     const credential = request('Bearer ' + generated.token)
@@ -143,9 +143,9 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
     expect((await libraries(credential)).status).toBe(403)
     await db.update(schema.user).set({ banned: false }).where(eq(schema.user.id, owner))
     await db
-      .update(schema.clipperTokens)
+      .update(schema.apiTokens)
       .set({ expiresAt: new Date(0) })
-      .where(eq(schema.clipperTokens.id, id))
+      .where(eq(schema.apiTokens.id, id))
     expect((await libraries(credential)).status).toBe(401)
 
     const [active] = (await listClipperTokens(db, owner)).filter((entry) => entry.id !== id)
@@ -192,6 +192,45 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
         },
       )
     }
+  })
+
+  it('lets an existing clipper token use the public API, and dates the old routes', async () => {
+    const auth = { Authorization: 'Bearer ' + token }
+    const listed = await apiLibraries(
+      new Request('http://localhost/api/v1/libraries?acceptsUploads=true&limit=100', {
+        headers: auth,
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(listed.status).toBe(200)
+    expect((await listed.json()).data).toContainEqual(
+      expect.objectContaining({ id: libraryId, name: 'Writable S3', acceptsUploads: true }),
+    )
+
+    const submitted = await apiSubmit(
+      new Request('http://localhost/api/v1/imports', {
+        method: 'POST',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ libraryId, url: 'https://www.printables.com/model/123' }),
+      }),
+      { params: Promise.resolve({}) },
+    )
+    expect(submitted.status).toBe(202)
+    const { id } = await submitted.json()
+    const checked = await apiStatus(
+      new Request('http://localhost/api/v1/imports/' + id, { headers: auth }),
+      { params: Promise.resolve({ id }) },
+    )
+    expect(await checked.json()).toMatchObject({ id, state: 'queued', modelPublicId: null })
+
+    // The released extension still calls the old routes; they say when they stop working.
+    const old = await libraries(request('Bearer ' + token))
+    expect(old.status).toBe(200)
+    const deprecated = Number(old.headers.get('Deprecation')?.slice(1)) * 1000
+    const sunset = Date.parse(old.headers.get('Sunset') ?? '')
+    expect(deprecated).toBeGreaterThan(0)
+    expect(sunset).toBeGreaterThan(deprecated)
+    expect(old.headers.get('Link')).toContain('rel="deprecation"')
   })
 
   it('returns safe validation and queue errors and retries the same record', async () => {

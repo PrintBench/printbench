@@ -8,10 +8,11 @@
 
 import { eq } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { decryptSecret } from '../security/secret-box'
 import { createStorageAdapter } from '../storage/factory'
 import type { StorageAdapter } from '../storage/types'
-import { canSendToPrinter, sendToPrinter } from './print-hosts'
+import { canSendToPrinter, probeHost, sendToPrinter, type HostStatus } from './print-hosts'
 import { resolveLibraryLocation } from './s3-connection-service'
 
 /**
@@ -24,6 +25,22 @@ export const MAX_SEND_BYTES = 256 * 1024 * 1024
 export async function listPrinterChoices(db: Database): Promise<{ id: string; name: string }[]> {
   return db
     .select({ id: schema.printHosts.id, name: schema.printHosts.name })
+    .from(schema.printHosts)
+    .orderBy(schema.printHosts.name)
+}
+
+/**
+ * Printers as anyone who can browse may see them: never the address or the
+ * credentials, which stay with the admin who added the printer.
+ */
+export async function listPrinterSummaries(db: Database) {
+  return db
+    .select({
+      id: schema.printHosts.id,
+      name: schema.printHosts.name,
+      protocol: schema.printHosts.protocol,
+      lastSeenOk: schema.printHosts.lastSeenOk,
+    })
     .from(schema.printHosts)
     .orderBy(schema.printHosts.name)
 }
@@ -105,6 +122,17 @@ export async function sendModelFileToPrinter(
     { filename, data },
     { startPrint: input.startPrint },
   )
+  if (result.ok) {
+    await emitEvent(db, 'printer.job_sent', {
+      id: host.id,
+      href: `/api/v1/printers/${host.id}`,
+      printerName: host.name,
+      fileId: input.fileId,
+      modelPublicId: row.model.publicId,
+      filename,
+      started: input.startPrint,
+    })
+  }
 
   return {
     attempted: true,
@@ -135,4 +163,35 @@ async function readAll(
   const copy = new Uint8Array(new ArrayBuffer(joined.byteLength))
   copy.set(joined)
   return copy
+}
+
+/**
+ * Asks a configured printer whether it is there, and records when it last
+ * answered so lists can show it without probing every printer on each view.
+ * Null when no printer has that id.
+ */
+export async function probePrinter(
+  db: Database,
+  id: string,
+  probe: typeof probeHost = probeHost,
+): Promise<HostStatus | null> {
+  const [host] = await db
+    .select()
+    .from(schema.printHosts)
+    .where(eq(schema.printHosts.id, id))
+    .limit(1)
+  if (!host) return null
+
+  const status = await probe({
+    id: host.id,
+    name: host.name,
+    protocol: host.protocol,
+    endpoint: host.endpoint,
+    apiKey: decryptSecret(host.credentials),
+  })
+  await db
+    .update(schema.printHosts)
+    .set({ lastSeenOk: status.ok ? new Date() : host.lastSeenOk, updatedAt: new Date() })
+    .where(eq(schema.printHosts.id, id))
+  return status
 }

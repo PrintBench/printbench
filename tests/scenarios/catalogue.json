@@ -1,5 +1,7 @@
 {
   "contracts": [
+    "api/contracts",
+    "api/pagination",
     "clipper/client",
     "core/delivery",
     "core/demo",
@@ -115,6 +117,38 @@
       "tier": "pr",
       "deployments": ["compose"],
       "source": "reference/roles.md"
+    },
+    {
+      "id": "API-001",
+      "title": "I make an API token in Settings, a script uses it, and it stops working when I revoke it or it expires",
+      "persona": "member",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "reference/api.md"
+    },
+    {
+      "id": "API-002",
+      "title": "An API token can only do what both its scopes and its owner's current role allow",
+      "persona": "admin",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "reference/api.md"
+    },
+    {
+      "id": "API-004",
+      "title": "My webhook receives a signed event when a print is logged, and is retried if I'm down",
+      "persona": "admin",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "docs/plans/public-rest-api.md"
+    },
+    {
+      "id": "API-005",
+      "title": "My existing clipper token still works after upgrading",
+      "persona": "member",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "docs/plans/public-rest-api.md"
     },
     {
       "id": "LIB-001",

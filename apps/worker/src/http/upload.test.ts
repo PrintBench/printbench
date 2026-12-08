@@ -125,6 +125,25 @@ describe('upload tokens', () => {
     )
   })
 
+  /*
+   * An API ticket also names its upload record, which says where the file goes
+   * and whose it is. Swapping the record, or dropping it to get a plain ticket
+   * that files the upload wherever the client's metadata says, must not verify.
+   */
+  it('binds an API ticket to its upload record', () => {
+    const expires = future()
+    const record = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const token = signUploadToken(LIBRARY, expires, SECRET, record)
+    expect(verifyUploadToken(LIBRARY, expires, token, SECRET, record)).toBe(true)
+    expect(
+      verifyUploadToken(LIBRARY, expires, token, SECRET, 'ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee'),
+    ).toBe(false)
+    expect(verifyUploadToken(LIBRARY, expires, token, SECRET)).toBe(false)
+    // Nor can a plain ticket be passed off as one for a record.
+    const plain = signUploadToken(LIBRARY, expires, SECRET)
+    expect(verifyUploadToken(LIBRARY, expires, plain, SECRET, record)).toBe(false)
+  })
+
   it('rejects a tampered expiry', () => {
     const expires = future()
     const token = signUploadToken(LIBRARY, expires, SECRET)

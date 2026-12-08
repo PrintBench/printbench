@@ -163,14 +163,18 @@ describe('backup and restore', { tags: ['integration'] }, () => {
   }, 120_000)
 
   it('lists every column that holds an encrypted credential', async () => {
-    // A new `…_encrypted` or credentials column that is not in SECRET_COLUMNS
-    // would be copied as ciphertext no other instance can read.
+    // A new `…_encrypted`, credentials or secret column that is not in SECRET_COLUMNS,
+    // in a table that is backed up, would be copied as ciphertext no other instance can read.
     const pool = await seeded(path.join(work, 'unused'))
-    const found = await pool.query<{ name: string }>(`
+    const found = await pool.query<{ name: string }>(
+      `
       SELECT table_name || '.' || column_name AS name FROM information_schema.columns
       WHERE table_schema = 'public'
-        AND (column_name ~ '(encrypted|credentials|secret_access_key)')
-      ORDER BY 1`)
+        AND (column_name ~ '(encrypted|credentials|secret)')
+        AND NOT (table_name = ANY($1))
+      ORDER BY 1`,
+      [[...EXCLUDED_TABLES]],
+    )
     expect(found.rows.map((row) => row.name)).toEqual(
       SECRET_COLUMNS.filter((entry) => !('legacy' in entry))
         .map((entry) => `${entry.table}.${entry.column}`)

@@ -30,7 +30,10 @@ function knownSecrets(): string[] {
 
 const URL_CREDENTIALS = /([a-z][a-z0-9+.-]*:\/\/[^\s:/@]*):([^\s@/]+)@/gi
 const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]{8,}=*/g
-const CLIPPER_TOKEN = /\bpb_clip_[A-Za-z0-9_-]{43}/g
+/** API tokens (pb_pat_) and browser clipper tokens (pb_clip_), seen without a Bearer prefix. */
+const API_TOKEN = /\bpb_(?:pat|clip)_[A-Za-z0-9_-]{43}/g
+/** Webhook signing secrets, in the Standard Webhooks `whsec_` form. */
+const WEBHOOK_SECRET = /\bwhsec_[A-Za-z0-9+/=]{20,}/g
 const KEYED_VALUE =
   /((?:pass(?:word|wd)?|secret|token|cookie|authorization|api[_-]?key|access[_-]?key|signature)\w*["']?\s*[:=]\s*["']?)([^\s"',;&)}\]]{3,})/gi
 
@@ -40,6 +43,7 @@ export function redactSecrets(text: string): string {
   return out
     .replace(URL_CREDENTIALS, '$1:[redacted]@')
     .replace(BEARER, '$1 [redacted]')
-    .replace(CLIPPER_TOKEN, '[redacted]')
+    .replace(API_TOKEN, '[redacted]')
+    .replace(WEBHOOK_SECRET, '[redacted]')
     .replace(KEYED_VALUE, '$1[redacted]')
 }

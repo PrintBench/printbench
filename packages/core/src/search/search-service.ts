@@ -59,6 +59,8 @@ export interface SearchHit {
   path: string
   fileCount: number
   totalSize: number
+  libraryId: string
+  creatorId: string | null
   libraryName: string
   isPackage: boolean
   previewImageFileId: string | null
@@ -145,6 +147,8 @@ export async function searchModels(
   const rows = await db.execute<{
     id: string
     public_id: string
+    library_id: string
+    creator_id: string | null
     name: string
     path: string
     file_count: number
@@ -168,7 +172,8 @@ export async function searchModels(
     ), counted AS (
       SELECT count(*)::bigint AS total FROM matched
     )
-    SELECT m.id, m.public_id, m.name, m.path, m.file_count, m.total_size, m.is_package,
+    SELECT m.id, m.public_id, m.library_id, m.creator_id, m.name, m.path, m.file_count,
+           m.total_size, m.is_package,
            l.name AS library_name,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            CASE WHEN f.category = 'image' THEN f.id END AS preview_image_file_id,
@@ -196,6 +201,8 @@ export async function searchModels(
     hits: rows.rows.map((row) => ({
       id: row.id,
       publicId: row.public_id,
+      libraryId: row.library_id,
+      creatorId: row.creator_id,
       name: row.name,
       path: row.path,
       fileCount: row.file_count,

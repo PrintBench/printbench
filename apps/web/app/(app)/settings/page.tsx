@@ -1,10 +1,13 @@
 import { requireUser } from '@pb/auth'
-import { isDemoMode } from '@pb/core'
+import { getSettings, isDemoMode } from '@pb/core'
+import { scopesForRole } from '@pb/api/scopes'
+import { allowedExpiryChoices, listApiTokens } from '@pb/auth/api-tokens'
 import { can } from '@pb/core/policy'
 import { PageHeader } from '@/components/shell/page-header'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { getDb } from '@pb/db'
 import { listClipperTokens } from '@pb/auth/clipper-tokens'
+import { ApiTokenSettings } from './api-token-settings'
 import { ClipperSettings } from './clipper-settings'
 import { PasswordForm } from './password-form'
 import { readMakerWorldCookieStatus } from './makerworld-actions'
@@ -19,7 +22,7 @@ export default async function AccountSettingsPage() {
   const user = await requireUser()
 
   /*
-   * Everything on this page belongs to one person: a password, browser
+   * Everything on this page belongs to one person: a password, API and browser
    * tokens, and credentials for MakerWorld and Thingiverse. On the demo that
    * person is every visitor at once, so all of it is refused server-side.
    * Saying so once beats a page of forms that each fail on submit.
@@ -46,8 +49,12 @@ export default async function AccountSettingsPage() {
     { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
     'file:upload',
   )
-  const [clipperTokens, connections] = await Promise.all([
-    listClipperTokens(getDb(), user.id),
+  const db = getDb()
+  const [clipperTokens, apiTokens, settings, connections] = await Promise.all([
+    listClipperTokens(db, user.id),
+    // The clipper's own tokens are listed in its section; these are the ones made here or over the API.
+    listApiTokens(db, user.id, { createdVia: ['ui', 'api'] }),
+    getSettings(db),
     canImport ? Promise.all([readMakerWorldCookieStatus(), readThingiverseTokenStatus()]) : null,
   ])
 
@@ -55,10 +62,15 @@ export default async function AccountSettingsPage() {
     <>
       <PageHeader
         title="Account settings"
-        description="Manage your PrintBench account password and model source connections."
+        description="Manage your PrintBench account password, API tokens and model source connections."
       />
       <div className="max-w-3xl space-y-6">
         <PasswordForm email={user.email} />
+        <ApiTokenSettings
+          initialTokens={apiTokens}
+          availableScopes={scopesForRole(user.role)}
+          expiryChoices={allowedExpiryChoices(settings)}
+        />
         {(canImport || clipperTokens.length > 0) && (
           <ClipperSettings initialTokens={clipperTokens} canImport={canImport} />
         )}

@@ -2,5 +2,5 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src" },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../db" }, { "path": "../core" }]
+  "references": [{ "path": "../db" }, { "path": "../core" }, { "path": "../api" }]
 }

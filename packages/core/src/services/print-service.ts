@@ -7,6 +7,7 @@ import {
   type FilamentUsageInput,
 } from './filament-service'
 import type { Database } from '@pb/db'
+import { emitEvent, modelHref, type EventDb } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { BED_ADHESIONS, NOZZLE_TYPES, type BedAdhesion, type NozzleType } from './print-fields'
 
@@ -348,6 +349,12 @@ export async function logPrint(db: Database, entry: PrintEntry): Promise<{ id: s
       if (existing) return existing
     }
     const result = await logPrintBase(tx, { ...entry, recordingKey })
+    await emitEvent(tx, 'print.logged', {
+      id: result.id,
+      href: printHref(result.id),
+      ...(await modelOf(tx, entry.modelId)),
+      status: entry.status ?? 'success',
+    })
     if (entry.filamentUsage !== undefined) {
       const usage = await reconcilePrintUsage(
         tx,
@@ -398,7 +405,26 @@ export async function updatePrint(
         }
       : entry
     await updatePrintBase(tx, printId, usageSummary(settings, usage, manual))
+    await emitEvent(tx, 'print.updated', {
+      id: printId,
+      href: printHref(printId),
+      ...(await modelOf(tx, previous.modelId)),
+    })
   })
+}
+
+function printHref(id: string): string {
+  return `/api/v1/prints/${id}`
+}
+
+/** The printed model as the API names it, for print events. */
+async function modelOf(db: EventDb, modelId: string) {
+  const [model] = await db
+    .select({ publicId: schema.models.publicId })
+    .from(schema.models)
+    .where(eq(schema.models.id, modelId))
+    .limit(1)
+  return model ? { modelPublicId: model.publicId, modelHref: modelHref(model.publicId) } : {}
 }
 export async function deletePrint(db: Database, printId: string, actorId?: string): Promise<void> {
   await db.transaction(async (tx) => {
@@ -410,23 +436,32 @@ export async function deletePrint(db: Database, printId: string, actorId?: strin
     if (!previous) return
     await reconcilePrintUsage(tx, printId, [], previous.status, 'in_progress', actorId)
     await tx.delete(schema.printRuns).where(eq(schema.printRuns.id, printId))
+    await emitEvent(tx, 'print.deleted', { id: printId, ...(await modelOf(tx, previous.modelId)) })
   })
 }
 
 export async function listPrints(
   db: Database,
   options: {
+    /** One print by id; the API's single-print lookup. */
+    id?: string
     modelId?: string
     /** Empty or absent means every outcome. */
     status?: PrintStatus[]
     limit?: number
     offset?: number
+    /** Keyset for the API: continue after this print, in the same order. */
+    after?: { sortAt: Date; createdAt: Date; id: string }
   } = {},
 ): Promise<PrintRun[]> {
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 200)
 
   const conditions = [
+    options.id ? sql`p.id = ${options.id}` : null,
     options.modelId ? sql`p.model_id = ${options.modelId}` : null,
+    options.after
+      ? sql`(date_trunc('milliseconds', coalesce(p.started_at, p.created_at)), date_trunc('milliseconds', p.created_at), p.id) < (${options.after.sortAt.toISOString()}::timestamptz, ${options.after.createdAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
+      : null,
     /*
      * sql.param() rather than a bare array: Drizzle spreads a plain array into
      * separate placeholders, which turns `= ANY($1)` into `= ANY($1,$2)` and
@@ -490,7 +525,10 @@ export async function listPrints(
     LEFT JOIN "user" u ON u.id = p.user_id
     ${where}
     -- Newest first, falling back to created_at for a print with no start time.
-    ORDER BY coalesce(p.started_at, p.created_at) DESC, p.created_at DESC
+    -- Milliseconds, because a cursor carries a JS Date and Postgres keeps
+    -- microseconds; the id breaks ties, so a cursor has one place to resume.
+    ORDER BY date_trunc('milliseconds', coalesce(p.started_at, p.created_at)) DESC,
+             date_trunc('milliseconds', p.created_at) DESC, p.id DESC
     LIMIT ${limit} OFFSET ${Math.max(options.offset ?? 0, 0)}
   `)
 

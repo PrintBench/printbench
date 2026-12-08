@@ -26,7 +26,16 @@ import { BackupError, IDENTIFIER } from './manifest'
 export const EXCLUDED_TABLES = new Set([
   'session',
   'verification',
+  // API and clipper tokens are bearer credentials for this instance only.
+  'api_tokens',
+  // Gone since the move to api_tokens; kept so an older schema's copy is skipped too.
   'clipper_tokens',
+  // Webhooks share a signing secret with their receiver, encrypted under this instance's
+  // secret, so they are re-added after a restore like tokens. Their events and delivery
+  // log describe this machine, and restoring pending deliveries would send them again.
+  'webhooks',
+  'webhook_deliveries',
+  'domain_events',
   'app_logs',
   'process_status',
   // What this machine's scheduled backups did; the bucket is the real record.

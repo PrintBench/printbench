@@ -29,6 +29,7 @@ import { handleUploadRequest } from './http/upload'
 import { createBackupHandler } from './backup/http'
 import { runBucketBackup } from './backup/scheduled'
 import { activeWatchCount, startWatchReconciler } from './watch/watcher'
+import { startWebhookSender } from './webhooks/sender'
 import { createDemoScheduler } from './demo/schedule'
 
 // Must run before anything reads DATABASE_URL.
@@ -219,12 +220,26 @@ async function startWork(): Promise<void> {
    */
   stopWatching = startWatchReconciler()
   console.log('[worker] watch reconciler started, sweeping every 60s')
+
+  /*
+   * Webhooks run beside the job queue rather than on it: the deliveries table
+   * is its own queue, with exact retry times a pg-boss retry policy cannot
+   * express, and a NOTIFY wakes the sender the moment an event is recorded.
+   */
+  stopWebhooks = startWebhookSender({
+    db,
+    pool,
+    userAgent: `PrintBench/${appVersion() ?? 'dev'} (webhooks)`,
+  })
+  console.log('[worker] webhook sender started')
 }
 
 /** Stops handlers and watchers, waiting for running jobs to finish. */
 async function pauseWork(): Promise<void> {
   await stopWatching?.()
   stopWatching = undefined
+  await stopWebhooks?.()
+  stopWebhooks = undefined
   await queue.stop()
   console.log('[worker] job handlers paused')
 }
@@ -280,6 +295,7 @@ async function main(): Promise<void> {
  */
 let shuttingDown = false
 let stopWatching: (() => Promise<void>) | undefined
+let stopWebhooks: (() => Promise<void>) | undefined
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true

@@ -35,6 +35,7 @@ export const AUDIT_ACTIONS = {
   'model.restored': 'Restored a removed model',
   'model.moved': 'Moved a model',
   'model.imported': 'Started a model import',
+  'model.uploaded': 'Started an upload',
   'model.shared': 'Created a share link',
   'model.unshared': 'Revoked a share link',
   'model.sent_to_printer': 'Sent a file to a printer',
@@ -82,6 +83,14 @@ export const AUDIT_ACTIONS = {
   'request.completed': 'Print request completed',
   'request.deleted': 'Removed a print request',
 
+  'filament.created': 'Added a filament',
+  'filament.updated': 'Changed a filament',
+  'filament.archived': 'Archived a filament',
+  'spool.created': 'Added a spool',
+  'spool.updated': 'Changed a spool',
+  'spool.archived': 'Archived a spool',
+  'spool.measured': 'Corrected what is left on a spool',
+
   'printer.created': 'Added a printer',
   'printer.updated': 'Changed a printer',
   'printer.deleted': 'Removed a printer',
@@ -90,6 +99,14 @@ export const AUDIT_ACTIONS = {
   'settings.reset': 'Reset a setting',
 
   'integration.connected': 'Saved import credentials',
+  'token.created': 'Created an API token',
+  'token.revoked': 'Revoked an API token',
+
+  'webhook.created': 'Added a webhook',
+  'webhook.updated': 'Changed a webhook',
+  'webhook.deleted': 'Removed a webhook',
+  'webhook.secret_rotated': 'Rotated a webhook signing secret',
+  'webhook.disabled': 'Turned off a failing webhook',
 
   'health.rechecked': 'Re-examined library health',
   'health.problems_updated': 'Triaged health problems',
@@ -122,6 +139,8 @@ export const AUDIT_CATEGORIES = {
   printer: 'Printers',
   settings: 'Settings',
   integration: 'Integrations',
+  token: 'API tokens',
+  webhook: 'Webhooks',
   health: 'Health',
   maintenance: 'Maintenance',
   diagnostics: 'Diagnostics',
@@ -211,6 +230,15 @@ export interface AuditFilter {
   query?: string
   from?: Date
   to?: Date
+  actorId?: string
+  /** One action exactly, e.g. `model.updated`. */
+  action?: string
+  /**
+   * Only events older than this one, in the list's order. Compared at
+   * millisecond precision because a cursor carries JavaScript's milliseconds
+   * while Postgres keeps microseconds.
+   */
+  before?: { at: Date; id: string }
   limit?: number
   offset?: number
 }
@@ -224,6 +252,15 @@ function auditWhere(filter: AuditFilter): SQL | undefined {
   if (filter.outcome) conditions.push(eq(t.outcome, filter.outcome))
   if (filter.from) conditions.push(gte(t.occurredAt, filter.from))
   if (filter.to) conditions.push(lte(t.occurredAt, filter.to))
+  if (filter.actorId) conditions.push(eq(t.actorId, filter.actorId))
+  if (filter.action) conditions.push(eq(t.action, filter.action))
+  if (filter.before) {
+    const at = sql`date_trunc('milliseconds', ${t.occurredAt})`
+    conditions.push(
+      sql`(${at} < ${filter.before.at.toISOString()}::timestamptz
+           OR (${at} = ${filter.before.at.toISOString()}::timestamptz AND ${t.id} < ${filter.before.id}))`,
+    )
+  }
   const query = filter.query?.trim()
   if (query) {
     const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
@@ -249,7 +286,10 @@ export async function listAuditEvents(
       .select()
       .from(schema.auditEvents)
       .where(where)
-      .orderBy(desc(schema.auditEvents.occurredAt), desc(schema.auditEvents.id))
+      .orderBy(
+        desc(sql`date_trunc('milliseconds', ${schema.auditEvents.occurredAt})`),
+        desc(schema.auditEvents.id),
+      )
       .limit(Math.min(filter.limit ?? 50, 5000))
       .offset(filter.offset ?? 0),
     db.select({ total: count() }).from(schema.auditEvents).where(where),

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
 import { isDemoMode } from '../config/demo'
+import { emitEvent } from '../webhooks/emit'
 
 /**
  * Site-wide settings.
@@ -46,6 +47,22 @@ export interface Settings {
    * at all can turn it off here.
    */
   updateChecks: boolean
+  /**
+   * Longest lifetime, in days, a new API token may be given. Zero lifts the
+   * cap. Lowering it does not shorten tokens that already exist.
+   */
+  apiTokenMaxLifetimeDays: number
+  /** Whether a new API token may be made that never expires. */
+  apiTokenAllowNonExpiring: boolean
+  /** Requests each API token may make per minute before being told to wait. */
+  apiRequestsPerMinute: number
+  /**
+   * Whether webhooks may be sent to private network addresses (a LAN Home
+   * Assistant, n8n on the same box). On by default because PrintBench is
+   * self-hosted and that is where most receivers live. Link-local and cloud
+   * metadata addresses are refused either way.
+   */
+  webhookAllowPrivateNetworks: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -59,6 +76,11 @@ export const DEFAULT_SETTINGS: Settings = {
   auditRetentionDays: 365,
   logRetentionDays: 14,
   updateChecks: true,
+  apiTokenMaxLifetimeDays: 365,
+  // Off by default: a forgotten integration's token should die on its own.
+  apiTokenAllowNonExpiring: false,
+  apiRequestsPerMinute: 600,
+  webhookAllowPrivateNetworks: true,
 }
 
 export class SettingsValidationError extends Error {
@@ -88,7 +110,29 @@ export function validate<K extends keyof Settings>(key: K, value: unknown): Sett
     case 'trackMetadataProblems':
     case 'writeSidecars':
     case 'updateChecks':
+    case 'apiTokenAllowNonExpiring':
+    case 'webhookAllowPrivateNetworks':
       return Boolean(value) as Settings[K]
+
+    case 'apiTokenMaxLifetimeDays': {
+      const days = Number(value)
+      if (!Number.isFinite(days) || days < 0 || days > 3650) {
+        throw new SettingsValidationError(
+          'Allow tokens to live between 1 and 3650 days, or 0 for no limit.',
+        )
+      }
+      return Math.round(days) as Settings[K]
+    }
+
+    case 'apiRequestsPerMinute': {
+      const requests = Number(value)
+      if (!Number.isFinite(requests) || requests < 10 || requests > 100_000) {
+        throw new SettingsValidationError(
+          'Allow between 10 and 100,000 API requests per minute per token.',
+        )
+      }
+      return Math.round(requests) as Settings[K]
+    }
 
     case 'defaultRole': {
       if (value !== 'viewer' && value !== 'member') {
@@ -207,6 +251,13 @@ export async function updateSettings(db: Database, patch: Partial<Settings>): Pr
       VALUES (${key}, ${JSON.stringify(value)}::jsonb, now())
       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = now()`)
   }
+  if (validated.length > 0) {
+    await emitEvent(db, 'settings.updated', {
+      id: 'settings',
+      href: '/api/v1/settings',
+      changed: validated.map(([key]) => key),
+    })
+  }
 
   return getSettings(db)
 }
@@ -214,4 +265,10 @@ export async function updateSettings(db: Database, patch: Partial<Settings>): Pr
 /** Drops a setting so it falls back to its default. */
 export async function resetSetting(db: Database, key: keyof Settings): Promise<void> {
   await db.execute(sql`DELETE FROM settings WHERE key = ${key}`)
+  await emitEvent(db, 'settings.updated', {
+    id: 'settings',
+    href: '/api/v1/settings',
+    changed: [key],
+    reset: true,
+  })
 }

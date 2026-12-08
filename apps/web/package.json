@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@pb/api": "*",
     "@pb/auth": "*",
     "@pb/core": "*",
     "@pb/db": "*",

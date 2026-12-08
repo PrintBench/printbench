@@ -13,6 +13,8 @@ import { modelFormatSql, modelGeometrySql, modelThumbnailSql } from './model-for
 export type ModelListRow = {
   id: string
   public_id: string
+  library_id: string
+  creator_id: string | null
   name: string
   path: string
   file_count: number
@@ -36,6 +38,14 @@ export interface ModelListPage {
   total: number
 }
 
+/** Narrows the model list. Each is optional; together they must all match. */
+export interface ModelListFilter {
+  libraryId?: string
+  creatorId?: string
+  tagId?: string
+  collectionId?: string
+}
+
 /**
  * One page of present models, ordered by name.
  *
@@ -46,12 +56,26 @@ export interface ModelListPage {
  */
 export async function listModelPage(
   db: Database,
-  options: { after?: { name: string; id: string }; limit: number },
+  options: { after?: { name: string; id: string }; limit: number; filter?: ModelListFilter },
 ): Promise<ModelListPage> {
-  const { after, limit } = options
+  const { after, limit, filter = {} } = options
+  const filters = sql.join(
+    [
+      filter.libraryId ? sql`AND m.library_id = ${filter.libraryId}` : sql``,
+      filter.creatorId ? sql`AND m.creator_id = ${filter.creatorId}` : sql``,
+      filter.tagId
+        ? sql`AND EXISTS (SELECT 1 FROM model_tags mt WHERE mt.model_id = m.id AND mt.tag_id = ${filter.tagId})`
+        : sql``,
+      filter.collectionId
+        ? sql`AND EXISTS (SELECT 1 FROM collection_models cm WHERE cm.model_id = m.id AND cm.collection_id = ${filter.collectionId})`
+        : sql``,
+    ],
+    sql` `,
+  )
 
   const result = await db.execute<ModelListRow>(sql`
-    SELECT m.id, m.public_id, m.name, m.path, m.file_count, m.total_size, m.is_package,
+    SELECT m.id, m.public_id, m.library_id, m.creator_id, m.name, m.path, m.file_count,
+           m.total_size, m.is_package,
            l.name AS library_name,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            CASE WHEN f.category = 'image' THEN f.id END AS preview_image_file_id,
@@ -63,13 +87,14 @@ export async function listModelPage(
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
     WHERE m.missing_at IS NULL
+      ${filters}
       ${after ? sql`AND (m.name, m.id) > (${after.name}, ${after.id}::uuid)` : sql``}
     ORDER BY m.name ASC, m.id ASC
     LIMIT ${limit + 1}
   `)
 
   const totals = await db.execute<{ n: number }>(
-    sql`SELECT count(*)::int AS n FROM models WHERE missing_at IS NULL`,
+    sql`SELECT count(*)::int AS n FROM models m WHERE m.missing_at IS NULL ${filters}`,
   )
 
   return {
@@ -101,6 +126,9 @@ export type ModelDetailRow = {
   bbox_x: string | null
   bbox_y: string | null
   bbox_z: string | null
+  /** The file whose thumbnail stands for the model, as in the model list. */
+  thumb_file_id: string | null
+  creator_id: string | null
   library_name: string
   library_path: string
   /** Only a library this app owns may have its files deleted. */
@@ -180,10 +208,12 @@ export async function getModelDetail(db: Database, publicId: string): Promise<Mo
            m.missing_at, m.share_token,
            m.preview_file_id,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z,
+           thumb.id AS thumb_file_id, m.creator_id,
            l.name AS library_name, l.path AS library_path,
            (l.kind = 'managed' OR l.allow_writes) AS library_writable
     FROM models m JOIN libraries l ON l.id = m.library_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
+    LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
     WHERE m.public_id = ${publicId} LIMIT 1
   `)
 

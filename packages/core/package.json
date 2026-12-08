@@ -14,7 +14,8 @@
     "./health": "./src/health/problem-kinds.ts",
     "./prints": "./src/services/print-fields.ts",
     "./filaments": "./src/services/filament-fields.ts",
-    "./filament-catalog-sync": "./src/services/filament-catalog-sync.ts"
+    "./filament-catalog-sync": "./src/services/filament-catalog-sync.ts",
+    "./webhook-events": "./src/webhooks/event-types.ts"
   },
   "scripts": {
     "build": "tsc --build",

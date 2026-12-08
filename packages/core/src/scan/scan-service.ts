@@ -16,6 +16,7 @@ import { nanoid } from 'nanoid'
 import { excludedPaths } from '../services/delete-service'
 import { SYSTEM_ACTOR, recordAudit } from '../diagnostics/audit-service'
 import type { Database } from '@pb/db'
+import { emitEvent, modelHref } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import {
   groupModels,
@@ -157,6 +158,12 @@ export async function scanLibraryUnderLock(
         errors: [{ reason: detail }],
       })
       .where(eq(schema.scanRuns.id, scanRunId))
+    await emitEvent(db, 'scan.failed', {
+      ...scanEvent(scanRunId, library.id),
+      status: 'aborted',
+      reason,
+      detail,
+    })
     return outcome
   }
 
@@ -334,6 +341,12 @@ export async function scanLibraryUnderLock(
       .update(schema.libraries)
       .set({ lastScanId: scanRunId, updatedAt: new Date() })
       .where(eq(schema.libraries.id, library.id))
+    await emitEvent(db, 'scan.completed', {
+      ...scanEvent(scanRunId, library.id),
+      modelsCreated: outcome.modelsCreated,
+      modelsUpdated: outcome.modelsUpdated,
+      modelsMissing: outcome.modelsMissing,
+    })
 
     options.onProgress?.({ phase: 'done' })
     return outcome
@@ -344,8 +357,17 @@ export async function scanLibraryUnderLock(
       .update(schema.scanRuns)
       .set({ status: 'failed', finishedAt: new Date(), errors: [{ reason: message }] })
       .where(eq(schema.scanRuns.id, scanRunId))
+    await emitEvent(db, 'scan.failed', {
+      ...scanEvent(scanRunId, library.id),
+      status: 'failed',
+      detail: message,
+    })
     throw error
   }
+}
+
+function scanEvent(scanRunId: string, libraryId: string) {
+  return { id: scanRunId, href: `/api/v1/scans/${scanRunId}`, libraryId }
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +429,7 @@ async function upsertModelRows(
       })
       .where(eq(schema.models.id, modelId))
   } else {
+    const publicId = nanoid(12)
     const inserted = await db
       .insert(schema.models)
       .values({
@@ -415,7 +438,7 @@ async function upsertModelRows(
         name: model.name,
         embeddedMetadataState: 'pending',
         slug: slugify(model.name) || 'model',
-        publicId: nanoid(12),
+        publicId,
         isFileModel: model.isFileModel,
         isPackage: model.isPackage,
         lastSeenAt: seenAt,
@@ -423,6 +446,13 @@ async function upsertModelRows(
       .returning({ id: schema.models.id })
     modelId = inserted[0]!.id
     created = true
+    await emitEvent(db, 'model.created', {
+      id: modelId,
+      publicId,
+      href: modelHref(publicId),
+      name: model.name,
+      libraryId,
+    })
   }
 
   if (sourceImportId) {

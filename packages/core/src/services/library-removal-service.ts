@@ -1,5 +1,6 @@
 import { and, asc, eq, isNotNull, isNull, ne } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { withLibraryScanLock } from '../scan/library-scan-lock'
 import { createStorageAdapter } from '../storage/factory'
@@ -192,6 +193,7 @@ export async function requestLibraryRemoval(
       .where(and(eq(schema.libraries.id, libraryId), isNull(schema.libraries.removalMode)))
       .returning({ name: schema.libraries.name, backend: schema.libraries.backend })
     if (!removed) return { ok: false, error: 'That library is already being removed.' }
+    await emitEvent(db, 'library.removed', { id: libraryId, name: removed.name, mode: 'forget' })
     return { ok: true, data: { ...removed, queued: false } }
   }
 
@@ -532,6 +534,11 @@ export async function carryOutLibraryRemoval(
       }
 
       await db.delete(schema.libraries).where(eq(schema.libraries.id, libraryId))
+      await emitEvent(db, 'library.removed', {
+        id: libraryId,
+        name: row.name,
+        mode: library.removalMode,
+      })
       return { ...outcome, status: 'removed' as const }
     })
   } catch (error) {

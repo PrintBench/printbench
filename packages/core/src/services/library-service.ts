@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { desc, eq, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { schema, type Database } from '@pb/db'
+import { emitEvent, libraryHref } from '../webhooks/emit'
 import { DEMO_UNAVAILABLE, isDemoMode } from '../config/demo'
 import { isDemoSeededLibrary } from '../config/demo-server'
 import { groupModels, type GroupingMode } from '../library/grouping'
@@ -305,6 +306,11 @@ export async function createLibrary(
       writeSidecar: input.writeSidecar,
     })
     if (!created.ok) return created
+    await emitEvent(db, 'library.created', {
+      id: created.data.id,
+      href: libraryHref(created.data.id),
+      name,
+    })
     return { ok: true, data: { id: created.data.id, name, backend: 's3' } }
   }
 
@@ -364,6 +370,7 @@ export async function createLibrary(
     })
     .returning({ id: schema.libraries.id })
 
+  await emitEvent(db, 'library.created', { id: created!.id, href: libraryHref(created!.id), name })
   return { ok: true, data: { id: created!.id, name, backend: 'local' } }
 }
 
@@ -396,6 +403,7 @@ export async function setLibrarySchedule(
   // Matching no rows is not success; saying otherwise reports a saved
   // schedule that was not saved.
   if (!updated) return { ok: false, error: 'That library no longer exists.' }
+  await emitEvent(db, 'library.updated', { id: libraryId, href: libraryHref(libraryId) })
   return { ok: true, data: updated }
 }
 
@@ -419,6 +427,7 @@ export async function setLibraryWatch(
     .returning({ name: schema.libraries.name })
 
   if (!updated) return { ok: false, error: 'That library no longer exists.' }
+  await emitEvent(db, 'library.updated', { id: libraryId, href: libraryHref(libraryId) })
   return { ok: true, data: updated }
 }
 

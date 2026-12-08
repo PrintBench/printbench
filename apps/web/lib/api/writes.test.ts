@@ -1,0 +1,324 @@
+// @covers API-001 API-002
+// @contract api/contracts
+import { randomUUID } from 'node:crypto'
+import { eq, inArray, sql } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { createApiToken, revokeAnyApiToken } from '@pb/auth/api-tokens'
+import { getDb, schema } from '@pb/db'
+import { POST as scanLibrary } from '@/app/api/v1/libraries/[id]/scans/route'
+import { PATCH as patchPrint } from '@/app/api/v1/prints/[id]/route'
+import { POST as logPrint } from '@/app/api/v1/prints/route'
+import { DELETE as resetSetting } from '@/app/api/v1/settings/[key]/route'
+import { GET as listUsers } from '@/app/api/v1/users/route'
+import { GET as readSettings, PATCH as patchSettings } from '@/app/api/v1/settings/route'
+import { PATCH as patchRequest } from '@/app/api/v1/queue/[id]/route'
+import { POST as createRequest } from '@/app/api/v1/queue/route'
+import type { apiRoute } from './handler'
+
+/*
+ * The write side of the API through the real route handlers and Postgres:
+ * that a retried create does its work once, that PATCH changes only what it
+ * names, and that writes keep to the same who-may-do-what as the UI.
+ */
+
+type Route = ReturnType<typeof apiRoute>
+
+const viewer = randomUUID()
+const member = randomUUID()
+const admin = randomUUID()
+const demoted = randomUUID()
+const library = randomUUID()
+const model = randomUUID()
+const publicId = 'wrtest' + randomUUID().slice(0, 8)
+const tokens: Record<string, string> = {}
+
+async function send(
+  route: Route,
+  method: string,
+  token: string,
+  body: unknown,
+  { params = {}, key }: { params?: Record<string, string>; key?: string } = {},
+) {
+  const headers = new Headers({
+    Authorization: 'Bearer ' + token,
+    'Content-Type': 'application/json',
+  })
+  if (key) headers.set('Idempotency-Key', key)
+  const response = await route(
+    new Request('http://localhost/api/v1/test', { method, headers, body: JSON.stringify(body) }),
+    { params: Promise.resolve(params) },
+  )
+  return { status: response.status, headers: response.headers, body: await response.json() }
+}
+
+describe('API writes', { tags: ['integration'] }, () => {
+  beforeAll(async () => {
+    const db = getDb()
+    await db.insert(schema.user).values([
+      { id: viewer, name: 'Write viewer', email: viewer + '@example.test', role: 'viewer' },
+      { id: member, name: 'Write member', email: member + '@example.test', role: 'member' },
+      { id: admin, name: 'Write admin', email: admin + '@example.test', role: 'admin' },
+      { id: demoted, name: 'Soon a member', email: demoted + '@example.test', role: 'admin' },
+    ])
+    await db.insert(schema.libraries).values({ id: library, name: 'Writes ' + library, path: '/w' })
+    await db.execute(sql`
+      INSERT INTO models (id, library_id, path, name, slug, public_id, file_count, total_size)
+      VALUES (${model}, ${library}, 'writes', 'Write test model', ${'wr-' + model},
+              ${publicId}, 1, 10)`)
+
+    const mint = async (userId: string, role: string, scopes: string[]) =>
+      (await createApiToken(db, { userId, role, name: 'Writes', scopes, expiresAt: null })).token
+    tokens.viewer = await mint(viewer, 'viewer', ['queue:write'])
+    tokens.member = await mint(member, 'member', ['queue:write', 'print:write'])
+    tokens.scanOnly = await mint(admin, 'admin', ['library:scan'])
+    tokens.settings = await mint(admin, 'admin', ['settings:read', 'settings:write'])
+    tokens.users = await mint(admin, 'admin', ['user:read'])
+    tokens.demoted = await mint(demoted, 'admin', ['settings:read'])
+  })
+
+  afterAll(async () => {
+    const db = getDb()
+    const users = [viewer, member, admin, demoted]
+    await db.delete(schema.settings).where(eq(schema.settings.key, 'missingGraceDays'))
+    await db.delete(schema.printRequests).where(inArray(schema.printRequests.createdBy, users))
+    await db.delete(schema.printRuns).where(eq(schema.printRuns.modelId, model))
+    await db.delete(schema.models).where(eq(schema.models.id, model))
+    await db.delete(schema.libraries).where(eq(schema.libraries.id, library))
+    await db.delete(schema.auditEvents).where(inArray(schema.auditEvents.actorId, users))
+    await db.delete(schema.user).where(inArray(schema.user.id, users))
+  })
+
+  describe('Idempotency-Key', () => {
+    it('answers a repeat with the first result and does the work once', async () => {
+      const key = 'retry-' + randomUUID()
+      const first = await send(
+        createRequest,
+        'POST',
+        tokens.member!,
+        { title: 'Retry me' },
+        { key },
+      )
+      expect(first.status).toBe(201)
+      expect(first.headers.get('Location')).toBe(`/api/v1/queue/${first.body.id}`)
+
+      const again = await send(
+        createRequest,
+        'POST',
+        tokens.member!,
+        { title: 'Retry me' },
+        { key },
+      )
+      expect(again.status).toBe(201)
+      expect(again.headers.get('Idempotent-Replayed')).toBe('true')
+      expect(again.headers.get('Location')).toBe(first.headers.get('Location'))
+      expect(again.body).toEqual(first.body)
+
+      const rows = await getDb()
+        .select()
+        .from(schema.printRequests)
+        .where(eq(schema.printRequests.title, 'Retry me'))
+      expect(rows).toHaveLength(1)
+    })
+
+    it('refuses the same key for a different request', async () => {
+      const key = 'reuse-' + randomUUID()
+      expect(
+        (await send(createRequest, 'POST', tokens.member!, { title: 'One' }, { key })).status,
+      ).toBe(201)
+      const other = await send(createRequest, 'POST', tokens.member!, { title: 'Two' }, { key })
+      expect(other.status).toBe(422)
+      expect(other.body.code).toBe('idempotency_key_reused')
+    })
+
+    it('lets a key go when its call fails, so the retry really runs', async () => {
+      const key = 'fails-' + randomUUID()
+      const failed = await send(
+        createRequest,
+        'POST',
+        tokens.member!,
+        { title: 'Linked', modelPublicId: 'no-such-model' },
+        { key },
+      )
+      expect(failed.status).toBe(422)
+      const fixed = await send(
+        createRequest,
+        'POST',
+        tokens.member!,
+        { title: 'Linked', modelPublicId: publicId },
+        { key },
+      )
+      expect(fixed.status).toBe(201)
+      expect(fixed.headers.get('Idempotent-Replayed')).toBeNull()
+      expect(fixed.body.model.publicId).toBe(publicId)
+    })
+
+    it('belongs to one token: another token may use the same key for its own call', async () => {
+      const key = 'shared-' + randomUUID()
+      const mine = await send(createRequest, 'POST', tokens.member!, { title: 'Mine' }, { key })
+      const theirs = await send(createRequest, 'POST', tokens.viewer!, { title: 'Theirs' }, { key })
+      expect(theirs.status).toBe(201)
+      expect(theirs.body.id).not.toBe(mine.body.id)
+    })
+  })
+
+  it('changes only the fields a PATCH names', async () => {
+    const logged = await send(logPrint, 'POST', tokens.member!, {
+      modelPublicId: publicId,
+      status: 'in_progress',
+      notes: 'Brim on the left',
+      settings: { material: 'PETG', layerHeightMm: 0.2 },
+    })
+    expect(logged.status).toBe(201)
+
+    const patched = await send(
+      patchPrint,
+      'PATCH',
+      tokens.member!,
+      { status: 'success', rating: 4 },
+      { params: { id: logged.body.id } },
+    )
+    expect(patched.status).toBe(200)
+    expect(patched.body).toMatchObject({
+      status: 'success',
+      rating: 4,
+      notes: 'Brim on the left',
+      settings: { material: 'PETG', layerHeightMm: 0.2 },
+    })
+
+    const cleared = await send(
+      patchPrint,
+      'PATCH',
+      tokens.member!,
+      { notes: null },
+      { params: { id: logged.body.id } },
+    )
+    expect(cleared.body).toMatchObject({ notes: null, rating: 4, status: 'success' })
+  })
+
+  describe('the queue keeps the rules the queue page has', () => {
+    it('lets a viewer change their own request, but not finish it or touch anyone else’s', async () => {
+      const own = await send(createRequest, 'POST', tokens.viewer!, { title: 'Viewer asks' })
+      expect(own.status).toBe(201)
+      const params = { id: own.body.id }
+
+      const renamed = await send(
+        patchRequest,
+        'PATCH',
+        tokens.viewer!,
+        { title: 'Viewer asks nicely', quantity: 2 },
+        { params },
+      )
+      expect(renamed.status).toBe(200)
+      expect(renamed.body).toMatchObject({ title: 'Viewer asks nicely', quantity: 2 })
+
+      const finish = await send(
+        patchRequest,
+        'PATCH',
+        tokens.viewer!,
+        { status: 'done' },
+        { params },
+      )
+      expect(finish.status).toBe(403)
+      expect(finish.body.code).toBe('forbidden')
+
+      const others = await send(createRequest, 'POST', tokens.member!, { title: 'Member asks' })
+      const meddle = await send(
+        patchRequest,
+        'PATCH',
+        tokens.viewer!,
+        { title: 'Mine now' },
+        { params: { id: others.body.id } },
+      )
+      expect(meddle.status).toBe(403)
+
+      // A member works through it, and is recorded as having done so.
+      const done = await send(patchRequest, 'PATCH', tokens.member!, { status: 'done' }, { params })
+      expect(done.status).toBe(200)
+      expect(done.body.status).toBe('done')
+      const [event] = await getDb()
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.targetId, own.body.id))
+        .orderBy(sql`${schema.auditEvents.occurredAt} DESC`)
+        .limit(1)
+      expect(event).toMatchObject({ action: 'request.completed', actorId: member })
+      expect(event!.detail).toMatchObject({ via: 'api', from: 'requested', to: 'done' })
+    })
+  })
+
+  it('needs a token that may change libraries to force a full rescan, even for an admin', async () => {
+    const forced = await send(
+      scanLibrary,
+      'POST',
+      tokens.scanOnly!,
+      { force: true },
+      { params: { id: library } },
+    )
+    expect(forced.status).toBe(403)
+    expect(forced.body.code).toBe('insufficient_scope')
+  })
+
+  describe('system settings', () => {
+    it('changes nothing when one value is bad, and records a change that went through', async () => {
+      const before = (await send(readSettings, 'GET', tokens.settings!, undefined)).body
+
+      const bad = await send(patchSettings, 'PATCH', tokens.settings!, {
+        missingGraceDays: before.missingGraceDays + 1,
+        logRetentionDays: 9000,
+      })
+      expect(bad.status).toBe(422)
+      expect((await send(readSettings, 'GET', tokens.settings!, undefined)).body).toEqual(before)
+
+      const good = await send(patchSettings, 'PATCH', tokens.settings!, {
+        missingGraceDays: before.missingGraceDays + 1,
+      })
+      expect(good.status).toBe(200)
+      expect(good.body).toEqual({ ...before, missingGraceDays: before.missingGraceDays + 1 })
+      const [event] = await getDb()
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.actorId, admin))
+        .orderBy(sql`${schema.auditEvents.occurredAt} DESC`)
+        .limit(1)
+      expect(event).toMatchObject({ action: 'settings.updated' })
+      expect(event!.detail).toMatchObject({ via: 'api', changed: 'missingGraceDays' })
+
+      const reset = await send(resetSetting, 'DELETE', tokens.settings!, undefined, {
+        params: { key: 'missingGraceDays' },
+      })
+      expect(reset.status).toBe(200)
+      expect(reset.body.missingGraceDays).toBe(30)
+    })
+
+    it('stops answering an admin token once its owner is no longer an admin', async () => {
+      expect((await send(readSettings, 'GET', tokens.demoted!, undefined)).status).toBe(200)
+      await getDb().update(schema.user).set({ role: 'member' }).where(eq(schema.user.id, demoted))
+      const after = await send(readSettings, 'GET', tokens.demoted!, undefined)
+      expect(after.status).toBe(403)
+      expect(after.body.code).toBe('forbidden')
+    })
+  })
+
+  it('lists accounts with when each was last seen using the API', async () => {
+    // The member's token has been used by the tests above.
+    const listed = await send(listUsers, 'GET', tokens.users!, undefined)
+    expect(listed.status).toBe(200)
+    const entry = listed.body.data.find((user: { id: string }) => user.id === member)
+    expect(entry).toMatchObject({ role: 'member', banned: false })
+    expect(entry.lastSeenAt).not.toBeNull()
+  })
+
+  it('stops a token an admin revokes on its owner’s behalf', async () => {
+    const created = await createApiToken(getDb(), {
+      userId: member,
+      role: 'member',
+      name: 'Leaked',
+      scopes: ['queue:write'],
+      expiresAt: null,
+    })
+    expect(await revokeAnyApiToken(getDb(), created.entry.id)).toMatchObject({ userId: member })
+    const refused = await send(createRequest, 'POST', created.token, { title: 'Too late' })
+    expect(refused.status).toBe(401)
+    expect(refused.body.code).toBe('token_revoked')
+  })
+})

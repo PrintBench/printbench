@@ -81,6 +81,27 @@ export async function toggleLike(
   return { liked: true }
 }
 
+/**
+ * Likes or unlikes outright, whatever the state was. An API client retrying a
+ * "like" must not undo it, which a toggle would.
+ */
+export async function setLiked(
+  db: Database,
+  userId: string,
+  modelId: string,
+  liked: boolean,
+): Promise<void> {
+  const listId = await ensureLikedList(db, userId)
+  if (liked) {
+    await db.execute(sql`
+      INSERT INTO list_items (list_id, model_id) VALUES (${listId}, ${modelId})
+      ON CONFLICT DO NOTHING`)
+  } else {
+    await db.execute(sql`
+      DELETE FROM list_items WHERE list_id = ${listId} AND model_id = ${modelId}`)
+  }
+}
+
 export async function isLiked(db: Database, userId: string, modelId: string): Promise<boolean> {
   const rows = await db.execute<{ ok: boolean }>(sql`
     SELECT true AS ok FROM list_items li
@@ -119,6 +140,8 @@ export interface LikedModel {
   path: string
   fileCount: number
   totalSize: number
+  libraryId: string
+  creatorId: string | null
   libraryName: string
   isPackage: boolean
   /** Representative live model format, independent of the thumbnail file. */
@@ -135,13 +158,23 @@ export interface LikedModel {
 export async function listLiked(
   db: Database,
   userId: string,
-  options: { limit?: number; offset?: number } = {},
+  options: {
+    limit?: number
+    offset?: number
+    /** Keyset for the API: continue after this like, in the same order. */
+    after?: { addedAt: Date; modelId: string }
+  } = {},
 ): Promise<LikedModel[]> {
+  const after = options.after
+    ? sql`AND (date_trunc('milliseconds', li.created_at), m.id) < (${options.after.addedAt.toISOString()}::timestamptz, ${options.after.modelId}::uuid)`
+    : sql``
   const limit = Math.min(Math.max(options.limit ?? 60, 1), 200)
 
   const rows = await db.execute<{
     id: string
     public_id: string
+    library_id: string
+    creator_id: string | null
     name: string
     path: string
     file_count: number
@@ -157,7 +190,8 @@ export async function listLiked(
     bbox_z: string | null
     added_at: string
   }>(sql`
-    SELECT m.id, m.public_id, m.name, m.path, m.file_count, m.total_size, m.is_package,
+    SELECT m.id, m.public_id, m.library_id, m.creator_id, m.name, m.path, m.file_count,
+           m.total_size, m.is_package,
            l.name AS library_name, li.created_at AS added_at,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z,
@@ -170,14 +204,18 @@ export async function listLiked(
     LEFT JOIN model_files selected ON selected.id = m.preview_file_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
-    WHERE lst.user_id = ${userId} AND lst.kind = 'liked' AND m.missing_at IS NULL
+    WHERE lst.user_id = ${userId} AND lst.kind = 'liked' AND m.missing_at IS NULL ${after}
     -- Most recently liked first: the reason you liked it is usually recent.
-    ORDER BY li.created_at DESC
+    -- Milliseconds, because a cursor carries a JS Date and Postgres keeps
+    -- microseconds; the model id breaks ties, so a cursor has one place to resume.
+    ORDER BY date_trunc('milliseconds', li.created_at) DESC, m.id DESC
     LIMIT ${limit} OFFSET ${Math.max(options.offset ?? 0, 0)}`)
 
   return rows.rows.map((row) => ({
     id: row.id,
     publicId: row.public_id,
+    libraryId: row.library_id,
+    creatorId: row.creator_id,
     name: row.name,
     path: row.path,
     fileCount: row.file_count,

@@ -9,6 +9,7 @@ import {
   DatabaseBackup,
   FolderTree,
   HardDrive,
+  KeyRound,
   Heart,
   History,
   Home,
@@ -19,6 +20,7 @@ import {
   Tags,
   Upload,
   Users,
+  Webhook,
 } from 'lucide-react'
 import type { Route } from 'next'
 import type { Action } from '@pb/core/policy'
@@ -61,6 +63,8 @@ const ICONS = {
   settings: Settings,
   upload: Upload,
   backup: DatabaseBackup,
+  key: KeyRound,
+  webhook: Webhook,
 }
 
 export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
@@ -103,6 +107,8 @@ export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
         requires: 'library:manage',
       },
       { href: '/admin/users', label: 'Users', icon: 'users', requires: 'user:manage' },
+      { href: '/admin/api', label: 'API', icon: 'key', requires: 'user:manage' },
+      { href: '/admin/webhooks', label: 'Webhooks', icon: 'webhook', requires: 'webhook:manage' },
       { href: '/admin/backup', label: 'Backup', icon: 'backup', requires: 'instance:backup' },
       {
         href: '/admin/settings',
