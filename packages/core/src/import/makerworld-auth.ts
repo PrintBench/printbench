@@ -1,12 +1,16 @@
 import { z } from 'zod'
 import { normalizeMakerWorldCookie } from './makerworld'
-import { requestBambuAuthJson, type MakerWorldResponse } from './makerworld-network'
+import {
+  BAMBU_USER_AGENT,
+  requestBambuAuthJson,
+  type MakerWorldResponse,
+} from './makerworld-network'
 
 // These are undocumented Bambu endpoints. Identify PrintBench honestly and never emulate Studio.
 const API = 'https://api.bambulab.com'
 const WEB = 'https://bambulab.com'
 const headers = {
-  'User-Agent': 'PrintBench (+https://github.com/PrintBench/printbench)',
+  'User-Agent': BAMBU_USER_AGENT,
   Accept: 'application/json',
 }
 const bounds = { maxBytes: 64 * 1024, timeoutMs: 15_000 }

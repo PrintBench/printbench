@@ -94,6 +94,8 @@ export const AUDIT_ACTIONS = {
   'printer.created': 'Added a printer',
   'printer.updated': 'Changed a printer',
   'printer.deleted': 'Removed a printer',
+  'printer.monitoring_connected': 'Connected Bambu Cloud',
+  'printer.monitoring_disconnected': 'Disconnected Bambu Cloud',
 
   'settings.updated': 'Changed settings',
   'settings.reset': 'Reset a setting',

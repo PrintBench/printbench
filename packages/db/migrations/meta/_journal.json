@@ -225,6 +225,13 @@
       "when": 1796741306993,
       "tag": "0031_magical_silver_centurion",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796759950036,
+      "tag": "0032_hesitant_silver_surfer",
+      "breakpoints": true
     }
   ]
 }
