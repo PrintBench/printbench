@@ -2,7 +2,6 @@ import Link from 'next/link'
 import type { Route } from 'next'
 import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
-import { sql } from 'drizzle-orm'
 import { Box, Boxes, FileStack, FolderOpen, HardDrive, Layers, Package } from 'lucide-react'
 import { getDb } from '@pb/db'
 import { getSessionUser } from '@pb/auth'
@@ -17,7 +16,9 @@ import {
   listPhotos,
   listPrints,
   listSpools,
-  modelGeometrySql,
+  getModelDetail,
+  modelNameByPublicId,
+  type ModelFileRow,
   openRequestsForModel,
   printStats,
   printSuggestions,
@@ -53,141 +54,27 @@ const PRINT_OUTCOME: Record<string, string> = {
   in_progress: 'Print in progress',
 }
 
-type ModelDetail = {
-  id: string
-  library_id: string
-  public_id: string
-  name: string
-  path: string
-  notes: string | null
-  license: string | null
-  license_url: string | null
-  license_expires_at: string | null
-  commercial_use: boolean | null
-  license_notes: string | null
-  file_count: number
-  total_size: string
-  is_file_model: boolean
-  is_package: boolean
-  missing_at: string | null
-  share_token: string | null
-  preview_file_id: string | null
-  bbox_x: string | null
-  bbox_y: string | null
-  bbox_z: string | null
-  library_name: string
-  library_path: string
-  /** Only a library this app owns may have its files deleted. */
-  library_writable: boolean
-}
-
-type PackageRelation = {
-  public_id: string
-  name: string
-  path: string
-  file_count: number
-  total_size: string
-}
-
-type ModelLink = {
-  url: string
-  title: string | null
-  host: string | null
-}
-
-type FileRow = {
-  id: string
-  filename: string
-  extension: string
-  category: string
-  size: string
-  previewable: boolean
-  presupported: boolean
-  missing_at: string | null
-  thumb_state: string
-  thumb_key: string | null
-  triangle_count: number | null
-  bbox_x: string | null
-  bbox_y: string | null
-  bbox_z: string | null
-}
+type FileRow = ModelFileRow
 
 export async function generateMetadata({ params }: { params: Promise<{ publicId: string }> }) {
   const { publicId } = await params
-  const result = await getDb().execute<{ name: string }>(
-    sql`SELECT name FROM models WHERE public_id = ${publicId} LIMIT 1`,
-  )
-  return { title: result.rows[0]?.name ?? 'Model' }
+  return { title: (await modelNameByPublicId(getDb(), publicId)) ?? 'Model' }
 }
 
 export default async function ModelPage({ params }: { params: Promise<{ publicId: string }> }) {
   const { publicId } = await params
   const db = getDb()
 
-  const models = await db.execute<ModelDetail>(sql`
-    SELECT m.id, m.library_id, m.public_id, m.name, m.path, m.notes, m.license,
-           m.license_url, m.license_expires_at, m.commercial_use, m.license_notes,
-           m.file_count, m.total_size, m.is_file_model, m.is_package,
-           m.missing_at, m.share_token,
-           m.preview_file_id,
-           geometry.bbox_x, geometry.bbox_y, geometry.bbox_z,
-           l.name AS library_name, l.path AS library_path,
-           (l.kind = 'managed' OR l.allow_writes) AS library_writable
-    FROM models m JOIN libraries l ON l.id = m.library_id
-    LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
-    WHERE m.public_id = ${publicId} LIMIT 1
-  `)
-
-  const model = models.rows[0]
-  if (!model) notFound()
-
-  const packageChildren = model.is_package
-    ? await db.execute<PackageRelation>(sql`
-        SELECT public_id, name, path, file_count, total_size
-        FROM models
-        WHERE library_id = ${model.library_id}
-          AND id <> ${model.id}
-          AND missing_at IS NULL
-          AND starts_with(path, ${`${model.path}/`})
-        ORDER BY path
-      `)
-    : { rows: [] as PackageRelation[] }
-
-  const parentPackage = !model.is_package
-    ? (
-        await db.execute<{ public_id: string; name: string }>(sql`
-          SELECT public_id, name
-          FROM models
-          WHERE library_id = ${model.library_id}
-            AND is_package = true
-            AND missing_at IS NULL
-            AND starts_with(${model.path}, path || '/')
-          ORDER BY length(path) DESC
-          LIMIT 1
-        `)
-      ).rows[0]
-    : undefined
-
-  const files = await db.execute<FileRow>(sql`
-    SELECT id, filename, extension, category, size, previewable, presupported, missing_at,
-           thumb_state, thumb_key, triangle_count, bbox_x, bbox_y, bbox_z
-    FROM model_files WHERE model_id = ${model.id}
-    ORDER BY category, filename
-  `)
-
-  const modelLinks = await db.execute<ModelLink>(sql`
-    SELECT url, title, host
-    FROM model_links
-    WHERE model_id = ${model.id}
-    ORDER BY position, id
-  `)
+  const detail = await getModelDetail(db, publicId)
+  if (!detail) notFound()
+  const { model, packageChildren, parentPackage, files, links, creator, creatorId, tags } = detail
 
   // The editor enforces a single Original model page link, but imported or
   // hand-edited sidecars can contain duplicates. Treat only the first matching
   // row as the primary source so every additional URL remains visible.
-  const sourceLinkIndex = modelLinks.rows.findIndex((link) => link.title === 'Original model page')
-  const sourceLink = sourceLinkIndex >= 0 ? modelLinks.rows[sourceLinkIndex] : undefined
-  const additionalLinks = modelLinks.rows.filter((link, index) => {
+  const sourceLinkIndex = links.findIndex((link) => link.title === 'Original model page')
+  const sourceLink = sourceLinkIndex >= 0 ? links[sourceLinkIndex] : undefined
+  const additionalLinks = links.filter((link, index) => {
     if (index === sourceLinkIndex) return false
     if (link.title !== 'Original model page') return true
 
@@ -200,7 +87,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   // Grouping by category makes a 40-file model legible; a flat list does not.
   const byCategory = new Map<string, FileRow[]>()
-  for (const file of files.rows) {
+  for (const file of files) {
     const list = byCategory.get(file.category) ?? []
     list.push(file)
     byCategory.set(file.category, list)
@@ -217,22 +104,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
     other: 'Other',
   }
 
-  const presupportedCount = files.rows.filter((f) => f.presupported).length
-
-  const meta = await db.execute<{
-    creator: string | null
-    creator_id: string | null
-    tags: string[] | null
-  }>(sql`
-    SELECT c.name AS creator, c.id AS creator_id,
-           (SELECT array_agg(t.name ORDER BY t.name) FROM model_tags mt
-              JOIN tags t ON t.id = mt.tag_id WHERE mt.model_id = m.id) AS tags
-    FROM models m LEFT JOIN creators c ON c.id = m.creator_id
-    WHERE m.id = ${model.id}
-  `)
-  const creator = meta.rows[0]?.creator ?? null
-  const creatorId = meta.rows[0]?.creator_id ?? null
-  const tags = meta.rows[0]?.tags ?? []
+  const presupportedCount = files.filter((f) => f.presupported).length
 
   const user = await getSessionUser()
   const policyUser = { id: user?.id ?? '', role: user?.role ?? null }
@@ -302,12 +174,12 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   // The largest rendered mesh represents the model, and its dimensions are the
   // ones worth showing — a support-only variant is not what people measure.
-  const hero = files.rows
+  const hero = files
     .filter((f) => f.thumb_state === 'ok' && !f.missing_at)
     .sort((a, b) => Number(b.size) - Number(a.size))[0]
 
   const selectedPreview = model.preview_file_id
-    ? files.rows.find((file) => file.id === model.preview_file_id && !file.missing_at)
+    ? files.find((file) => file.id === model.preview_file_id && !file.missing_at)
     : undefined
   const selectedImage = selectedPreview?.category === 'image' ? selectedPreview : undefined
 
@@ -353,13 +225,13 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
    * folder. Supports and other extras are legitimate choices, so the button
    * offers every file a slicer can take rather than guessing one.
    */
-  const slicerFiles = files.rows
+  const slicerFiles = files
     .filter((f) => !f.missing_at && slicersFor(f.extension).length > 0)
     .sort((a, b) => Number(b.size) - Number(a.size))
     .map((f) => ({ id: f.id, filename: f.filename }))
 
   const VIEWABLE = new Set(['stl', '3mf', 'obj', 'ply'])
-  const viewable = files.rows
+  const viewable = files
     .filter((f) => !f.missing_at && VIEWABLE.has(f.extension.toLowerCase()))
     .sort((a, b) => Number(b.size) - Number(a.size))[0]
 
@@ -465,7 +337,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                   licenseNotes: model.license_notes,
                   creator,
                   tags,
-                  links: modelLinks.rows.map((link) => ({
+                  links: links.map((link) => ({
                     title: link.title,
                     url: link.url,
                   })),
@@ -539,18 +411,18 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
             </Card>
           )}
 
-          {model.is_package && packageChildren.rows.length > 0 && (
+          {model.is_package && packageChildren.length > 0 && (
             <section>
               <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
                 <Boxes className="size-4" />
                 Models in this package
                 <span className="font-normal text-[var(--color-ink-faint)]">
-                  {packageChildren.rows.length}
+                  {packageChildren.length}
                 </span>
               </h2>
               <Card className="overflow-hidden">
                 <ul className="divide-y divide-[var(--color-border)]">
-                  {packageChildren.rows.map((child) => (
+                  {packageChildren.map((child) => (
                     <li key={child.public_id}>
                       <Link
                         href={`/models/${child.public_id}` as Route}
@@ -606,7 +478,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
             <PrintHistory
               publicId={model.public_id}
               canLog={canLogPrints}
-              files={files.rows
+              files={files
                 .filter((file) => !file.missing_at)
                 .map((file) => ({ id: file.id, filename: file.filename }))}
               suggestions={suggestions}

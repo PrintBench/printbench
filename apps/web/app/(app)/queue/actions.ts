@@ -5,20 +5,22 @@ import {
   PolicyError,
   RequestValidationError,
   assertCan,
-  can,
+  assertCanChangeRequest,
   createRequest,
-  createRequests,
+  createRequestsFromText,
   deleteRequest,
   getRequest,
   linkRequest,
-  parseRequestLines,
   quickSearch,
+  requestNeedForStatus,
+  requestedByUserIdFor,
   setRequestStatus,
   updateRequest,
   type PrintRequest,
-  type PrintRequestPriority,
   type PrintRequestStatus,
+  type RequestNeed,
   type RequestPatch,
+  type RequestTextInput,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb } from '@pb/db'
@@ -30,15 +32,8 @@ type AddResult =
   | { ok: true; created: number; autoLinked: number; skipped: string[] }
   | { ok: false; error: string }
 
-/**
- * Two levels of write.
- *
- * `edit` is the author's own request — their wording, their quantity, and
- * their decision to call it off. `run` is working the queue: starting
- * something and marking it done, which is a claim about the printer and
- * belongs to whoever is standing at it.
- */
-type Need = 'edit' | 'run'
+/** `edit` is the author's own request; `run` is working the queue. See request-access in core. */
+type Need = RequestNeed
 
 type Authorized =
   | { ok: false; error: string }
@@ -51,10 +46,7 @@ async function authorize(requestId: string, need: Need): Promise<Authorized> {
   const request = await getRequest(getDb(), requestId)
   if (!request) return { ok: false, error: 'That request is no longer in the queue.' }
 
-  const manager = can(policyUser, 'request:manage')
-  if (!manager && (need === 'run' || request.createdBy !== user.id)) {
-    throw new PolicyError('request:manage')
-  }
+  assertCanChangeRequest(policyUser, request, need)
 
   return { ok: true, user, request }
 }
@@ -66,13 +58,7 @@ async function authorize(requestId: string, need: Need): Promise<Authorized> {
  * dragon, two cable clips and a phone stand", and retyping that into six
  * separate forms is exactly the friction that keeps the list on a sticky note.
  */
-export async function addRequests(input: {
-  text: string
-  requestedBy?: string | null
-  priority?: PrintRequestPriority | null
-  dueAt?: string | null
-  notes?: string | null
-}): Promise<AddResult> {
+export async function addRequests(input: RequestTextInput): Promise<AddResult> {
   try {
     const user = await requireUser()
     assertCan(
@@ -80,38 +66,17 @@ export async function addRequests(input: {
       'request:create',
     )
 
-    const lines = parseRequestLines(input.text)
-    if (lines.length === 0) return { ok: false, error: 'Type at least one thing to print.' }
-
-    const requestedBy = input.requestedBy?.trim() || null
-
-    const result = await createRequests(
-      getDb(),
-      lines.map((line) => ({
-        title: line.title,
-        quantity: line.quantity,
-        requestedBy,
-        /*
-         * Link the row to the asker's account only when they are asking for
-         * themselves. Typing someone else's name in the box does not make the
-         * request theirs.
-         */
-        requestedByUserId: requestedBy === null || requestedBy === user.name ? user.id : null,
-        priority: input.priority ?? 'normal',
-        notes: input.notes ?? null,
-        dueAt: input.dueAt ? new Date(input.dueAt) : null,
-      })),
-      user.id,
-    )
+    const result = await createRequestsFromText(getDb(), user, input)
+    if (!result.ok) return result
 
     if (result.created > 0) {
       await audit(
         user,
         'request.created',
-        { type: 'request', label: lines[0]!.title },
+        { type: 'request', label: result.firstTitle },
         {
           requests: result.created,
-          requestedFor: requestedBy ?? undefined,
+          requestedFor: result.requestedBy ?? undefined,
         },
       )
     }
@@ -123,7 +88,7 @@ export async function addRequests(input: {
       ok: true,
       created: result.created,
       autoLinked: result.autoLinked,
-      skipped: result.failed.map((failure) => failure.title),
+      skipped: result.skipped,
     }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not add those to the queue.') }
@@ -154,7 +119,7 @@ export async function addModelToQueue(input: {
         modelId: input.modelId,
         quantity: input.quantity ?? 1,
         requestedBy,
-        requestedByUserId: requestedBy === null || requestedBy === user.name ? user.id : null,
+        requestedByUserId: requestedByUserIdFor(user, requestedBy),
       },
       user.id,
     )
@@ -179,9 +144,7 @@ export async function addModelToQueue(input: {
 
 export async function setStatus(requestId: string, status: PrintRequestStatus): Promise<Result> {
   try {
-    // Starting or finishing a print is a claim about the printer; cancelling
-    // and reopening are things the person who asked may do to their own.
-    const need: Need = status === 'printing' || status === 'done' ? 'run' : 'edit'
+    const need = requestNeedForStatus(status)
 
     const authorized = await authorize(requestId, need)
     if (!authorized.ok) return authorized

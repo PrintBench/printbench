@@ -1,5 +1,11 @@
-import 'server-only'
-
+/**
+ * Connection tokens for the browser clipper.
+ *
+ * Lives in packages/auth rather than apps/web so the public API (and the worker,
+ * which will resolve token owners for upload tickets) can share one
+ * implementation. Exported on its own subpath because the package root pulls in
+ * Next's request APIs, which the worker cannot load.
+ */
 import { createHash, randomBytes } from 'node:crypto'
 import { and, desc, eq, gt } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'

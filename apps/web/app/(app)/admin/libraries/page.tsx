@@ -1,10 +1,8 @@
 import Link from 'next/link'
-import { desc, eq, sql } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
 import { Cloud, FolderPlus, HardDrive, Loader2, Lock, Pencil, Upload } from 'lucide-react'
 import { getSessionUser } from '@pb/auth'
-import { can, libraryLocationLabel, listExclusions, nextRun } from '@pb/core'
-import { getDb, schema } from '@pb/db'
+import { can, libraryLocationLabel, listExclusions, listLibraryOverview, nextRun } from '@pb/core'
+import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { NotPermitted } from '@/components/shell/not-permitted'
 import { Card, CardContent } from '@/components/ui/card'
@@ -39,65 +37,7 @@ export default async function LibrariesPage() {
 
   const removed = await listExclusions(db)
 
-  // The library a `move` removal is sending models into, by name.
-  const removalDestination = alias(schema.libraries, 'removal_destination')
-
-  const libraries = await db
-    .select({
-      id: schema.libraries.id,
-      name: schema.libraries.name,
-      path: schema.libraries.path,
-      kind: schema.libraries.kind,
-      backend: schema.libraries.backend,
-      groupingMode: schema.libraries.groupingMode,
-      scanEnabled: schema.libraries.scanEnabled,
-      scanCron: schema.libraries.scanCron,
-      watchEnabled: schema.libraries.watchEnabled,
-      writeSidecar: schema.libraries.writeSidecar,
-      s3Prefix: schema.libraries.s3Prefix,
-      s3ConnectionName: schema.s3Connections.name,
-      s3Bucket: schema.s3Connections.bucket,
-      s3Endpoint: schema.s3Connections.endpoint,
-      removalMode: schema.libraries.removalMode,
-      removalError: schema.libraries.removalError,
-      removalDestinationName: removalDestination.name,
-      createdAt: schema.libraries.createdAt,
-    })
-    .from(schema.libraries)
-    .leftJoin(schema.s3Connections, eq(schema.s3Connections.id, schema.libraries.s3ConnectionId))
-    .leftJoin(removalDestination, eq(removalDestination.id, schema.libraries.removalDestinationId))
-    .orderBy(desc(schema.libraries.createdAt))
-
-  // One aggregate for all libraries rather than a query per row.
-  const stats = await db.execute<{
-    library_id: string
-    models: number
-    files: number
-    total_size: string
-  }>(sql`
-    SELECT library_id,
-           count(*)::int AS models,
-           coalesce(sum(file_count), 0)::int AS files,
-           coalesce(sum(total_size), 0)::bigint AS total_size
-    FROM models WHERE missing_at IS NULL
-    GROUP BY library_id
-  `)
-  const statsById = new Map(stats.rows.map((row) => [row.library_id, row]))
-
-  const runs = await db.execute<{
-    library_id: string
-    status: string
-    mode: string
-    abort_reason: string | null
-    finished_at: string | null
-    models_created: number
-    models_missing: number
-  }>(sql`
-    SELECT DISTINCT ON (library_id)
-      library_id, status, mode, abort_reason, finished_at, models_created, models_missing
-    FROM scan_runs ORDER BY library_id, created_at DESC
-  `)
-  const runById = new Map(runs.rows.map((row) => [row.library_id, row]))
+  const libraries = await listLibraryOverview(db)
 
   return (
     <>
@@ -131,8 +71,7 @@ export default async function LibrariesPage() {
       ) : (
         <div className="space-y-3">
           {libraries.map((library) => {
-            const stat = statsById.get(library.id)
-            const run = runById.get(library.id)
+            const run = library.lastScan
             const aborted = run?.status === 'aborted'
             /*
              * One icon and one phrase for where the files are and what the
@@ -188,18 +127,17 @@ export default async function LibrariesPage() {
                         so this needs no new page — just the link nobody had
                         put on it.
                       */}
-                      {(stat?.models ?? 0) > 0 ? (
+                      {library.modelCount > 0 ? (
                         <Link
                           href={`/search?library=${library.id}`}
                           className="font-medium text-[var(--color-ink)] underline decoration-[var(--color-border-strong)] underline-offset-2 hover:decoration-[var(--color-accent)]"
                         >
-                          {NUMBER.format(stat!.models)} models
+                          {NUMBER.format(library.modelCount)} models
                         </Link>
                       ) : (
                         <>0 models</>
                       )}{' '}
-                      · {NUMBER.format(stat?.files ?? 0)} files ·{' '}
-                      {formatBytes(Number(stat?.total_size ?? 0))}
+                      · {NUMBER.format(library.fileCount)} files · {formatBytes(library.totalSize)}
                     </p>
 
                     <div className="mt-2">
@@ -242,17 +180,15 @@ export default async function LibrariesPage() {
                       >
                         {aborted ? (
                           <>
-                            Last scan was stopped for safety ({run.abort_reason?.replace(/_/g, ' ')}
+                            Last scan was stopped for safety ({run.abortReason?.replace(/_/g, ' ')}
                             ). Nothing was removed from the index.
                           </>
                         ) : (
                           <>
                             Last {run.mode} scan{' '}
-                            {run.finished_at
-                              ? DATE.format(new Date(run.finished_at))
-                              : 'in progress'}
-                            {run.models_created > 0 && ` · ${run.models_created} added`}
-                            {run.models_missing > 0 && ` · ${run.models_missing} missing`}
+                            {run.finishedAt ? DATE.format(run.finishedAt) : 'in progress'}
+                            {run.modelsCreated > 0 && ` · ${run.modelsCreated} added`}
+                            {run.modelsMissing > 0 && ` · ${run.modelsMissing} missing`}
                           </>
                         )}
                       </p>
@@ -283,7 +219,7 @@ export default async function LibrariesPage() {
                       <DeleteLibraryButton
                         libraryId={library.id}
                         name={library.name}
-                        modelCount={stat?.models ?? 0}
+                        modelCount={library.modelCount}
                         writesSidecars={library.writeSidecar}
                       />
                     </div>

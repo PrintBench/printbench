@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { createHmac, timingSafeEqual } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
@@ -8,6 +7,7 @@ import { Server } from '@tus/server'
 import { FileStore } from '@tus/file-store'
 import { getDb, schema } from '@pb/db'
 import {
+  verifyUploadToken,
   createStorageAdapter,
   dirname,
   extensionOf,
@@ -42,26 +42,8 @@ import { assertDemoQuota, DemoQuotaError, uploadMaxSize } from '../demo/quota'
  * directory, the scan trigger on completion — is identical either way.
  */
 
-const UPLOAD_TOKEN_TTL_MS = 6 * 60 * 60 * 1000
-
-export function signUploadToken(libraryId: string, expiresAt: number, secret: string): string {
-  return createHmac('sha256', secret).update(`upload:${libraryId}:${expiresAt}`).digest('hex')
-}
-
-export function verifyUploadToken(
-  libraryId: string,
-  expiresAt: number,
-  token: string,
-  secret: string,
-): boolean {
-  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false
-  const expected = signUploadToken(libraryId, expiresAt, secret)
-  const a = Buffer.from(expected, 'utf8')
-  const b = Buffer.from(token, 'utf8')
-  return a.length === b.length && timingSafeEqual(a, b)
-}
-
-export const UPLOAD_TTL_MS = UPLOAD_TOKEN_TTL_MS
+// Signing lives in core so the web tier and the API mint exactly what this verifies.
+export { signUploadToken, verifyUploadToken } from '@pb/core'
 
 /**
  * Where an uploaded file is allowed to land.
