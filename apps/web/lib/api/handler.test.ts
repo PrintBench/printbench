@@ -1,7 +1,7 @@
 // @covers API-001 API-002 API-005
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineContract } from '@pb/api'
 import { ApiTokenError, CLIPPER_TOKEN_PREFIX, createApiToken } from '@pb/auth/api-tokens'
@@ -196,6 +196,8 @@ describe('API tokens', { tags: ['integration'] }, () => {
     }
   })
   it('keeps a clipper token made before the API working for what the clipper does', async () => {
+    // Upload tickets are signed with this key; CI has no .env to supply it.
+    vi.stubEnv('BETTER_AUTH_SECRET', 'clipper-token-integration-test-secret')
     // As migration 0028 copied each clipper token: same secret, these two scopes.
     const { token } = await createApiToken(getDb(), {
       userId: member,
@@ -245,6 +247,7 @@ describe('API tokens', { tags: ['integration'] }, () => {
       )
       expect((await problem(edit)).code).toBe('insufficient_scope')
     } finally {
+      vi.unstubAllEnvs()
       await getDb().delete(schema.libraries).where(eq(schema.libraries.id, libraryId))
     }
   })
