@@ -2,6 +2,7 @@
 // @contract clipper/client
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  fetchImport,
   fetchLibraries,
   hostPermission,
   installationOrigin,
@@ -55,7 +56,7 @@ describe('clipper request boundaries', () => {
     }
     await expect(submitImport(connection, input)).resolves.toEqual({ id: 'import-id' })
     expect(fetch).toHaveBeenCalledWith(
-      'https://example.test:8443/api/v1/clipper/imports',
+      'https://example.test:8443/api/v1/imports',
       expect.objectContaining({
         method: 'POST',
         redirect: 'error',
@@ -69,11 +70,81 @@ describe('clipper request boundaries', () => {
   it('gives actionable feedback for expired credentials and older servers', async () => {
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
+      .mockResolvedValueOnce(problem(401, 'Unauthorized'))
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
       .mockResolvedValueOnce(new Response('missing', { status: 404 }))
     vi.stubGlobal('fetch', fetch)
     const connection = { id: 'connection', origin: 'https://example.test', token: 'example' }
     await expect(fetchLibraries(connection)).rejects.toThrow(/generate a new token/i)
     await expect(fetchLibraries(connection)).rejects.toThrow(/upgrade PrintBench/i)
   })
+
+  it('reads every page of upload targets from the public API', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ data: [library('a'), library('b')], nextCursor: 'next page' }),
+      )
+      .mockResolvedValueOnce(Response.json({ data: [library('c')], nextCursor: null }))
+    vi.stubGlobal('fetch', fetch)
+    const connection = { id: 'connection', origin: 'https://example.test', token: 'example' }
+    const names = (await fetchLibraries(connection)).map((found) => found.name)
+    expect(names).toEqual(['a', 'b', 'c'])
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://example.test/api/v1/libraries?acceptsUploads=true&limit=100',
+      'https://example.test/api/v1/libraries?acceptsUploads=true&limit=100&cursor=next%20page',
+    ])
+  })
+
+  it('falls back to the clipper routes on a server from before the public API', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ libraries: [library('old')] }))
+      .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ state: 'complete', error: null, publicId: 'abc' }))
+    vi.stubGlobal('fetch', fetch)
+    const connection = { id: 'connection', origin: 'https://example.test', token: 'example' }
+    expect(await fetchLibraries(connection)).toEqual([library('old')])
+    expect(await fetchImport(connection, 'import-id')).toEqual({
+      state: 'complete',
+      error: null,
+      publicId: 'abc',
+    })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      'https://example.test/api/v1/libraries?acceptsUploads=true&limit=100',
+      'https://example.test/api/v1/clipper/libraries',
+      'https://example.test/api/v1/imports/import-id',
+      'https://example.test/api/v1/clipper/imports/import-id',
+    ])
+  })
+
+  it('reports the model an import became, and an unknown import without retrying', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ id: 'one', state: 'complete', error: null, modelPublicId: 'xyz' }),
+      )
+      .mockResolvedValueOnce(problem(404, 'That import was not found.'))
+    vi.stubGlobal('fetch', fetch)
+    const connection = { id: 'connection', origin: 'https://example.test', token: 'example' }
+    expect(await fetchImport(connection, 'one')).toEqual({
+      state: 'complete',
+      error: null,
+      publicId: 'xyz',
+    })
+    await expect(fetchImport(connection, 'two')).rejects.toThrow('That import was not found.')
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
 })
+
+function library(name: string) {
+  return { id: name + '-id', name, backend: 'local' as const }
+}
+
+function problem(status: number, detail: string) {
+  return new Response(JSON.stringify({ status, detail }), {
+    status,
+    headers: { 'Content-Type': 'application/problem+json' },
+  })
+}

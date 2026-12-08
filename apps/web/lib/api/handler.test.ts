@@ -1,14 +1,16 @@
-// @covers API-001 API-002
+// @covers API-001 API-002 API-005
 import { randomUUID } from 'node:crypto'
 import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { defineContract } from '@pb/api'
-import { ApiTokenError, createApiToken } from '@pb/auth/api-tokens'
+import { ApiTokenError, CLIPPER_TOKEN_PREFIX, createApiToken } from '@pb/auth/api-tokens'
 import { getDb, schema } from '@pb/db'
 import { GET as me } from '@/app/api/v1/me/route'
 import { DELETE as revoke } from '@/app/api/v1/me/tokens/[id]/route'
 import { GET as library } from '@/app/api/v1/libraries/[id]/route'
+import { GET as libraries, POST as addLibrary } from '@/app/api/v1/libraries/route'
+import { POST as upload } from '@/app/api/v1/uploads/route'
 import { apiRoute } from './handler'
 
 /*
@@ -189,6 +191,59 @@ describe('API tokens', { tags: ['integration'] }, () => {
       expect(await read(admin, 'admin', ['library:read', 'library:write'])).toContain(
         '"path":"/srv/private/prints"',
       )
+    } finally {
+      await getDb().delete(schema.libraries).where(eq(schema.libraries.id, libraryId))
+    }
+  })
+  it('keeps a clipper token made before the API working for what the clipper does', async () => {
+    // As migration 0028 copied each clipper token: same secret, these two scopes.
+    const { token } = await createApiToken(getDb(), {
+      userId: member,
+      role: 'member',
+      name: 'Firefox',
+      scopes: ['library:read', 'model:upload'],
+      expiresAt: new Date(Date.now() + 30 * day),
+      prefix: CLIPPER_TOKEN_PREFIX,
+      createdVia: 'migration:clipper',
+    })
+    const libraryId = randomUUID()
+    await getDb()
+      .insert(schema.libraries)
+      .values({ id: libraryId, name: 'Clipped ' + libraryId, kind: 'managed', path: '/clipped' })
+    try {
+      const auth = { Authorization: 'Bearer ' + token }
+      const listed = await libraries(
+        new Request('http://localhost/api/v1/libraries?acceptsUploads=true&limit=100', {
+          headers: auth,
+        }),
+        { params: Promise.resolve({}) },
+      )
+      expect(listed.status).toBe(200)
+      expect((await listed.json()).data).toContainEqual(
+        expect.objectContaining({ id: libraryId, acceptsUploads: true }),
+      )
+
+      const ticket = await upload(
+        new Request('http://localhost/api/v1/uploads', {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ libraryId, path: 'clipped.stl', size: 84 }),
+        }),
+        { params: Promise.resolve({}) },
+      )
+      expect(ticket.status).toBe(201)
+      expect((await ticket.json()).uploadUrl).toContain('/api/upload?library=' + libraryId)
+
+      // Only what the clipper ever needed: nothing more came with the upgrade.
+      const edit = await addLibrary(
+        new Request('http://localhost/api/v1/libraries', {
+          method: 'POST',
+          headers: { ...auth, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Not allowed', kind: 'managed' }),
+        }),
+        { params: Promise.resolve({}) },
+      )
+      expect((await problem(edit)).code).toBe('insufficient_scope')
     } finally {
       await getDb().delete(schema.libraries).where(eq(schema.libraries.id, libraryId))
     }

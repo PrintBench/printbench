@@ -41,6 +41,7 @@ npm run check                      # format:check, lint, typecheck, test:release
 npm run build                      # run too when touching build-affecting code
 npm run format                     # Prettier (no semicolons, single quotes, width 100)
 npm run db:generate                # regenerate migration after editing the Drizzle schema
+npm run api:openapi                # refresh docs/api/openapi.json after changing an API contract
 ```
 
 - `npm test`, `test:integration`, `test:watch` and `check` fail at startup without `DATABASE_URL`. A git

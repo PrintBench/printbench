@@ -7,7 +7,10 @@ does not publish anything. Prepare and finish one release at a time.
 
 1. On `main`, update the root `package.json` version and the matching root
    version in `package-lock.json`. `npm version <version> --no-git-tag-version`
-   updates both without creating a tag.
+   updates both without creating a tag. Then run `npm run api:openapi -- --release`:
+   it stamps the version into `docs/api/openapi.json` and makes that document the
+   baseline later changes are checked against. It refuses if anything since the
+   last baseline would break an API client.
 2. Write `docs/releases/v<version>.md`. Include highlights and a nonempty
    `## Upgrade notes` section covering migrations, backup/restore implications,
    environment changes and compatibility. Say explicitly if no action is needed.

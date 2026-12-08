@@ -143,6 +143,14 @@
       "source": "docs/plans/public-rest-api.md"
     },
     {
+      "id": "API-005",
+      "title": "My existing clipper token still works after upgrading",
+      "persona": "member",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "docs/plans/public-rest-api.md"
+    },
+    {
       "id": "LIB-001",
       "title": "I add an existing folder as a read-only library and nothing on disk changes",
       "persona": "admin",

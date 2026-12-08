@@ -40,7 +40,8 @@ async function showConnection() {
 async function saveConnection() {
   const origin = installationOrigin(address.value)
   const secret = token.value.trim()
-  if (!/^pb_clip_[A-Za-z0-9_-]{43}$/.test(secret)) {
+  // A clipper connection token, or an API token that can read libraries and upload.
+  if (!/^pb_(clip|pat)_[A-Za-z0-9_-]{43}$/.test(secret)) {
     throw new Error('Paste the connection token from PrintBench Account settings.')
   }
   const permission = hostPermission(origin)

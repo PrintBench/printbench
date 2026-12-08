@@ -854,6 +854,74 @@ _Status 2026-12-08: done on branch `feat/api-phase5-webhooks` (stacked on phase 
 Clipper aliases with deprecation headers, extension update, docs site pages, release notes, stale-spec and
 breaking-change checks in CI.
 
+_Status 2026-12-08: done on branch `feat/api-phase6-clipper-docs` (stacked on phase 5), with
+the docs site pages on `docs/public-api` in `printbench-docs`. Where it differs from §8 and §11:_
+
+- _The clipper routes keep their own response shapes, because the released extension reads
+  `{ libraries }`, `publicId` and `{ error }`. They call the same core functions as the new
+  routes, so they are thin already. Every answer carries `Deprecation`, `Sunset` and a
+  `Link` to https://docs.printbench.app/api/clipper._
+- _The sunset is a date, 30 June 2027, not "two minor releases" (Q10). Releases ship days apart
+  and the extension is installed by hand from a release asset, so two releases would be about a
+  week. Change `CLIPPER_DEPRECATION` in `apps/web/lib/clipper-api.ts` and the docs page together
+  if the maintainer wants another date._
+- _The extension now calls `/libraries?acceptsUploads=true` (every page), `/imports` and
+  `/imports/{id}`. A 404 that is not a problem document means a server from before the API, so it
+  falls back to the clipper routes. It accepts `pb_pat_` tokens as well as `pb_clip_`. Account
+  settings still makes `pb_clip_` tokens in the clipper section, because extensions already
+  installed only accept that prefix._
+- _`acceptsUploads` lists a library with scanning switched off, which the clipper route did not.
+  An import into one is refused with "That library needs working storage and scanning enabled",
+  and the extension shows that message._
+- _The OpenAPI document is committed at `docs/api/openapi.json` (`npm run api:openapi`).
+  `docs/api/openapi.baseline.json` is the document clients were last promised; a release step
+  (`npm run api:openapi -- --release`) refreshes it and refuses if that would break a client.
+  The stale check and the breaking-change check are tests in `packages/api/src/contracts.test.ts`,
+  so CI needed no workflow change and no `oasdiff` binary. `breakingChanges()` in
+  `packages/api/src/openapi-diff.ts` flags removed operations, parameters and fields, a changed
+  scope or success status, new required inputs, narrowed request enums and changed types. It
+  allows anything added. The baseline is the unreleased v1 for now, so an intentional pre-release
+  break means refreshing the baseline in the same pull request._
+- _Webhook payloads: `import.completed` and the `print.*` events now name the model by
+  `modelPublicId` and `modelHref`, not the internal row id the API never accepts._
+- _A phase 5 bug: portable backups copied `webhooks.secret`, which is encrypted under the
+  instance's own secret, so a restore elsewhere would have kept webhooks that could never sign.
+  The backup guard looked for columns named `encrypted` or `credentials` and missed it.
+  `webhooks`, `webhook_deliveries` and `domain_events` are now left out of backups, like API
+  tokens: restored pending deliveries would also have been sent again. The guard in
+  `backup.test.ts` now also matches `secret` in any table that is backed up, and was seen to fail
+  without the fix. Carrying webhook secrets re-encrypted, as S3 keys are, would need the column
+  renamed and made nullable; left for later if re-adding webhooks after a restore proves a
+  nuisance._
+- _Docs site (`printbench-docs`): a new API section covering the overview, tokens and scopes,
+  requests and responses, endpoints, uploads (curl, JS and Python with tus), webhooks
+  (verification in Node and Python), errors, clipper routes and the changelog. Every error code
+  has a page at `/api/errors/<code>`, where problem `type` URLs point; they are generated from
+  `docs/api/errors/codes.mjs`, which must follow `ERROR_CODES`. It also links the API from the
+  account, imports, settings, admin and HTTP reference pages, and syncs the releasing change.
+  No interactive reference (Scalar or Redoc) yet: the pages point at `openapi.json`._
+- _Scenario API-005 is new in the catalogue and needs the maintainer's `test-policy` label. Behind
+  it, `apps/web/lib/api/handler.test.ts` (no mocks) uses a token shaped as migration 0028 wrote
+  it to list upload targets and get an upload ticket, and is refused anything more.
+  `clipper.test.ts` checks the old routes' deprecation headers and the new import routes._
+- _The test guard also flags `.github/workflows/gitlab-mirror.yml`. That is commit `ca1f98c`,
+  which has been on this branch stack since phase 1, not a phase 6 change._
+- _Release note, for the release that ships the API (draft):_
+
+  > **A public REST API.** Scripts, home automation and other apps can now use PrintBench
+  > through `/api/v1`, with personal API tokens made in Account settings, scoped to what each
+  > app needs. Admins set the token policy and see every token in Manage → API, and can send
+  > signed webhooks to Home Assistant, n8n and the like from Manage → Webhooks. See
+  > https://docs.printbench.app/api/.
+  >
+  > **Browser clipper.** Update the extension: the new version uses the API. The clipper's old
+  > routes still work, and say so in `Deprecation` and `Sunset` headers, until 30 June 2027.
+  > Existing connection tokens keep working.
+  >
+  > _Upgrade notes:_ migrations add API tokens (existing clipper tokens are moved into them),
+  > idempotency keys, uploads and webhook tables. No action is needed. Portable backups do not
+  > include API tokens or webhooks: after a restore, make new tokens and add webhooks again.
+
 ### v1.x candidates (not in v1)
 
 Collections/tags/creators writes (already in `browse-service.ts`), lists, notes, photos, public shares,

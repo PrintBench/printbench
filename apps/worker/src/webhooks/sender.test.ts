@@ -86,7 +86,9 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
     await new Promise((resolve) => server.close(resolve))
     if (webhookIds.length)
       await db.delete(schema.webhooks).where(inArray(schema.webhooks.id, webhookIds))
-    await db.execute(sql`DELETE FROM domain_events WHERE data->>'modelId' = ${model}`)
+    await db.execute(
+      sql`DELETE FROM domain_events WHERE data->>'modelPublicId' = ${'hk' + model.slice(0, 8)}`,
+    )
     await db.delete(schema.printRuns).where(eq(schema.printRuns.modelId, model))
     await db.delete(schema.models).where(eq(schema.models.id, model))
     await db.delete(schema.libraries).where(eq(schema.libraries.id, library))
@@ -117,7 +119,13 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
     ).toBe(true)
     expect(JSON.parse(delivered!.body)).toMatchObject({
       type: 'print.logged',
-      data: { id: first.id, href: `/api/v1/prints/${first.id}`, modelId: model },
+      data: {
+        id: first.id,
+        href: `/api/v1/prints/${first.id}`,
+        // Named as the API names models, so a receiver can fetch it.
+        modelPublicId: 'hk' + model.slice(0, 8),
+        modelHref: `/api/v1/models/hk${model.slice(0, 8)}`,
+      },
     })
 
     // The receiver goes down: the attempt is kept, and due again in about a minute.
@@ -155,7 +163,10 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
 
   it('records nothing for an event no webhook listens for', async () => {
     const marker = randomUUID()
-    await emitEvent(getDb(), 'queue.created', { id: marker, modelId: model })
+    await emitEvent(getDb(), 'queue.created', {
+      id: marker,
+      modelPublicId: 'hk' + model.slice(0, 8),
+    })
     const rows = await getDb().execute(
       sql`SELECT 1 FROM domain_events WHERE data->>'id' = ${marker}`,
     )

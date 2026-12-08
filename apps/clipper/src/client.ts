@@ -61,11 +61,20 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(connection: Connection, path: string, input?: ImportInput): Promise<T> {
+/** The public API. Servers before it only have the clipper routes under `/api/v1/clipper`. */
+const API = '/api/v1'
+const LEGACY = '/api/v1/clipper'
+
+interface Sent {
+  response: Response
+  data: Record<string, unknown> | null
+}
+
+async function send(connection: Connection, path: string, input?: ImportInput): Promise<Sent> {
   const origin = installationOrigin(connection.origin)
   let response: Response
   try {
-    response = await fetch(origin + '/api/v1/clipper' + path, {
+    response = await fetch(origin + path, {
       method: input ? 'POST' : 'GET',
       headers: {
         Authorization: 'Bearer ' + connection.token,
@@ -80,37 +89,98 @@ async function request<T>(connection: Connection, path: string, input?: ImportIn
   } catch {
     throw new Error('Could not reach PrintBench. Check the server address and try again.')
   }
-  const data = await response.json().catch(() => null)
+  return { response, data: await response.json().catch(() => null) }
+}
+
+/**
+ * The public API answers every error, a 404 included, with a problem document.
+ * Any other 404 means the server predates it, so the old clipper route is tried.
+ */
+function missingRoute({ response }: Sent) {
+  return (
+    response.status === 404 &&
+    !(response.headers.get('Content-Type') ?? '').includes('application/problem+json')
+  )
+}
+
+async function request<T>(
+  connection: Connection,
+  path: string,
+  legacyPath: string,
+  input?: ImportInput,
+): Promise<{ data: T; legacy: boolean }> {
+  let sent = await send(connection, API + path, input)
+  let legacy = false
+  if (missingRoute(sent)) {
+    sent = await send(connection, LEGACY + legacyPath, input)
+    legacy = true
+  }
+  const { response, data } = sent
   if (!response.ok || !data) {
-    let message =
-      typeof data?.error === 'string' ? data.error : 'Check the PrintBench server and try again.'
+    // `detail` from the public API, `error` from the clipper routes.
+    const said = typeof data?.detail === 'string' ? data.detail : data?.error
+    let message = typeof said === 'string' ? said : 'Check the PrintBench server and try again.'
     if (response.status === 401) {
       message =
-        'The connection token is invalid, expired, or revoked. Generate a new token in PrintBench Account settings, then disconnect and reconnect in the extension.'
-    } else if (response.status === 403) {
+        'The token is invalid, expired, or revoked. Generate a new token in PrintBench Account settings, then disconnect and reconnect in the extension.'
+    } else if (response.status === 403 && typeof data?.detail !== 'string') {
       message =
         'This account needs upload access. Ask a PrintBench administrator to check your role.'
-    } else if (response.status === 404 && path === '/libraries') {
-      message = 'The browser clipper API was not found. Check the address and upgrade PrintBench.'
+    } else if (missingRoute(sent) && legacyPath === '/libraries') {
+      message = 'The PrintBench API was not found. Check the address and upgrade PrintBench.'
     }
     throw new ApiError(response.status, message)
   }
-  return data as T
+  return { data: data as T, legacy }
+}
+
+/** A page from `/libraries`, or the clipper route's single list. */
+interface LibraryList {
+  data?: Library[]
+  nextCursor?: string | null
+  libraries?: Library[]
 }
 
 export async function fetchLibraries(connection: Connection): Promise<Library[]> {
-  const data = await request<{ libraries: Library[] }>(connection, '/libraries')
-  if (!Array.isArray(data.libraries))
-    throw new Error('The server did not return a PrintBench library list.')
-  return data.libraries
+  const libraries: Library[] = []
+  let cursor: string | null = null
+  // At most ten pages of 100: more libraries than anyone has.
+  for (let page = 0; page < 10; page++) {
+    const query: string =
+      '?acceptsUploads=true&limit=100' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
+    const { data, legacy }: { data: LibraryList; legacy: boolean } = await request<LibraryList>(
+      connection,
+      '/libraries' + query,
+      '/libraries',
+    )
+    const items = legacy ? data.libraries : data.data
+    if (!Array.isArray(items))
+      throw new Error('The server did not return a PrintBench library list.')
+    libraries.push(...items.map(({ id, name, backend }) => ({ id, name, backend })))
+    cursor = legacy ? null : (data.nextCursor ?? null)
+    if (!cursor) break
+  }
+  return libraries
 }
 
-export function submitImport(connection: Connection, input: ImportInput) {
-  return request<{ id: string }>(connection, '/imports', input)
+export async function submitImport(connection: Connection, input: ImportInput) {
+  const { data } = await request<{ id: string }>(connection, '/imports', '/imports', input)
+  return { id: data.id }
 }
 
-export function fetchImport(connection: Connection, id: string) {
-  return request<ImportStatus>(connection, '/imports/' + encodeURIComponent(id))
+export async function fetchImport(connection: Connection, id: string): Promise<ImportStatus> {
+  const path = '/imports/' + encodeURIComponent(id)
+  const { data, legacy } = await request<{
+    state: ImportStatus['state']
+    error: string | null
+    publicId?: string | null
+    modelPublicId?: string | null
+  }>(connection, path, path)
+  return {
+    state: data.state,
+    error: data.error ?? null,
+    publicId: (legacy ? data.publicId : data.modelPublicId) ?? null,
+  }
 }
 
 export function errorMessage(error: unknown) {

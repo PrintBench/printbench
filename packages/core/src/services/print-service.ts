@@ -7,7 +7,7 @@ import {
   type FilamentUsageInput,
 } from './filament-service'
 import type { Database } from '@pb/db'
-import { emitEvent } from '../webhooks/emit'
+import { emitEvent, modelHref, type EventDb } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { BED_ADHESIONS, NOZZLE_TYPES, type BedAdhesion, type NozzleType } from './print-fields'
 
@@ -352,7 +352,7 @@ export async function logPrint(db: Database, entry: PrintEntry): Promise<{ id: s
     await emitEvent(tx, 'print.logged', {
       id: result.id,
       href: printHref(result.id),
-      modelId: entry.modelId,
+      ...(await modelOf(tx, entry.modelId)),
       status: entry.status ?? 'success',
     })
     if (entry.filamentUsage !== undefined) {
@@ -408,13 +408,23 @@ export async function updatePrint(
     await emitEvent(tx, 'print.updated', {
       id: printId,
       href: printHref(printId),
-      modelId: previous.modelId,
+      ...(await modelOf(tx, previous.modelId)),
     })
   })
 }
 
 function printHref(id: string): string {
   return `/api/v1/prints/${id}`
+}
+
+/** The printed model as the API names it, for print events. */
+async function modelOf(db: EventDb, modelId: string) {
+  const [model] = await db
+    .select({ publicId: schema.models.publicId })
+    .from(schema.models)
+    .where(eq(schema.models.id, modelId))
+    .limit(1)
+  return model ? { modelPublicId: model.publicId, modelHref: modelHref(model.publicId) } : {}
 }
 export async function deletePrint(db: Database, printId: string, actorId?: string): Promise<void> {
   await db.transaction(async (tx) => {
@@ -426,7 +436,7 @@ export async function deletePrint(db: Database, printId: string, actorId?: strin
     if (!previous) return
     await reconcilePrintUsage(tx, printId, [], previous.status, 'in_progress', actorId)
     await tx.delete(schema.printRuns).where(eq(schema.printRuns.id, printId))
-    await emitEvent(tx, 'print.deleted', { id: printId, modelId: previous.modelId })
+    await emitEvent(tx, 'print.deleted', { id: printId, ...(await modelOf(tx, previous.modelId)) })
   })
 }
 

@@ -2,8 +2,29 @@ import { can, DEMO_UNAVAILABLE, isDemoMode, MakerWorldImportError, PolicyError }
 import { getDb, type Database } from '@pb/db'
 import { readClipperTokenUser } from '@pb/auth/clipper-tokens'
 
+/**
+ * The clipper routes are kept for extensions released before the public API:
+ * those call `/api/v1/clipper/*` and expect these response shapes. Current
+ * extensions use `/libraries?acceptsUploads=true` and `/imports` instead.
+ *
+ * The extension is installed by hand from a release asset, so people update it
+ * late. The window is therefore a date (RFC 8594 `Sunset`), not a number of
+ * releases, which at the current pace would be about a week.
+ */
+export const CLIPPER_DEPRECATION = {
+  /** RFC 9745: when these routes were deprecated, as `@` and Unix seconds. */
+  deprecation: '@' + Date.UTC(2026, 11, 8) / 1000,
+  sunset: new Date(Date.UTC(2027, 5, 30)).toUTCString(),
+  link: '<https://docs.printbench.app/api/clipper>; rel="deprecation"; type="text/html"',
+}
+
 export function clipperJson(body: object, status = 200): Response {
-  const headers = new Headers({ 'Cache-Control': 'private, no-store' })
+  const headers = new Headers({
+    'Cache-Control': 'private, no-store',
+    Deprecation: CLIPPER_DEPRECATION.deprecation,
+    Sunset: CLIPPER_DEPRECATION.sunset,
+    Link: CLIPPER_DEPRECATION.link,
+  })
   if (status === 401) headers.set('WWW-Authenticate', 'Bearer realm="PrintBench clipper"')
   return Response.json(body, { status, headers })
 }

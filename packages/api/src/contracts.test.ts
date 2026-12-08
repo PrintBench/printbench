@@ -1,8 +1,10 @@
 // @contract api/contracts
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { ACTION_MINIMUM_ROLE, ROLE_ORDER, roleAtLeast } from '@pb/core/policy'
 import { CONTRACTS } from './contracts'
 import { buildOpenApiDocument } from './openapi'
+import { breakingChanges } from './openapi-diff'
 import { ALL_SCOPES, SCOPES, presetScopes, scopesForRole } from './scopes'
 
 /*
@@ -101,5 +103,157 @@ describe('OpenAPI document', () => {
 
   it('never tells clients that objects are closed', () => {
     expect(JSON.stringify(document)).not.toContain('"additionalProperties":false')
+  })
+})
+
+describe('published OpenAPI document', () => {
+  const generated = buildOpenApiDocument(CONTRACTS, { version: 'any' })
+  const published = (name: string) =>
+    JSON.parse(readFileSync(new URL('../../../docs/api/' + name, import.meta.url), 'utf8'))
+
+  it('is the one the code describes', () => {
+    const committed = published('openapi.json')
+    // The release number is stamped when the file is written; nothing else may differ.
+    committed.info.version = 'any'
+    expect(committed, 'docs/api/openapi.json is stale: run `npm run api:openapi`').toEqual(
+      generated,
+    )
+  })
+
+  it('breaks nothing clients of the last release rely on', () => {
+    expect(breakingChanges(published('openapi.baseline.json'), generated)).toEqual([])
+  })
+})
+
+describe('breaking-change check', () => {
+  type Document = Record<string, any>
+  const json = (schema: object) => ({ content: { 'application/json': { schema } } })
+  const base: Document = {
+    paths: {
+      '/things': {
+        get: {
+          'x-required-scope': 'model:read',
+          parameters: [
+            { name: 'limit', in: 'query', required: false, schema: { type: 'integer' } },
+          ],
+          responses: { '200': json({ $ref: '#/components/schemas/Thing' }) },
+        },
+        post: {
+          'x-required-scope': 'model:write',
+          requestBody: {
+            required: true,
+            ...json({
+              type: 'object',
+              properties: { name: { type: 'string' }, kind: { type: 'string', enum: ['a', 'b'] } },
+              required: ['name'],
+            }),
+          },
+          responses: { '201': json({ $ref: '#/components/schemas/Thing' }) },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Thing: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            note: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+            tags: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['id', 'note', 'tags'],
+        },
+      },
+    },
+  }
+  const thing = (doc: Document) => doc.components.schemas.Thing
+  const body = (doc: Document) =>
+    doc.paths['/things'].post.requestBody.content['application/json'].schema
+  const query = (doc: Document) => doc.paths['/things'].get.parameters
+
+  it.each<[string, (doc: Document) => void, RegExp]>([
+    ['an operation is removed', (doc) => delete doc.paths['/things'].get, /GET \/things: removed/],
+    [
+      'an operation needs another scope',
+      (doc) => (doc.paths['/things'].get['x-required-scope'] = 'model:write'),
+      /needs scope model:write/,
+    ],
+    [
+      'the success status changes',
+      (doc) => (doc.paths['/things'].post.responses = { '200': json({ type: 'object' }) }),
+      /answers 200 instead of 201/,
+    ],
+    ['a response field is removed', (doc) => delete thing(doc).properties.note, /\.note: removed/],
+    [
+      'a response field may be missing',
+      (doc) => (thing(doc).required = ['id', 'tags']),
+      /\.note: no longer always present/,
+    ],
+    [
+      'a response field may now be null',
+      (doc) => (thing(doc).properties.id = { anyOf: [{ type: 'string' }, { type: 'null' }] }),
+      /\.id: type string became null\|string/,
+    ],
+    [
+      'list items change type',
+      (doc) => (thing(doc).properties.tags.items = { type: 'number' }),
+      /\.tags\[\]: type string became number/,
+    ],
+    [
+      'a request needs a new field',
+      (doc) => {
+        body(doc).properties.size = { type: 'number' }
+        body(doc).required.push('size')
+      },
+      /\.size: new required field/,
+    ],
+    [
+      'an optional field becomes required',
+      (doc) => body(doc).required.push('kind'),
+      /\.kind: now required/,
+    ],
+    [
+      'a request accepts fewer values',
+      (doc) => (body(doc).properties.kind.enum = ['a']),
+      /\.kind: no longer accepts b/,
+    ],
+    [
+      'a query parameter becomes required',
+      (doc) => (query(doc)[0].required = true),
+      /query limit parameter is now required/,
+    ],
+    [
+      'a new query parameter is required',
+      (doc) =>
+        query(doc).push({ name: 'q', in: 'query', required: true, schema: { type: 'string' } }),
+      /new required query q parameter/,
+    ],
+  ])('flags it when %s', (_, change, expected) => {
+    const after = structuredClone(base)
+    change(after)
+    expect(breakingChanges(base, after).join('\n')).toMatch(expected)
+  })
+
+  it.each<[string, (doc: Document) => void]>([
+    ['an operation is added', (doc) => (doc.paths['/more'] = { get: doc.paths['/things'].get })],
+    [
+      'an optional request field is added',
+      (doc) => (body(doc).properties.size = { type: 'number' }),
+    ],
+    ['a response field is added', (doc) => (thing(doc).properties.size = { type: 'number' })],
+    [
+      'a request accepts null too',
+      (doc) => (body(doc).properties.name = { anyOf: [{ type: 'string' }, { type: 'null' }] }),
+    ],
+    ['a request accepts another value', (doc) => body(doc).properties.kind.enum.push('c')],
+    [
+      'an optional query parameter is added',
+      (doc) =>
+        query(doc).push({ name: 'q', in: 'query', required: false, schema: { type: 'string' } }),
+    ],
+  ])('allows it when %s', (_, change) => {
+    const after = structuredClone(base)
+    change(after)
+    expect(breakingChanges(base, after)).toEqual([])
   })
 })
