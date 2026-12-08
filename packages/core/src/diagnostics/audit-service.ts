@@ -223,6 +223,15 @@ export interface AuditFilter {
   query?: string
   from?: Date
   to?: Date
+  actorId?: string
+  /** One action exactly, e.g. `model.updated`. */
+  action?: string
+  /**
+   * Only events older than this one, in the list's order. Compared at
+   * millisecond precision because a cursor carries JavaScript's milliseconds
+   * while Postgres keeps microseconds.
+   */
+  before?: { at: Date; id: string }
   limit?: number
   offset?: number
 }
@@ -236,6 +245,15 @@ function auditWhere(filter: AuditFilter): SQL | undefined {
   if (filter.outcome) conditions.push(eq(t.outcome, filter.outcome))
   if (filter.from) conditions.push(gte(t.occurredAt, filter.from))
   if (filter.to) conditions.push(lte(t.occurredAt, filter.to))
+  if (filter.actorId) conditions.push(eq(t.actorId, filter.actorId))
+  if (filter.action) conditions.push(eq(t.action, filter.action))
+  if (filter.before) {
+    const at = sql`date_trunc('milliseconds', ${t.occurredAt})`
+    conditions.push(
+      sql`(${at} < ${filter.before.at.toISOString()}::timestamptz
+           OR (${at} = ${filter.before.at.toISOString()}::timestamptz AND ${t.id} < ${filter.before.id}))`,
+    )
+  }
   const query = filter.query?.trim()
   if (query) {
     const pattern = `%${query.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
@@ -261,7 +279,10 @@ export async function listAuditEvents(
       .select()
       .from(schema.auditEvents)
       .where(where)
-      .orderBy(desc(schema.auditEvents.occurredAt), desc(schema.auditEvents.id))
+      .orderBy(
+        desc(sql`date_trunc('milliseconds', ${schema.auditEvents.occurredAt})`),
+        desc(schema.auditEvents.id),
+      )
       .limit(Math.min(filter.limit ?? 50, 5000))
       .offset(filter.offset ?? 0),
     db.select({ total: count() }).from(schema.auditEvents).where(where),

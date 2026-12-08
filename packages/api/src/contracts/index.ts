@@ -1,4 +1,19 @@
 import type { RouteContract } from '../contract'
+import {
+  getDebugReport,
+  getProblemSummary,
+  getSettings,
+  getUser,
+  ignoreProblems,
+  listAuditEvents,
+  listLogs,
+  listProblems,
+  listUsers,
+  resetSetting,
+  resolveProblems,
+  unignoreProblems,
+  updateSettings,
+} from './admin'
 import { getCollection, getCreator, listCollections, listCreators, listTags } from './browse'
 import {
   archiveFilament,
@@ -63,6 +78,7 @@ import {
   updateQueueItem,
 } from './queue'
 
+export * from './admin'
 export * from './browse'
 export * from './common'
 export * from './filaments'
@@ -147,4 +163,17 @@ export const CONTRACTS: readonly RouteContract[] = [
   getPrinter,
   getPrinterStatus,
   sendToPrinter,
+  listUsers,
+  getUser,
+  getSettings,
+  updateSettings,
+  resetSetting,
+  listProblems,
+  getProblemSummary,
+  ignoreProblems,
+  unignoreProblems,
+  resolveProblems,
+  listAuditEvents,
+  listLogs,
+  getDebugReport,
 ]

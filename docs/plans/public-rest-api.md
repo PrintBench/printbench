@@ -776,6 +776,31 @@ routes, 67 operations in all. Where it differs from §5–§7:_
 
 Users (read), settings, health problems, audit events, logs, debug report; Admin → API page.
 
+_Status 2026-12-08: done on branch `feat/api-phase4-admin` (stacked on phase 3). 13 routes, so 80
+operations in all. Where it differs from §7.10–7.12:_
+
+- _`lastSeenAt` on users is the latest session activity or token use still on record. Sessions are
+  deleted when they end, so it means "seen at least this recently", not a full history._
+- _`POST /problems/ignore` with `{ kind }` covers every library. The core `ignoreKind` has no
+  `libraryId`, and the health page does the same._
+- _Audit events are keyset-paginated on (time to the millisecond, id). The request address is named
+  `fromAddress`, because the contract test forbids field names ending in `ip`. CSV comes from
+  `?format=csv`, not `Accept: text/csv`, so a link or `curl -o` works without headers. It is capped
+  at 5,000 rows like the admin export, and audited as `diagnostics.exported`. `since` filters only
+  audit events; logs take the cursor, `process`, `level` and `q`._
+- _Settings: the contract checks types and ranges for the OpenAPI document, but the core's
+  `validate` stays the authority. A PATCH in demo mode silently skips the locked keys, as the
+  admin page does. A PATCH or reset clears the API's 30-second settings cache, so a new rate limit
+  applies at once. No setting is secret today, so there is no `"set": true` form yet._
+- _Admin → API (`/admin/api`, `user:manage`) lists every live token with its owner, last use and
+  address. It flags tokens the current policy would not allow (never expires, lives too long,
+  scopes beyond a demoted owner's role) and lets an admin revoke any token, audited as
+  `token.revoked` with the owner. It shows the policy and links to System settings and
+  `openapi.json`._
+- _A bug found in the live run: `lastSeenAt` subqueries compared against an unqualified `"id"`.
+  Fixed, and `writes.test.ts` now lists users, a test seen to fail without the fix._
+- _CORS is still deferred (no `apiCorsOrigins` setting)._
+
 ### Phase 5: webhooks
 
 Outbox + `emitEvent` calls across core services, dispatcher and delivery jobs in the worker, SSRF guard,

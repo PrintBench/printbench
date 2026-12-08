@@ -8,7 +8,7 @@
  * worker, scripts) can import it without the package root's request APIs.
  */
 
-import { desc, eq } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
 
 const summary = {
@@ -18,6 +18,17 @@ const summary = {
   role: schema.user.role,
   banned: schema.user.banned,
   createdAt: schema.user.createdAt,
+  /**
+   * The latest sign-in activity or API token use still on record. Sessions
+   * are deleted when they end, so this is "seen at least this recently",
+   * not a full history.
+   */
+  // Spelled out in full: in a one-table select Drizzle leaves columns
+  // unqualified, and a bare "id" would bind to the subquery's own table.
+  lastSeenAt: sql<Date | null>`GREATEST(
+    (SELECT max(s.updated_at) FROM "session" s WHERE s.user_id = "user"."id"),
+    (SELECT max(t.last_used_at) FROM "api_tokens" t WHERE t.user_id = "user"."id")
+  )`.mapWith((value: string | Date | null) => (value === null ? null : new Date(value))),
 }
 
 /** Every account, newest first. The caller checks 'user:manage'. */

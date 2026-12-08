@@ -1,13 +1,16 @@
-// @covers API-002
+// @covers API-001 API-002
 // @contract api/contracts
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createApiToken } from '@pb/auth/api-tokens'
+import { createApiToken, revokeAnyApiToken } from '@pb/auth/api-tokens'
 import { getDb, schema } from '@pb/db'
 import { POST as scanLibrary } from '@/app/api/v1/libraries/[id]/scans/route'
 import { PATCH as patchPrint } from '@/app/api/v1/prints/[id]/route'
 import { POST as logPrint } from '@/app/api/v1/prints/route'
+import { DELETE as resetSetting } from '@/app/api/v1/settings/[key]/route'
+import { GET as listUsers } from '@/app/api/v1/users/route'
+import { GET as readSettings, PATCH as patchSettings } from '@/app/api/v1/settings/route'
 import { PATCH as patchRequest } from '@/app/api/v1/queue/[id]/route'
 import { POST as createRequest } from '@/app/api/v1/queue/route'
 import type { apiRoute } from './handler'
@@ -23,6 +26,7 @@ type Route = ReturnType<typeof apiRoute>
 const viewer = randomUUID()
 const member = randomUUID()
 const admin = randomUUID()
+const demoted = randomUUID()
 const library = randomUUID()
 const model = randomUUID()
 const publicId = 'wrtest' + randomUUID().slice(0, 8)
@@ -54,6 +58,7 @@ describe('API writes', { tags: ['integration'] }, () => {
       { id: viewer, name: 'Write viewer', email: viewer + '@example.test', role: 'viewer' },
       { id: member, name: 'Write member', email: member + '@example.test', role: 'member' },
       { id: admin, name: 'Write admin', email: admin + '@example.test', role: 'admin' },
+      { id: demoted, name: 'Soon a member', email: demoted + '@example.test', role: 'admin' },
     ])
     await db.insert(schema.libraries).values({ id: library, name: 'Writes ' + library, path: '/w' })
     await db.execute(sql`
@@ -66,11 +71,15 @@ describe('API writes', { tags: ['integration'] }, () => {
     tokens.viewer = await mint(viewer, 'viewer', ['queue:write'])
     tokens.member = await mint(member, 'member', ['queue:write', 'print:write'])
     tokens.scanOnly = await mint(admin, 'admin', ['library:scan'])
+    tokens.settings = await mint(admin, 'admin', ['settings:read', 'settings:write'])
+    tokens.users = await mint(admin, 'admin', ['user:read'])
+    tokens.demoted = await mint(demoted, 'admin', ['settings:read'])
   })
 
   afterAll(async () => {
     const db = getDb()
-    const users = [viewer, member, admin]
+    const users = [viewer, member, admin, demoted]
+    await db.delete(schema.settings).where(eq(schema.settings.key, 'missingGraceDays'))
     await db.delete(schema.printRequests).where(inArray(schema.printRequests.createdBy, users))
     await db.delete(schema.printRuns).where(eq(schema.printRuns.modelId, model))
     await db.delete(schema.models).where(eq(schema.models.id, model))
@@ -247,5 +256,69 @@ describe('API writes', { tags: ['integration'] }, () => {
     )
     expect(forced.status).toBe(403)
     expect(forced.body.code).toBe('insufficient_scope')
+  })
+
+  describe('system settings', () => {
+    it('changes nothing when one value is bad, and records a change that went through', async () => {
+      const before = (await send(readSettings, 'GET', tokens.settings!, undefined)).body
+
+      const bad = await send(patchSettings, 'PATCH', tokens.settings!, {
+        missingGraceDays: before.missingGraceDays + 1,
+        logRetentionDays: 9000,
+      })
+      expect(bad.status).toBe(422)
+      expect((await send(readSettings, 'GET', tokens.settings!, undefined)).body).toEqual(before)
+
+      const good = await send(patchSettings, 'PATCH', tokens.settings!, {
+        missingGraceDays: before.missingGraceDays + 1,
+      })
+      expect(good.status).toBe(200)
+      expect(good.body).toEqual({ ...before, missingGraceDays: before.missingGraceDays + 1 })
+      const [event] = await getDb()
+        .select()
+        .from(schema.auditEvents)
+        .where(eq(schema.auditEvents.actorId, admin))
+        .orderBy(sql`${schema.auditEvents.occurredAt} DESC`)
+        .limit(1)
+      expect(event).toMatchObject({ action: 'settings.updated' })
+      expect(event!.detail).toMatchObject({ via: 'api', changed: 'missingGraceDays' })
+
+      const reset = await send(resetSetting, 'DELETE', tokens.settings!, undefined, {
+        params: { key: 'missingGraceDays' },
+      })
+      expect(reset.status).toBe(200)
+      expect(reset.body.missingGraceDays).toBe(30)
+    })
+
+    it('stops answering an admin token once its owner is no longer an admin', async () => {
+      expect((await send(readSettings, 'GET', tokens.demoted!, undefined)).status).toBe(200)
+      await getDb().update(schema.user).set({ role: 'member' }).where(eq(schema.user.id, demoted))
+      const after = await send(readSettings, 'GET', tokens.demoted!, undefined)
+      expect(after.status).toBe(403)
+      expect(after.body.code).toBe('forbidden')
+    })
+  })
+
+  it('lists accounts with when each was last seen using the API', async () => {
+    // The member's token has been used by the tests above.
+    const listed = await send(listUsers, 'GET', tokens.users!, undefined)
+    expect(listed.status).toBe(200)
+    const entry = listed.body.data.find((user: { id: string }) => user.id === member)
+    expect(entry).toMatchObject({ role: 'member', banned: false })
+    expect(entry.lastSeenAt).not.toBeNull()
+  })
+
+  it('stops a token an admin revokes on its owner’s behalf', async () => {
+    const created = await createApiToken(getDb(), {
+      userId: member,
+      role: 'member',
+      name: 'Leaked',
+      scopes: ['queue:write'],
+      expiresAt: null,
+    })
+    expect(await revokeAnyApiToken(getDb(), created.entry.id)).toMatchObject({ userId: member })
+    const refused = await send(createRequest, 'POST', created.token, { title: 'Too late' })
+    expect(refused.status).toBe(401)
+    expect(refused.body.code).toBe('token_revoked')
   })
 })

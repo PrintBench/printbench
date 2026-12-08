@@ -90,6 +90,11 @@ const tokenLimiter = new RateLimiter()
 const failureLimiter = new RateLimiter()
 
 let settingsCache: { value: Settings; at: number } | null = null
+/** For a route that has just changed the settings, so its own limits apply at once. */
+export function forgetCachedSettings(): void {
+  settingsCache = null
+}
+
 /** Settings change rarely; re-reading them on every request would double the queries. */
 async function cachedSettings(db: Database): Promise<Settings> {
   if (settingsCache && Date.now() - settingsCache.at < 30_000) return settingsCache.value

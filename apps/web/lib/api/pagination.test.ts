@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApiToken } from '@pb/auth/api-tokens'
 import { ensureLikedList } from '@pb/core'
 import { getDb, schema } from '@pb/db'
+import { GET as auditEvents } from '@/app/api/v1/audit-events/route'
 import { GET as likes } from '@/app/api/v1/me/likes/route'
 import { GET as models } from '@/app/api/v1/models/route'
 import { GET as prints } from '@/app/api/v1/prints/route'
@@ -69,7 +70,8 @@ describe('list pagination', { tags: ['integration'] }, () => {
       id: user,
       name: 'Pager',
       email: user + '@example.test',
-      role: 'member',
+      // Admin only so the audit trail can be read; nothing else here depends on the role.
+      role: 'admin',
     })
     await db
       .insert(schema.libraries)
@@ -99,11 +101,22 @@ describe('list pagination', { tags: ['integration'] }, () => {
         VALUES (${listId}, ${id}, ${'2026-01-01T10:00:00.' + likedAt[index] + 'Z'}::timestamptz)`)
     }
 
+    // Events at the same instants, recorded as this user so the walk sees only these.
+    for (const at of ['000100', '000200', '000300', '000300', '000900']) {
+      await db.insert(schema.auditEvents).values({
+        occurredAt: sql`${'2026-01-01T10:00:00.' + at + 'Z'}::timestamptz`,
+        action: 'model.updated',
+        actorType: 'user',
+        actorId: user,
+        source: 'web',
+      })
+    }
+
     ;({ token } = await createApiToken(db, {
       userId: user,
-      role: 'member',
+      role: 'admin',
       name: 'Pager',
-      scopes: ['model:read', 'print:read'],
+      scopes: ['model:read', 'print:read', 'diagnostics:read'],
       expiresAt: null,
     }))
   })
@@ -113,6 +126,7 @@ describe('list pagination', { tags: ['integration'] }, () => {
     await db.delete(schema.printRuns).where(inArray(schema.printRuns.modelId, modelIds))
     await db.delete(schema.models).where(eq(schema.models.libraryId, library))
     await db.delete(schema.libraries).where(eq(schema.libraries.id, library))
+    await db.delete(schema.auditEvents).where(eq(schema.auditEvents.actorId, user))
     await db.delete(schema.user).where(eq(schema.user.id, user))
   })
 
@@ -120,6 +134,7 @@ describe('list pagination', { tags: ['integration'] }, () => {
     ['models', models, { libraryId: library }],
     ['prints', prints, { modelPublicId: publicIds[0]! }],
     ['likes', likes, {}],
+    ['audit events', auditEvents, { actorId: user }],
   ] as const)(
     'walks %s one item at a time without skipping or repeating',
     async (_, route, query) => {

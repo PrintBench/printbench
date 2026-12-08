@@ -166,6 +166,71 @@ export async function revokeApiToken(
   return entry ?? null
 }
 
+/**
+ * Every live token on the instance with its owner, newest first, for the
+ * admin's API page. The caller checks 'user:manage'.
+ */
+export function listAllApiTokens(db: Database) {
+  return db
+    .select({
+      ...summary,
+      owner: { id: user.id, name: user.name, email: user.email, role: user.role },
+    })
+    .from(apiTokens)
+    .innerJoin(user, eq(user.id, apiTokens.userId))
+    .where(isNull(apiTokens.revokedAt))
+    .orderBy(desc(apiTokens.createdAt))
+}
+
+/**
+ * Revokes anyone's token: an admin cutting off a leaked or abandoned
+ * integration. The caller checks 'user:manage'. Returns the token's name and
+ * owner, or null if no live token has that id.
+ */
+export async function revokeAnyApiToken(
+  db: Database,
+  id: string,
+): Promise<{ name: string; userId: string } | null> {
+  const [entry] = await db
+    .update(apiTokens)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(apiTokens.id, id), isNull(apiTokens.revokedAt)))
+    .returning({ name: apiTokens.name, userId: apiTokens.userId })
+  return entry ?? null
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Why a token would not be allowed if it were made today, or an empty list.
+ *
+ * Tightening the policy deliberately leaves existing tokens alone (an
+ * integration that breaks overnight is worse than one that lives out its
+ * term), so the admin needs to see which ones are now exceptions and decide.
+ * A token whose scopes outgrew a demoted owner is listed too: those scopes do
+ * nothing now, because every request is checked against the owner's role.
+ */
+export function tokenPolicyExceptions(
+  token: { createdAt: Date; expiresAt: Date | null; scopes: readonly string[] },
+  ownerRole: string | null | undefined,
+  settings: Pick<Settings, 'apiTokenMaxLifetimeDays' | 'apiTokenAllowNonExpiring'>,
+): string[] {
+  const reasons: string[] = []
+  if (token.expiresAt === null) {
+    if (!settings.apiTokenAllowNonExpiring) reasons.push('Never expires')
+  } else if (settings.apiTokenMaxLifetimeDays > 0) {
+    const days = (token.expiresAt.getTime() - token.createdAt.getTime()) / DAY_MS
+    // A day of slack: lifetimes are counted from the moment of creation.
+    if (days > settings.apiTokenMaxLifetimeDays + 1) {
+      reasons.push(`Lives longer than ${settings.apiTokenMaxLifetimeDays} days`)
+    }
+  }
+  const allowed = new Set<string>(scopesForRole(ownerRole))
+  const beyond = token.scopes.filter((scope) => !allowed.has(scope))
+  if (beyond.length > 0) reasons.push(`Scopes beyond the owner's role: ${beyond.join(', ')}`)
+  return reasons
+}
+
 export type ResolvedToken =
   | {
       status: 'ok'
