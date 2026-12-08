@@ -9,7 +9,7 @@ import {
   generateBrowserClipperToken,
   revokeBrowserClipperToken,
 } from '@/app/(app)/settings/clipper-actions'
-import { createClipperToken, listClipperTokens } from '@/lib/clipper-tokens'
+import { createClipperToken, listClipperTokens } from '@pb/auth/clipper-tokens'
 import { GET as libraries } from './libraries/route'
 import { POST as submit } from './imports/route'
 import { GET as status } from './imports/[id]/route'

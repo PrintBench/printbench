@@ -1,8 +1,8 @@
 import { headers } from 'next/headers'
-import { desc } from 'drizzle-orm'
 import { getSessionUser } from '@pb/auth'
+import { listUsers } from '@pb/auth/users'
 import { can, listPendingInvites } from '@pb/core'
-import { getDb, schema } from '@pb/db'
+import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -31,17 +31,7 @@ export default async function UsersPage() {
 
   const db = getDb()
 
-  const users = await db
-    .select({
-      id: schema.user.id,
-      name: schema.user.name,
-      email: schema.user.email,
-      role: schema.user.role,
-      banned: schema.user.banned,
-      createdAt: schema.user.createdAt,
-    })
-    .from(schema.user)
-    .orderBy(desc(schema.user.createdAt))
+  const users = await listUsers(db)
 
   const pending = await listPendingInvites(db)
 

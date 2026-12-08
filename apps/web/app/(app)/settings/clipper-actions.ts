@@ -5,7 +5,7 @@ import { DEMO_UNAVAILABLE, isDemoMode } from '@pb/core'
 import { can } from '@pb/core/policy'
 import { getDb } from '@pb/db'
 import { z } from 'zod'
-import { createClipperToken, revokeClipperToken } from '@/lib/clipper-tokens'
+import { createClipperToken, revokeClipperToken } from '@pb/auth/clipper-tokens'
 
 const labelSchema = z.string().trim().min(1).max(80)
 

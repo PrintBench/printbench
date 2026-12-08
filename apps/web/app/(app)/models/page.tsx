@@ -1,8 +1,7 @@
 import Link from 'next/link'
 import { Boxes, ChevronLeft, ChevronRight, HardDrive } from 'lucide-react'
-import { sql } from 'drizzle-orm'
 import { getDb } from '@pb/db'
-import { modelFormatSql, modelGeometrySql, modelThumbnailSql } from '@pb/core'
+import { listModelPage } from '@pb/core'
 import { PageHeader } from '@/components/shell/page-header'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
@@ -13,31 +12,7 @@ export const metadata = { title: 'Models' }
 
 const PAGE_SIZE = 48
 
-type ModelRow = {
-  id: string
-  public_id: string
-  name: string
-  path: string
-  file_count: number
-  total_size: string
-  library_name: string
-  is_package: boolean
-  preview_extension: string | null
-  preview_image_file_id: string | null
-  thumb_file_id: string | null
-  thumb_key: string | null
-  bbox_x: string | null
-  bbox_y: string | null
-  bbox_z: string | null
-}
-
-/**
- * Keyset pagination on (name, id) rather than OFFSET.
- *
- * OFFSET degrades linearly — page 200 of a 10,000-model library makes Postgres
- * walk 9,600 rows it will throw away. A keyset seek is the same cost on page
- * 200 as on page 1, and the partial index on (library_id, name, id) covers it.
- */
+/** Keyset-paginated by (name, id); see listModelPage for why. */
 export default async function ModelsPage({
   searchParams,
 }: {
@@ -49,32 +24,11 @@ export default async function ModelsPage({
   const afterName = params.after
   const afterId = params.afterId
 
-  const result = await db.execute<ModelRow>(sql`
-    SELECT m.id, m.public_id, m.name, m.path, m.file_count, m.total_size, m.is_package,
-           l.name AS library_name,
-           ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
-           CASE WHEN f.category = 'image' THEN f.id END AS preview_image_file_id,
-           thumb.id AS thumb_file_id, thumb.thumb_key,
-           geometry.bbox_x, geometry.bbox_y, geometry.bbox_z
-    FROM models m
-    JOIN libraries l ON l.id = m.library_id
-    LEFT JOIN model_files f ON f.id = m.preview_file_id
-    LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
-    LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
-    WHERE m.missing_at IS NULL
-      ${afterName && afterId ? sql`AND (m.name, m.id) > (${afterName}, ${afterId}::uuid)` : sql``}
-    ORDER BY m.name ASC, m.id ASC
-    LIMIT ${PAGE_SIZE + 1}
-  `)
-
-  const rows = result.rows.slice(0, PAGE_SIZE)
-  const hasMore = result.rows.length > PAGE_SIZE
+  const { rows, hasMore, total } = await listModelPage(db, {
+    after: afterName && afterId ? { name: afterName, id: afterId } : undefined,
+    limit: PAGE_SIZE,
+  })
   const last = rows[rows.length - 1]
-
-  const totals = await db.execute<{ n: number }>(
-    sql`SELECT count(*)::int AS n FROM models WHERE missing_at IS NULL`,
-  )
-  const total = totals.rows[0]?.n ?? 0
 
   if (total === 0) {
     return (

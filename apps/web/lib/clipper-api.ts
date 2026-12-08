@@ -1,6 +1,6 @@
 import { can, DEMO_UNAVAILABLE, isDemoMode, MakerWorldImportError, PolicyError } from '@pb/core'
 import { getDb, type Database } from '@pb/db'
-import { readClipperTokenUser } from '@/lib/clipper-tokens'
+import { readClipperTokenUser } from '@pb/auth/clipper-tokens'
 
 export function clipperJson(body: object, status = 200): Response {
   const headers = new Headers({ 'Cache-Control': 'private, no-store' })
