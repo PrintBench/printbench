@@ -223,6 +223,58 @@ export function SettingsForm({
         </CardContent>
       </Card>
 
+      <Card>
+        <CardContent className="space-y-4 p-4">
+          <h2 className="text-sm font-semibold">API</h2>
+
+          <Field
+            label="Longest token lifetime"
+            htmlFor="token-days"
+            hint="People choose 30 days, 90 days or a year when they make a token in Settings; choices longer than this are hidden. Use 0 for no limit. Tokens that already exist keep their dates."
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                id="token-days"
+                type="number"
+                min={0}
+                max={3650}
+                value={values.apiTokenMaxLifetimeDays}
+                onChange={(e) => set('apiTokenMaxLifetimeDays', Number(e.target.value))}
+                className="w-28"
+              />
+              <span className="text-sm text-[var(--color-ink-muted)]">days</span>
+            </div>
+          </Field>
+
+          <Toggle
+            label="Allow tokens that never expire"
+            hint="Convenient for a home automation that should keep working, but a leaked token then works until someone revokes it."
+            checked={values.apiTokenAllowNonExpiring}
+            locked={isLocked('apiTokenAllowNonExpiring')}
+            onChange={(value) => set('apiTokenAllowNonExpiring', value)}
+          />
+
+          <Field
+            label="Requests per token"
+            htmlFor="api-rate"
+            hint="Each token may make this many requests a minute, with short bursts allowed. A client over the limit is told when to try again."
+          >
+            <div className="flex items-center gap-2">
+              <Input
+                id="api-rate"
+                type="number"
+                min={10}
+                max={100000}
+                value={values.apiRequestsPerMinute}
+                onChange={(e) => set('apiRequestsPerMinute', Number(e.target.value))}
+                className="w-28"
+              />
+              <span className="text-sm text-[var(--color-ink-muted)]">a minute</span>
+            </div>
+          </Field>
+        </CardContent>
+      </Card>
+
       {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
 
       <div className="flex items-center gap-3">

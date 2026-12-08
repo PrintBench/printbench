@@ -1,0 +1,173 @@
+// @covers API-001 API-002
+import { randomUUID } from 'node:crypto'
+import { and, eq, inArray } from 'drizzle-orm'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { defineContract } from '@pb/api'
+import { ApiTokenError, createApiToken } from '@pb/auth/api-tokens'
+import { getDb, schema } from '@pb/db'
+import { GET as me } from '@/app/api/v1/me/route'
+import { DELETE as revoke } from '@/app/api/v1/me/tokens/[id]/route'
+import { apiRoute } from './handler'
+
+/*
+ * Through the real route handlers and Postgres: what a script holding a token
+ * sees from the moment the token is made until it stops working.
+ */
+
+const day = 24 * 60 * 60 * 1000
+
+function call(
+  route: ReturnType<typeof apiRoute>,
+  token?: string,
+  params: Record<string, string> = {},
+  method = 'GET',
+) {
+  const headers = new Headers({ 'X-Forwarded-For': '203.0.113.7' })
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  return route(new Request('http://localhost/api/v1/test', { method, headers }), {
+    params: Promise.resolve(params),
+  })
+}
+
+async function problem(response: Response) {
+  expect(response.headers.get('Content-Type')).toBe('application/problem+json')
+  return (await response.json()) as { code: string; status: number }
+}
+
+describe('API tokens', { tags: ['integration'] }, () => {
+  const member = randomUUID()
+  const admin = randomUUID()
+
+  beforeAll(async () => {
+    await getDb()
+      .insert(schema.user)
+      .values([
+        { id: member, name: 'API member', email: member + '@example.test', role: 'member' },
+        { id: admin, name: 'API admin', email: admin + '@example.test', role: 'admin' },
+      ])
+  })
+
+  afterAll(async () => {
+    const db = getDb()
+    await db.delete(schema.auditEvents).where(inArray(schema.auditEvents.actorId, [member, admin]))
+    await db.delete(schema.user).where(inArray(schema.user.id, [member, admin]))
+  })
+
+  function mint(userId: string, role: string, scopes: string[], expiresAt: Date | null = null) {
+    return createApiToken(getDb(), { userId, role, name: 'Script', scopes, expiresAt })
+  }
+
+  it('works as its owner until it is revoked, and never stores the plaintext', async () => {
+    const db = getDb()
+    const { token, entry } = await mint(
+      member,
+      'member',
+      ['model:read'],
+      new Date(Date.now() + day),
+    )
+    expect(token).toMatch(/^pb_pat_[A-Za-z0-9_-]{43}$/)
+    const [stored] = await db
+      .select()
+      .from(schema.apiTokens)
+      .where(eq(schema.apiTokens.id, entry.id))
+    expect(JSON.stringify(stored)).not.toContain(token.slice(7))
+
+    const ok = await call(me, token)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('Cache-Control')).toContain('no-store')
+    expect(ok.headers.get('X-Request-Id')).toBeTruthy()
+    expect(Number(ok.headers.get('RateLimit-Remaining'))).toBeGreaterThan(0)
+    const body = await ok.json()
+    expect(body.user).toEqual({ id: member, name: 'API member', role: 'member' })
+    expect(body.token).toMatchObject({ id: entry.id, name: 'Script', scopes: ['model:read'] })
+    expect(body.token).not.toHaveProperty('tokenHash')
+
+    const [used] = await db.select().from(schema.apiTokens).where(eq(schema.apiTokens.id, entry.id))
+    expect(used!.lastUsedAt).not.toBeNull()
+    expect(used!.lastUsedIp).toBe('203.0.113.7')
+
+    // Someone else's token id is not found, rather than forbidden: ids are not confirmed to strangers.
+    const theirs = await mint(admin, 'admin', ['model:read'])
+    expect((await call(revoke, token, { id: theirs.entry.id }, 'DELETE')).status).toBe(404)
+    expect((await call(me, theirs.token)).status).toBe(200)
+
+    expect((await call(revoke, token, { id: entry.id }, 'DELETE')).status).toBe(204)
+    const after = await call(me, token)
+    expect(after.status).toBe(401)
+    expect((await problem(after)).code).toBe('token_revoked')
+
+    const [event] = await db
+      .select()
+      .from(schema.auditEvents)
+      .where(
+        and(eq(schema.auditEvents.actorId, member), eq(schema.auditEvents.action, 'token.revoked')),
+      )
+    expect(event).toMatchObject({ targetId: entry.id, ip: '203.0.113.7' })
+    expect(event!.detail).toMatchObject({ via: 'api', tokenId: entry.id })
+  })
+
+  it('stops working when it expires, and refuses a missing or unknown token', async () => {
+    const { token, entry } = await mint(
+      member,
+      'member',
+      ['model:read'],
+      new Date(Date.now() + day),
+    )
+    await getDb()
+      .update(schema.apiTokens)
+      .set({ expiresAt: new Date(Date.now() - 1000) })
+      .where(eq(schema.apiTokens.id, entry.id))
+    expect((await problem(await call(me, token))).code).toBe('token_expired')
+
+    const missing = await call(me)
+    expect(missing.status).toBe(401)
+    expect(missing.headers.get('WWW-Authenticate')).toContain('Bearer')
+    expect((await problem(await call(me, 'pb_pat_' + 'x'.repeat(43)))).code).toBe('unauthenticated')
+  })
+
+  describe('a route that needs a scope and a role', () => {
+    const settingsRoute = apiRoute(
+      defineContract({
+        id: 'testReadSettings',
+        method: 'GET',
+        path: '/test',
+        summary: 'Test',
+        tag: 'Test',
+        access: { scope: 'settings:read', action: 'settings:manage' },
+        response: z.object({ ok: z.literal(true) }),
+      }),
+      async () => ({ ok: true as const }),
+    )
+
+    it('answers only when the token holds the scope and its owner holds the role, as of now', async () => {
+      const scoped = await mint(admin, 'admin', ['settings:read'])
+      const unscoped = await mint(admin, 'admin', ['model:read'])
+      expect((await call(settingsRoute, scoped.token)).status).toBe(200)
+
+      const narrow = await call(settingsRoute, unscoped.token)
+      expect(narrow.status).toBe(403)
+      expect((await problem(narrow)).code).toBe('insufficient_scope')
+      expect(narrow.headers.get('WWW-Authenticate')).toContain('scope="settings:read"')
+
+      // The role is read on each request: a demotion narrows tokens already issued.
+      await getDb().update(schema.user).set({ role: 'member' }).where(eq(schema.user.id, admin))
+      const demoted = await call(settingsRoute, scoped.token)
+      expect(demoted.status).toBe(403)
+      expect((await problem(demoted)).code).toBe('forbidden')
+
+      await getDb()
+        .update(schema.user)
+        .set({ role: 'admin', banned: true })
+        .where(eq(schema.user.id, admin))
+      expect((await call(settingsRoute, scoped.token)).status).toBe(401)
+      await getDb().update(schema.user).set({ banned: false }).where(eq(schema.user.id, admin))
+      expect((await call(settingsRoute, scoped.token)).status).toBe(200)
+    })
+
+    it('cannot be granted beyond the role of the person making the token', async () => {
+      await expect(mint(member, 'member', ['settings:read'])).rejects.toThrow(ApiTokenError)
+      await expect(mint(member, 'member', ['no:such-scope'])).rejects.toThrow(ApiTokenError)
+    })
+  })
+})

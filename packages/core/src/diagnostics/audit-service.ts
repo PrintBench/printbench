@@ -90,6 +90,8 @@ export const AUDIT_ACTIONS = {
   'settings.reset': 'Reset a setting',
 
   'integration.connected': 'Saved import credentials',
+  'token.created': 'Created an API token',
+  'token.revoked': 'Revoked an API token',
 
   'health.rechecked': 'Re-examined library health',
   'health.problems_updated': 'Triaged health problems',
@@ -122,6 +124,7 @@ export const AUDIT_CATEGORIES = {
   printer: 'Printers',
   settings: 'Settings',
   integration: 'Integrations',
+  token: 'API tokens',
   health: 'Health',
   maintenance: 'Maintenance',
   diagnostics: 'Diagnostics',

@@ -1,0 +1,74 @@
+/**
+ * A route contract: everything about one endpoint except the code that does it.
+ *
+ * Contracts are plain data so three things can read them: the web tier's
+ * request wrapper (which enforces them), the OpenAPI builder (which documents
+ * them), and tests (which check every route file has exactly one, and that no
+ * route asks for an action its scope does not cover).
+ */
+
+import type { z } from 'zod'
+import type { Action } from '@pb/core/policy'
+import type { Scope } from './scopes'
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+/**
+ * Who may call a route.
+ *
+ * - `public`: no token at all (the OpenAPI document).
+ * - `token`: any valid token, whatever its scopes (whoami, the caller's own tokens).
+ * - `{ scope, action }`: the token must hold `scope`, and its user must pass can(action).
+ */
+export type RouteAccess = 'public' | 'token' | { scope: Scope; action: Action }
+
+export interface RouteContract<
+  Params extends z.ZodType = z.ZodType,
+  Query extends z.ZodType = z.ZodType,
+  Body extends z.ZodType = z.ZodType,
+  Response extends z.ZodType = z.ZodType,
+> {
+  /** Stable identifier, also the OpenAPI operationId. */
+  id: string
+  method: HttpMethod
+  /** OpenAPI-style path relative to /api/v1, e.g. `/me/tokens/{id}`. */
+  path: string
+  summary: string
+  description?: string
+  /** Groups operations in the generated docs. */
+  tag: string
+  access: RouteAccess
+  params?: Params
+  query?: Query
+  body?: Body
+  /** Absent for 204 responses. */
+  response?: Response
+  /** Success status. Defaults to 200, or 204 without a response schema. */
+  status?: 200 | 201 | 202 | 204
+  /** Write an audit event for a successful call. Mutating routes should. */
+  audited?: boolean
+}
+
+/**
+ * Identity function that keeps the contract's exact shape, so a handler knows
+ * which of params, query, body and response it has and what they parse to.
+ */
+export function defineContract<const C extends RouteContract>(contract: C): C {
+  return contract
+}
+
+/** The parsed type of a contract part, or undefined when the contract has none. */
+export type ContractInput<C, K extends 'params' | 'query' | 'body'> = C extends {
+  [P in K]: infer S extends z.ZodType
+}
+  ? z.output<S>
+  : undefined
+
+/** What a handler returns: the response's input type, or nothing for 204 routes. */
+export type ContractResult<C> = C extends { response: infer S extends z.ZodType }
+  ? z.input<S>
+  : void
+
+export function successStatus(contract: RouteContract): number {
+  return contract.status ?? (contract.response ? 200 : 204)
+}

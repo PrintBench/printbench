@@ -48,6 +48,7 @@ export type Action =
   // Operations
   | 'scan:trigger'
   | 'problem:resolve'
+  | 'health:view'
   | 'printhost:send'
   // Administration
   | 'library:manage'
@@ -56,6 +57,7 @@ export type Action =
   | 'settings:manage'
   | 'diagnostics:view'
   | 'instance:backup'
+  | 'webhook:manage'
 
 /** Minimum role for each action. Absent = admin only, by deliberate default. */
 const MINIMUM: Record<Action, Role> = {
@@ -94,6 +96,8 @@ const MINIMUM: Record<Action, Role> = {
   'request:manage': ROLES.member,
   'scan:trigger': ROLES.member,
   'problem:resolve': ROLES.member,
+  // Reading the problems list, apart from acting on it, for the public API.
+  'health:view': ROLES.member,
   'printhost:send': ROLES.member,
 
   'library:manage': ROLES.admin,
@@ -106,6 +110,8 @@ const MINIMUM: Record<Action, Role> = {
   // A backup holds every account and credential, and a restore replaces the
   // whole instance.
   'instance:backup': ROLES.admin,
+  // Webhooks send instance-wide events to any address an admin types.
+  'webhook:manage': ROLES.admin,
 }
 
 export interface PolicyUser {
@@ -133,6 +139,8 @@ const DEMO_DENIED: ReadonlySet<Action> = new Set([
   'diagnostics:view',
   'printhost:manage',
   'printhost:send',
+  // Same reason as print hosts: the server would connect wherever a visitor says.
+  'webhook:manage',
 ])
 
 /** Ownership-scoped resources: a viewer may edit their own list, not others'. */

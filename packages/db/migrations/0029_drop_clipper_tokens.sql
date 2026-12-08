@@ -1,0 +1,1 @@
+DROP TABLE "clipper_tokens" CASCADE;

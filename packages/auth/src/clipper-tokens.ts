@@ -1,66 +1,81 @@
 /**
  * Connection tokens for the browser clipper.
  *
- * Lives in packages/auth rather than apps/web so the public API (and the worker,
- * which will resolve token owners for upload tickets) can share one
- * implementation. Exported on its own subpath because the package root pulls in
- * Next's request APIs, which the worker cannot load.
+ * Clipper tokens are ordinary API tokens (see api-tokens.ts) with the two
+ * scopes the clipper needs, a fixed 90-day life and their own `pb_clip_`
+ * prefix, which the released extension checks for. These functions keep the
+ * shape the clipper settings and endpoints were written against.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { and, desc, eq, gt } from 'drizzle-orm'
+
+import { eq } from 'drizzle-orm'
+import { presetScopes } from '@pb/api/scopes'
 import { schema, type Database } from '@pb/db'
+import {
+  CLIPPER_TOKEN_PREFIX,
+  createApiToken,
+  listApiTokens,
+  resolveApiToken,
+  revokeApiToken,
+  touchApiToken,
+} from './api-tokens'
 
-const { clipperTokens, user } = schema
 const maxAgeMs = 90 * 24 * 60 * 60 * 1000
-const metadata = {
-  id: clipperTokens.id,
-  label: clipperTokens.label,
-  createdAt: clipperTokens.createdAt,
-  expiresAt: clipperTokens.expiresAt,
-}
-
-function hash(token: string): string {
-  return createHash('sha256').update(token).digest('hex')
-}
+/** Tokens the clipper pairing made, before and after the move to api_tokens. */
+const CLIPPER_ORIGINS = ['clipper', 'migration:clipper'] as const
 
 export async function createClipperToken(db: Database, userId: string, label: string) {
-  const token = 'pb_clip_' + randomBytes(32).toString('base64url')
-  const [entry] = await db
-    .insert(clipperTokens)
-    .values({
-      userId,
-      label,
-      tokenHash: hash(token),
-      expiresAt: new Date(Date.now() + maxAgeMs),
-    })
-    .returning(metadata)
-  return { token, entry: entry! }
+  const [owner] = await db
+    .select({ role: schema.user.role })
+    .from(schema.user)
+    .where(eq(schema.user.id, userId))
+    .limit(1)
+  const { token, entry } = await createApiToken(db, {
+    userId,
+    role: owner?.role,
+    name: label,
+    scopes: presetScopes('clipper', owner?.role),
+    expiresAt: new Date(Date.now() + maxAgeMs),
+    prefix: CLIPPER_TOKEN_PREFIX,
+    createdVia: 'clipper',
+  })
+  return {
+    token,
+    entry: {
+      id: entry.id,
+      label: entry.name,
+      createdAt: entry.createdAt,
+      expiresAt: entry.expiresAt!,
+    },
+  }
 }
 
-export function listClipperTokens(db: Database, userId: string) {
-  return db
-    .select(metadata)
-    .from(clipperTokens)
-    .where(eq(clipperTokens.userId, userId))
-    .orderBy(desc(clipperTokens.createdAt))
+export async function listClipperTokens(db: Database, userId: string) {
+  const tokens = await listApiTokens(db, userId, { createdVia: CLIPPER_ORIGINS })
+  return tokens.map((token) => ({
+    id: token.id,
+    label: token.name,
+    createdAt: token.createdAt,
+    expiresAt: token.expiresAt!,
+  }))
 }
 
 export async function revokeClipperToken(db: Database, userId: string, id: string) {
-  const [entry] = await db
-    .delete(clipperTokens)
-    .where(and(eq(clipperTokens.id, id), eq(clipperTokens.userId, userId)))
-    .returning({ id: clipperTokens.id })
-  return Boolean(entry)
+  return Boolean(await revokeApiToken(db, userId, id))
 }
 
+/**
+ * The owner of a token allowed to use the clipper endpoints, or null.
+ *
+ * Any token with the upload scope will do, so an API token made with the
+ * Clipper preset works in the extension once it accepts that prefix. A
+ * suspended owner is still returned: the clipper endpoints refuse them with
+ * can(), as they always have, and the extension says "upload access is
+ * required" rather than asking for a new token.
+ */
 export async function readClipperTokenUser(db: Database, authorization: string | null) {
-  const token = authorization?.match(/^Bearer (pb_clip_[A-Za-z0-9_-]{43})$/i)?.[1]
-  if (!token) return null
-  const [owner] = await db
-    .select({ id: user.id, name: user.name, role: user.role, banned: user.banned })
-    .from(clipperTokens)
-    .innerJoin(user, eq(clipperTokens.userId, user.id))
-    .where(and(eq(clipperTokens.tokenHash, hash(token)), gt(clipperTokens.expiresAt, new Date())))
-    .limit(1)
-  return owner ?? null
+  const resolved = await resolveApiToken(db, authorization)
+  if (resolved.status === 'banned') return resolved.user
+  if (resolved.status !== 'ok' || !resolved.token.scopes.includes('model:upload')) return null
+  await touchApiToken(db, resolved.token.id, null)
+  return resolved.user
 }

@@ -26,6 +26,9 @@ import { BackupError, IDENTIFIER } from './manifest'
 export const EXCLUDED_TABLES = new Set([
   'session',
   'verification',
+  // API and clipper tokens are bearer credentials for this instance only.
+  'api_tokens',
+  // Gone since the move to api_tokens; kept so an older schema's copy is skipped too.
   'clipper_tokens',
   'app_logs',
   'process_status',

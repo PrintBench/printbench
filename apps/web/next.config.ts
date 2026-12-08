@@ -20,7 +20,7 @@ const config: NextConfig = {
   // fileURLToPath, not URL.pathname: the latter yields "/D:/..." on Windows.
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   // Workspace packages are shipped as TypeScript source, not built dist output.
-  transpilePackages: ['@pb/db', '@pb/core', '@pb/auth', '@pb/mesh'],
+  transpilePackages: ['@pb/db', '@pb/core', '@pb/auth', '@pb/mesh', '@pb/api'],
   typedRoutes: true,
   // Server Functions can receive credentials. Never log their arguments.
   logging: { serverFunctions: false },

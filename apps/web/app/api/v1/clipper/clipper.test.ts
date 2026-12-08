@@ -124,10 +124,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
     expect(generated.token).toMatch(/^pb_clip_[A-Za-z0-9_-]{43}$/)
     const id = generated.entry.id
     const db = getDb()
-    const [saved] = await db
-      .select()
-      .from(schema.clipperTokens)
-      .where(eq(schema.clipperTokens.id, id))
+    const [saved] = await db.select().from(schema.apiTokens).where(eq(schema.apiTokens.id, id))
     expect(saved!.tokenHash).toMatch(/^[a-f0-9]{64}$/)
     expect(JSON.stringify(await listClipperTokens(db, owner))).not.toContain(saved!.tokenHash)
     const credential = request('Bearer ' + generated.token)
@@ -143,9 +140,9 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
     expect((await libraries(credential)).status).toBe(403)
     await db.update(schema.user).set({ banned: false }).where(eq(schema.user.id, owner))
     await db
-      .update(schema.clipperTokens)
+      .update(schema.apiTokens)
       .set({ expiresAt: new Date(0) })
-      .where(eq(schema.clipperTokens.id, id))
+      .where(eq(schema.apiTokens.id, id))
     expect((await libraries(credential)).status).toBe(401)
 
     const [active] = (await listClipperTokens(db, owner)).filter((entry) => entry.id !== id)

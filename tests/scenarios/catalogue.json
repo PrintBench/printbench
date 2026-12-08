@@ -1,5 +1,6 @@
 {
   "contracts": [
+    "api/contracts",
     "clipper/client",
     "core/delivery",
     "core/demo",
@@ -115,6 +116,22 @@
       "tier": "pr",
       "deployments": ["compose"],
       "source": "reference/roles.md"
+    },
+    {
+      "id": "API-001",
+      "title": "I make an API token in Settings, a script uses it, and it stops working when I revoke it or it expires",
+      "persona": "member",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "reference/api.md"
+    },
+    {
+      "id": "API-002",
+      "title": "An API token can only do what both its scopes and its owner's current role allow",
+      "persona": "admin",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "reference/api.md"
     },
     {
       "id": "LIB-001",

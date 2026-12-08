@@ -46,6 +46,15 @@ export interface Settings {
    * at all can turn it off here.
    */
   updateChecks: boolean
+  /**
+   * Longest lifetime, in days, a new API token may be given. Zero lifts the
+   * cap. Lowering it does not shorten tokens that already exist.
+   */
+  apiTokenMaxLifetimeDays: number
+  /** Whether a new API token may be made that never expires. */
+  apiTokenAllowNonExpiring: boolean
+  /** Requests each API token may make per minute before being told to wait. */
+  apiRequestsPerMinute: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -59,6 +68,10 @@ export const DEFAULT_SETTINGS: Settings = {
   auditRetentionDays: 365,
   logRetentionDays: 14,
   updateChecks: true,
+  apiTokenMaxLifetimeDays: 365,
+  // Off by default: a forgotten integration's token should die on its own.
+  apiTokenAllowNonExpiring: false,
+  apiRequestsPerMinute: 600,
 }
 
 export class SettingsValidationError extends Error {
@@ -88,7 +101,28 @@ export function validate<K extends keyof Settings>(key: K, value: unknown): Sett
     case 'trackMetadataProblems':
     case 'writeSidecars':
     case 'updateChecks':
+    case 'apiTokenAllowNonExpiring':
       return Boolean(value) as Settings[K]
+
+    case 'apiTokenMaxLifetimeDays': {
+      const days = Number(value)
+      if (!Number.isFinite(days) || days < 0 || days > 3650) {
+        throw new SettingsValidationError(
+          'Allow tokens to live between 1 and 3650 days, or 0 for no limit.',
+        )
+      }
+      return Math.round(days) as Settings[K]
+    }
+
+    case 'apiRequestsPerMinute': {
+      const requests = Number(value)
+      if (!Number.isFinite(requests) || requests < 10 || requests > 100_000) {
+        throw new SettingsValidationError(
+          'Allow between 10 and 100,000 API requests per minute per token.',
+        )
+      }
+      return Math.round(requests) as Settings[K]
+    }
 
     case 'defaultRole': {
       if (value !== 'viewer' && value !== 'member') {

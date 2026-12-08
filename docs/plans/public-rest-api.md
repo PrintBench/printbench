@@ -665,6 +665,21 @@ Server actions and the API must share code, and `CLAUDE.md` forbids domain rules
 limiting, audit, redaction; `proxy.ts` exemption; Settings → API tokens UI; `/me`, `/me/tokens`,
 `/system/info`, `/openapi.json`; contract and matrix tests.
 
+_Status 2026-12-08: done on branch `feat/api-phase1-foundations`. Notes:_
+
+- _No `proxy.ts` exemption was needed: apps/web has no proxy, and `/api/v1` routes authenticate
+  themselves through `apiRoute`._
+- _Clipper tokens are rows in `api_tokens` (scopes `library:read` + `model:upload`). They keep the
+  `pb_clip_` prefix because the released extension checks for it. Migrations 0027–0029 create the
+  table, copy the old rows across and drop `clipper_tokens`. A suspended owner still gets 403 on the
+  clipper routes, as before. On `/api/v1` they get 401, the same answer as an unknown token._
+- _Tests: `packages/api/src/contracts.test.ts` (scope × role × contract matrix, OpenAPI shape),
+  `apps/web/lib/api/routes.test.ts` (every contract has a route file bound through `apiRoute`, and
+  vice versa), `apps/web/lib/api/handler.test.ts` (token lifecycle and enforcement against
+  Postgres). New catalogue entries: API-001, API-002 and the contract `api/contracts`. Editing the
+  catalogue needs the maintainer's `test-policy` label._
+- _CORS is not handled yet; add it when a browser-based client needs it._
+
 ### Phase 2: read endpoints
 
 Libraries, models, files (redirects), creators, collections, tags, search, likes (read), queue, prints,
