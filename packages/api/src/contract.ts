@@ -49,6 +49,12 @@ export interface RouteContract<
   binary?: string
   /** Write an audit event for a successful call. Mutating routes should. */
   audited?: boolean
+  /**
+   * Accepts an `Idempotency-Key` header: a repeat with the same key within a
+   * day gets the first answer back instead of doing the work again. For
+   * `POST` calls that create something.
+   */
+  idempotent?: boolean
 }
 
 /**

@@ -81,6 +81,27 @@ export async function toggleLike(
   return { liked: true }
 }
 
+/**
+ * Likes or unlikes outright, whatever the state was. An API client retrying a
+ * "like" must not undo it, which a toggle would.
+ */
+export async function setLiked(
+  db: Database,
+  userId: string,
+  modelId: string,
+  liked: boolean,
+): Promise<void> {
+  const listId = await ensureLikedList(db, userId)
+  if (liked) {
+    await db.execute(sql`
+      INSERT INTO list_items (list_id, model_id) VALUES (${listId}, ${modelId})
+      ON CONFLICT DO NOTHING`)
+  } else {
+    await db.execute(sql`
+      DELETE FROM list_items WHERE list_id = ${listId} AND model_id = ${modelId}`)
+  }
+}
+
 export async function isLiked(db: Database, userId: string, modelId: string): Promise<boolean> {
   const rows = await db.execute<{ ok: boolean }>(sql`
     SELECT true AS ok FROM list_items li

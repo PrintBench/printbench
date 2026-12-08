@@ -5,6 +5,7 @@ import {
   getSettings,
   prune,
   pruneAuditEvents,
+  pruneIdempotencyKeys,
   pruneLogs,
   recordAudit,
 } from '@pb/core'
@@ -103,4 +104,8 @@ export async function handleMaintArchive(): Promise<void> {
   if (auditPruned + logsPruned > 0) {
     console.log(`[maint] trimmed ${auditPruned} audit events and ${logsPruned} log lines`)
   }
+
+  // API idempotency keys answer repeats for a day; after that they are clutter.
+  const keysPruned = await pruneIdempotencyKeys(db)
+  if (keysPruned > 0) console.log(`[maint] forgot ${keysPruned} expired API idempotency keys`)
 }

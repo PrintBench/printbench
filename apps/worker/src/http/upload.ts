@@ -7,15 +7,14 @@ import { Server } from '@tus/server'
 import { FileStore } from '@tus/file-store'
 import { getDb, schema } from '@pb/db'
 import {
+  markApiUpload,
+  openApiUpload,
+  sanitizeUploadPath,
   verifyUploadToken,
   createStorageAdapter,
   dirname,
   extensionOf,
-  isSafeRelativePath,
   resolveLibraryLocation,
-  normalizePath,
-  isIgnoredName,
-  isIndexable,
   joinPath,
   stemOf,
 } from '@pb/core'
@@ -43,41 +42,17 @@ import { assertDemoQuota, DemoQuotaError, uploadMaxSize } from '../demo/quota'
  */
 
 // Signing lives in core so the web tier and the API mint exactly what this verifies.
-export { signUploadToken, verifyUploadToken } from '@pb/core'
+export { sanitizeUploadPath, signUploadToken, verifyUploadToken } from '@pb/core'
 
-/**
- * Where an uploaded file is allowed to land.
- *
- * The relative path comes from the browser — from a folder drag-and-drop, so it
- * genuinely carries directory structure worth preserving — and is therefore
- * fully untrusted. Every segment is checked, and the storage adapter checks
- * again when it actually writes.
- */
-export function sanitizeUploadPath(relativePath: string): string | null {
-  /*
-   * Validate the RAW input before normalising it.
-   *
-   * normalizePath strips leading slashes, so checking afterwards would see
-   * "/etc/passwd.stl" as the perfectly ordinary relative path "etc/passwd.stl"
-   * and accept it. Silently reinterpreting an absolute path as a relative one
-   * is the wrong answer even when the result stays inside the library.
-   */
-  if (!isSafeRelativePath(relativePath)) return null
+const UUID = /^[0-9a-f-]{36}$/i
 
-  const normalized = normalizePath(relativePath)
-  if (!normalized || !isSafeRelativePath(normalized)) return null
-  if (normalized.length > 1000) return null
-
-  const segments = normalized.split('/')
-  if (segments.length > 12) return null
-  // Rubbish the scanner would ignore anyway, and dotfiles that could shadow our
-  // own sidecar.
-  if (segments.some((segment) => isIgnoredName(segment))) return null
-  // Only formats the library is willing to index. Anything else is a mystery
-  // file taking up space with no way to view or search it.
-  if (!isIndexable(normalized)) return null
-
-  return normalized
+/** The API upload record a request's ticket names, if it names one that is still open. */
+async function apiUploadOf(requestUrl: string | undefined) {
+  const url = new URL(requestUrl ?? '/', 'http://localhost')
+  const id = url.searchParams.get('upload')
+  const libraryId = url.searchParams.get('library')
+  if (!id || !libraryId || !UUID.test(id)) return null
+  return openApiUpload(getDb(), id, libraryId)
 }
 
 let server: Server | undefined
@@ -149,16 +124,22 @@ function getServer(stagingDir: string): Server {
       const libraryId = url.searchParams.get('library') ?? ''
       const expires = Number(url.searchParams.get('expires') ?? 0)
       const token = url.searchParams.get('token') ?? ''
+      // Present on tickets from the public API, which track the upload in a record.
+      const apiUploadId = url.searchParams.get('upload') ?? undefined
 
-      if (!/^[0-9a-f-]{36}$/i.test(libraryId)) {
+      if (!UUID.test(libraryId) || (apiUploadId !== undefined && !UUID.test(apiUploadId))) {
         throw { status_code: 403, body: 'Invalid upload link' }
       }
-      if (!verifyUploadToken(libraryId, expires, token, secret)) {
+      if (!verifyUploadToken(libraryId, expires, token, secret, apiUploadId)) {
         throw { status_code: 403, body: 'Invalid or expired upload link' }
+      }
+      // A finished or failed record cannot be uploaded to again: one ticket, one file.
+      if (apiUploadId && !(await openApiUpload(getDb(), apiUploadId, libraryId))) {
+        throw { status_code: 410, body: 'This upload has already finished' }
       }
     },
 
-    async onUploadCreate(_request, upload) {
+    async onUploadCreate(request, upload) {
       try {
         await assertDemoQuota(upload.size ?? 0, stagingDir)
       } catch (error) {
@@ -166,11 +147,31 @@ function getServer(stagingDir: string): Server {
           throw { status_code: error.status, body: error.message }
         throw error
       }
+      const record = await apiUploadOf(request.url)
+      if (record) {
+        if (record.state !== 'pending') {
+          throw { status_code: 409, body: 'This ticket has already started an upload' }
+        }
+        // The client said how big the file was when it asked for the ticket.
+        if (upload.size !== undefined && upload.size !== record.size) {
+          throw { status_code: 400, body: `Expected ${record.size} bytes, as the ticket says` }
+        }
+        await markApiUpload(getDb(), record.id, { state: 'uploading' })
+      }
       return {}
     },
 
     async onUploadFinish(request, upload) {
-      await ingest(upload.id, upload.metadata ?? {}, stagingDir)
+      const record = await apiUploadOf(request.url)
+      await ingest(
+        upload.id,
+        // An API upload goes where its record says, whatever the client's metadata claims.
+        record
+          ? { libraryId: record.libraryId, relativePath: record.relativePath }
+          : (upload.metadata ?? {}),
+        stagingDir,
+        record?.id,
+      )
       return {}
     },
   })
@@ -187,12 +188,22 @@ async function ingest(
   uploadId: string,
   metadata: Record<string, string | null>,
   stagingDir: string,
+  apiUploadId?: string,
 ): Promise<void> {
+  // Each way an ingest can end is reported on the API's record, when there is one.
+  const fail = async (error: string) => {
+    if (apiUploadId) await markApiUpload(getDb(), apiUploadId, { state: 'failed', error })
+  }
+  const stored = async (storedPath: string) => {
+    if (apiUploadId) await markApiUpload(getDb(), apiUploadId, { state: 'processing', storedPath })
+  }
+
   const libraryId = metadata.libraryId ?? ''
   const relativePath = sanitizeUploadPath(metadata.relativePath ?? metadata.filename ?? '')
 
   if (!relativePath) {
     console.warn(`[upload] rejecting ${uploadId}: unusable path`)
+    await fail('That file name or path cannot be stored.')
     await rm(path.join(stagingDir, uploadId), { force: true })
     return
   }
@@ -207,18 +218,21 @@ async function ingest(
   const library = rows[0]
   if (!library) {
     console.warn(`[upload] library ${libraryId} cannot receive uploads`)
+    await fail('That library no longer exists.')
     return
   }
   if (library.removalMode) {
     // Its files are being deleted or moved away; anything written now would
     // be deleted with them, or stranded once the library is gone.
     console.warn(`[upload] refusing to write into ${library.name}, which is being removed`)
+    await fail('That library is being removed.')
     await rm(path.join(stagingDir, uploadId), { force: true })
     return
   }
   if (library.kind !== 'managed' && !library.allowWrites) {
     // The promise that in-place libraries are read-only holds for uploads too.
     console.warn(`[upload] refusing to write into read-only library ${library.name}`)
+    await fail('That library is read-only.')
     await rm(path.join(stagingDir, uploadId), { force: true })
     return
   }
@@ -243,12 +257,19 @@ async function ingest(
     } catch (error) {
       const reason = error instanceof ZipIngestError ? error.message : String(error)
       console.warn(`[upload] could not extract ${relativePath}: ${reason}`)
+      // Only the extractor's own refusals are worded for the client; anything else stays in the log.
+      await fail(
+        error instanceof ZipIngestError
+          ? `Could not unpack the ZIP: ${reason}`
+          : 'Could not unpack the ZIP. The server log has the reason.',
+      )
       return
     } finally {
       await rm(staged, { force: true })
       await rm(`${staged}.json`, { force: true })
     }
 
+    await stored(destRelativePath)
     await getQueue().send(
       JOB.libraryScan,
       { libraryId: library.id, mode: 'fast', force: false },
@@ -273,6 +294,7 @@ async function ingest(
     }
   } catch (error) {
     console.error(`[upload] could not store ${relativePath}: ${String(error)}`)
+    await fail('The file could not be stored. The server log has the reason.')
     await rm(staged, { force: true })
     await rm(`${staged}.json`, { force: true })
     return
@@ -282,6 +304,7 @@ async function ingest(
   await rm(`${staged}.json`, { force: true })
 
   console.log(`[upload] stored ${relativePath} (${size} bytes) in "${library.name}"`)
+  await stored(relativePath)
 
   /*
    * A scan rather than a direct insert. The scan already knows how to group

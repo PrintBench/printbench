@@ -210,3 +210,109 @@ export const listMyLikes = defineContract({
   query: pageQuerySchema,
   response: pageSchema(likedModelSchema),
 })
+
+export const likeModel = defineContract({
+  id: 'likeModel',
+  method: 'PUT',
+  path: '/models/{publicId}/like',
+  tag: 'Likes',
+  summary: 'Like a model',
+  description: 'Idempotent: liking a model already liked changes nothing.',
+  access: { scope: 'like:write', action: 'like:toggle' },
+  params: publicIdParam,
+  audited: false,
+})
+
+export const unlikeModel = defineContract({
+  id: 'unlikeModel',
+  method: 'DELETE',
+  path: '/models/{publicId}/like',
+  tag: 'Likes',
+  summary: 'Stop liking a model',
+  description: 'Idempotent: unliking a model not liked changes nothing.',
+  access: { scope: 'like:write', action: 'like:toggle' },
+  params: publicIdParam,
+  audited: false,
+})
+
+export const updateModel = defineContract({
+  id: 'updateModel',
+  method: 'PATCH',
+  path: '/models/{publicId}',
+  tag: 'Models',
+  summary: "Change a model's details",
+  description:
+    'Fields left out are unchanged; `null` clears. `tags` and `links` replace the whole set. ' +
+    'A creator or tag named that does not exist yet is created. Where the library allows it, ' +
+    'the change is also written to the sidecar file beside the model.',
+  access: { scope: 'model:write', action: 'model:edit' },
+  params: publicIdParam,
+  body: z
+    .object({
+      name: z.string().trim().min(1).max(300),
+      notes: z.string().max(20_000).nullable(),
+      /** A creator's name. */
+      creator: z.string().trim().max(200).nullable(),
+      tags: z.array(z.string().trim().min(1).max(100)).max(100),
+      links: z
+        .array(
+          z.object({ url: z.url().max(2000), title: z.string().max(200).nullable().optional() }),
+        )
+        .max(20),
+      license: z
+        .object({
+          name: z.string().max(200).nullable(),
+          url: z.url().max(2000).nullable(),
+          commercialUse: z.boolean().nullable(),
+          expiresAt: z.iso.date().nullable(),
+          notes: z.string().max(5000).nullable(),
+        })
+        .partial(),
+      /** One of the model's files to show as its picture; `null` goes back to the automatic choice. */
+      thumbnailFileId: z.uuid().nullable(),
+    })
+    .partial(),
+  response: modelSchema,
+  audited: true,
+})
+
+export const deleteModel = defineContract({
+  id: 'deleteModel',
+  method: 'DELETE',
+  path: '/models/{publicId}',
+  tag: 'Models',
+  summary: 'Remove a model',
+  description:
+    'By default the model is forgotten and its files are left where they are; later scans ' +
+    'skip it. With `deleteFiles=true` its files are deleted from storage too, which a ' +
+    'read-only library refuses. If any file cannot be deleted the model is kept and the ' +
+    'answer is 409.',
+  access: { scope: 'model:delete', action: 'model:delete' },
+  params: publicIdParam,
+  query: z.object({ deleteFiles: queryBoolean.optional() }),
+  audited: true,
+})
+
+const membershipParams = publicIdParam.extend({ id: z.uuid() })
+
+export const addModelToCollection = defineContract({
+  id: 'addModelToCollection',
+  method: 'PUT',
+  path: '/models/{publicId}/collections/{id}',
+  tag: 'Collections',
+  summary: 'Put a model in a collection',
+  description: 'Idempotent.',
+  access: { scope: 'model:write', action: 'collection:edit' },
+  params: membershipParams,
+})
+
+export const removeModelFromCollection = defineContract({
+  id: 'removeModelFromCollection',
+  method: 'DELETE',
+  path: '/models/{publicId}/collections/{id}',
+  tag: 'Collections',
+  summary: 'Take a model out of a collection',
+  description: 'Idempotent.',
+  access: { scope: 'model:write', action: 'collection:edit' },
+  params: membershipParams,
+})

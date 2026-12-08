@@ -175,7 +175,7 @@ export async function findExactModelMatch(db: Database, title: string): Promise<
 }
 
 /** Confirms a file belongs to the model it is being filed under. */
-async function fileBelongsToModel(
+export async function fileBelongsToModel(
   db: Database,
   modelId: string,
   modelFileId: string,

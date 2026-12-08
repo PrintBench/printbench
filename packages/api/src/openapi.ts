@@ -62,6 +62,18 @@ export function buildOpenApiDocument(
         })
       }
     }
+    if (contract.idempotent) {
+      parameters.push({
+        name: 'Idempotency-Key',
+        in: 'header',
+        required: false,
+        description:
+          'Any unique string, up to 255 printable characters. Sending the same call again with the ' +
+          'same key within 24 hours returns the first answer (marked `Idempotent-Replayed: true`) ' +
+          'instead of doing the work twice. A failed call does not keep its key.',
+        schema: { type: 'string', maxLength: 255 },
+      })
+    }
     if (parameters.length > 0) operation.parameters = parameters
 
     if (contract.body) {
@@ -75,8 +87,19 @@ export function buildOpenApiDocument(
     const responses: Json = {
       [status]: contract.response
         ? {
-            description: 'Success',
+            description:
+              status === '202' ? 'Accepted: the work continues in the background.' : 'Success',
             content: { 'application/json': { schema: convert(contract.response, 'output') } },
+            ...(status === '202' || status === '201'
+              ? {
+                  headers: {
+                    Location: {
+                      description: 'Where to read the resource or follow the work.',
+                      schema: { type: 'string' },
+                    },
+                  },
+                }
+              : {}),
           }
         : contract.binary
           ? {
@@ -146,6 +169,12 @@ function errorStatuses(contract: RouteContract): string[] {
   if (contract.params || contract.query || contract.body) {
     codes.add(ERROR_CODES.validation_failed.status)
   }
+  if (contract.body) {
+    codes.add(ERROR_CODES.payload_too_large.status)
+    codes.add(ERROR_CODES.unsupported_media_type.status)
+  }
+  // A change can meet a state that forbids it (a library already being removed, a key in use).
+  if (contract.method !== 'GET') codes.add(ERROR_CODES.conflict.status)
   return [...codes].sort().map(String)
 }
 

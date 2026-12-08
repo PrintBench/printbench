@@ -4,6 +4,7 @@
 
 import { z } from 'zod'
 import type { PrintStatus } from '@pb/core'
+import { BED_ADHESIONS, NOZZLE_TYPES } from '@pb/core/prints'
 import { allOf, defineContract } from '../contract'
 import { pageQuerySchema, pageSchema } from '../pagination'
 import { queryList, uuidParam } from './common'
@@ -118,4 +119,94 @@ export const getPrint = defineContract({
   access: { scope: 'print:read', action: 'model:view' },
   params: uuidParam,
   response: printSchema,
+})
+
+const optionalNumber = (min: number, max: number) => z.number().min(min).max(max).nullable()
+
+/** What can be said about a print. On PATCH, fields left out are unchanged and `null` clears. */
+const printFields = z.object({
+  status: z.enum(printStatuses),
+  /** A file of the model, when one part was printed. */
+  fileId: z.uuid().nullable(),
+  printerName: z.string().max(200).nullable(),
+  startedAt: z.iso.datetime({ offset: true }).nullable(),
+  finishedAt: z.iso.datetime({ offset: true }).nullable(),
+  durationMinutes: z.number().int().min(0).max(100_000).nullable(),
+  /** Grams. Worked out from `filamentUsage` when that is given. */
+  filamentUsed: optionalNumber(0, 100_000),
+  filamentCost: optionalNumber(0, 1_000_000),
+  /**
+   * Spools used, which takes the grams off their stock (never below zero). On
+   * PATCH this replaces the list; `[]` gives everything back.
+   */
+  filamentUsage: z
+    .array(z.object({ spoolId: z.uuid(), grams: z.number().positive().max(100_000) }))
+    .max(16),
+  rating: z.number().int().min(1).max(5).nullable(),
+  notes: z.string().max(10_000).nullable(),
+  settings: z
+    .object({
+      material: z.string().max(100).nullable(),
+      colorHex: z
+        .string()
+        .regex(/^#[0-9a-fA-F]{6}$/)
+        .nullable(),
+      colorName: z.string().max(100).nullable(),
+      filamentBrand: z.string().max(100).nullable(),
+      layerHeightMm: optionalNumber(0, 10),
+      nozzleMm: optionalNumber(0, 10),
+      nozzleType: z.enum(NOZZLE_TYPES).nullable(),
+      infillPercent: optionalNumber(0, 100),
+      wallCount: z.number().int().min(0).max(100).nullable(),
+      supports: z.boolean().nullable(),
+      adhesion: z.enum(BED_ADHESIONS).nullable(),
+      nozzleTempC: optionalNumber(0, 600),
+      bedTempC: optionalNumber(0, 200),
+      slicerName: z.string().max(100).nullable(),
+      slicerVersion: z.string().max(100).nullable(),
+      slicerProfile: z.string().max(200).nullable(),
+    })
+    .partial(),
+})
+
+export const createPrint = defineContract({
+  id: 'createPrint',
+  method: 'POST',
+  path: '/prints',
+  tag: 'Prints',
+  summary: 'Log a print',
+  description:
+    'Status defaults to `success`. Log a print still running as `in_progress` and PATCH it ' +
+    'when it finishes.',
+  access: { scope: 'print:write', action: 'print:log' },
+  body: printFields.partial().extend({ modelPublicId: z.string().min(1).max(64) }),
+  response: printSchema,
+  status: 201,
+  idempotent: true,
+  audited: true,
+})
+
+export const updatePrint = defineContract({
+  id: 'updatePrint',
+  method: 'PATCH',
+  path: '/prints/{id}',
+  tag: 'Prints',
+  summary: 'Change a logged print',
+  access: { scope: 'print:write', action: 'print:log' },
+  params: uuidParam,
+  body: printFields.partial(),
+  response: printSchema,
+  audited: true,
+})
+
+export const deletePrint = defineContract({
+  id: 'deletePrint',
+  method: 'DELETE',
+  path: '/prints/{id}',
+  tag: 'Prints',
+  summary: 'Delete a logged print',
+  description: 'Filament it used goes back on its spools.',
+  access: { scope: 'print:write', action: 'print:log' },
+  params: uuidParam,
+  audited: true,
 })

@@ -1,4 +1,5 @@
 import type { ApiTokenSummary } from '@pb/auth/api-tokens'
+import type { schema } from '@pb/db'
 import {
   SENDABLE_EXTENSIONS,
   type CollectionSummary,
@@ -341,5 +342,25 @@ export function filamentView(filament: Filament, spools: readonly Spool[]) {
     archived: filament.archived,
     remaining: live.reduce((sum, spool) => sum + spool.remainingG, 0),
     spoolCount: live.length,
+  }
+}
+
+/** A scan run. Error details carry file paths, so only their number is shown. */
+export function scanRunView(run: typeof schema.scanRuns.$inferSelect) {
+  return {
+    id: run.id,
+    libraryId: run.libraryId,
+    status: run.status,
+    mode: run.mode,
+    startedAt: iso(run.startedAt),
+    finishedAt: iso(run.finishedAt),
+    foldersWalked: run.dirsWalked,
+    filesSeen: run.filesSeen,
+    modelsCreated: run.modelsCreated,
+    modelsUpdated: run.modelsUpdated,
+    modelsMissing: run.modelsMissing,
+    abortReason: run.abortReason,
+    errorCount: Array.isArray(run.errors) ? run.errors.length : 0,
+    createdAt: run.createdAt.toISOString(),
   }
 }

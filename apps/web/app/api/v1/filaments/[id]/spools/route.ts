@@ -1,6 +1,13 @@
 import { eq } from 'drizzle-orm'
-import { ApiError, listFilamentSpools } from '@pb/api'
-import { listSpools } from '@pb/core'
+import { ApiError, createSpool, listFilamentSpools } from '@pb/api'
+import { createSpool as addSpool, listSpools } from '@pb/core'
+import {
+  findFilament,
+  spoolInput,
+  spoolResponse,
+  spoolTarget,
+  findSpool,
+} from '@/lib/api/filaments'
 import { schema } from '@pb/db'
 import { apiRoute } from '@/lib/api/handler'
 import { spoolView } from '@/lib/api/serialise'
@@ -17,3 +24,18 @@ export const GET = apiRoute(listFilamentSpools, async ({ db, params, query }) =>
     data: spools.filter((spool) => query.archived || !spool.archived).map(spoolView),
   }
 })
+
+export const POST = apiRoute(
+  createSpool,
+  async ({ db, params, body, user, audit, setLocation }) => {
+    await findFilament(db, params.id)
+    const id = await addSpool(
+      db,
+      { ...spoolInput(null, body), filamentId: params.id, remainingG: body.remaining },
+      user!.id,
+    )
+    await audit('spool.created', spoolTarget(await findSpool(db, id)))
+    setLocation(`/spools/${id}/history`)
+    return spoolResponse(db, id)
+  },
+)

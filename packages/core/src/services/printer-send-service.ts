@@ -11,7 +11,7 @@ import { schema, type Database } from '@pb/db'
 import { decryptSecret } from '../security/secret-box'
 import { createStorageAdapter } from '../storage/factory'
 import type { StorageAdapter } from '../storage/types'
-import { canSendToPrinter, sendToPrinter } from './print-hosts'
+import { canSendToPrinter, probeHost, sendToPrinter, type HostStatus } from './print-hosts'
 import { resolveLibraryLocation } from './s3-connection-service'
 
 /**
@@ -151,4 +151,35 @@ async function readAll(
   const copy = new Uint8Array(new ArrayBuffer(joined.byteLength))
   copy.set(joined)
   return copy
+}
+
+/**
+ * Asks a configured printer whether it is there, and records when it last
+ * answered so lists can show it without probing every printer on each view.
+ * Null when no printer has that id.
+ */
+export async function probePrinter(
+  db: Database,
+  id: string,
+  probe: typeof probeHost = probeHost,
+): Promise<HostStatus | null> {
+  const [host] = await db
+    .select()
+    .from(schema.printHosts)
+    .where(eq(schema.printHosts.id, id))
+    .limit(1)
+  if (!host) return null
+
+  const status = await probe({
+    id: host.id,
+    name: host.name,
+    protocol: host.protocol,
+    endpoint: host.endpoint,
+    apiKey: decryptSecret(host.credentials),
+  })
+  await db
+    .update(schema.printHosts)
+    .set({ lastSeenOk: status.ok ? new Date() : host.lastSeenOk, updatedAt: new Date() })
+    .where(eq(schema.printHosts.id, id))
+  return status
 }

@@ -93,3 +93,80 @@ export const getQueueItem = defineContract({
   params: uuidParam,
   response: queueItemSchema,
 })
+
+const colorHex = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'A hex colour like #1a2b3c')
+
+/** Fields a request can be created with or changed to. `null` clears on PATCH. */
+const queueFields = {
+  notes: z.string().max(5000).nullable(),
+  /** Who it is for, as a name. Your own name links it to your account. */
+  requestedBy: z.string().max(120).nullable(),
+  quantity: z.number().int().min(1).max(999),
+  priority: z.enum(requestPriorities),
+  material: z.string().max(120).nullable(),
+  colorHex: colorHex.nullable(),
+  dueAt: z.iso.datetime({ offset: true }).nullable(),
+}
+
+export const createQueueItem = defineContract({
+  id: 'createQueueItem',
+  method: 'POST',
+  path: '/queue',
+  tag: 'Queue',
+  summary: 'Ask for something to be printed',
+  description:
+    'Without `modelPublicId`, a model whose name matches the title exactly is linked ' +
+    'automatically. One request per call; send several calls for a batch.',
+  access: { scope: 'queue:write', action: 'request:create' },
+  body: z
+    .object(queueFields)
+    .partial()
+    .extend({
+      title: z.string().trim().min(1).max(200),
+      modelPublicId: z.string().max(64).optional(),
+      /** A file of that model, when one part is wanted. Needs `modelPublicId`. */
+      fileId: z.uuid().optional(),
+    }),
+  response: queueItemSchema,
+  status: 201,
+  idempotent: true,
+  audited: true,
+})
+
+export const updateQueueItem = defineContract({
+  id: 'updateQueueItem',
+  method: 'PATCH',
+  path: '/queue/{id}',
+  tag: 'Queue',
+  summary: 'Change a queue request, move it along, or link it to a model',
+  description:
+    'Fields left out are unchanged; `null` clears. Anyone may change their own open request; ' +
+    "marking one `printing` or `done`, or changing someone else's, needs a member. Marking a " +
+    'linked request `done` logs a print of its model. `modelPublicId: null` unlinks it.',
+  access: { scope: 'queue:write', action: 'request:create' },
+  params: uuidParam,
+  body: z
+    .object(queueFields)
+    .extend({
+      title: z.string().trim().min(1).max(200),
+      status: z.enum(requestStatuses),
+      modelPublicId: z.string().max(64).nullable(),
+      fileId: z.uuid().nullable(),
+    })
+    .partial(),
+  response: queueItemSchema,
+  audited: true,
+})
+
+export const deleteQueueItem = defineContract({
+  id: 'deleteQueueItem',
+  method: 'DELETE',
+  path: '/queue/{id}',
+  tag: 'Queue',
+  summary: 'Remove a request from the queue',
+  description:
+    "Your own requests, or anyone's with a member role. To keep a record, set it `cancelled` instead.",
+  access: { scope: 'queue:write', action: 'request:create' },
+  params: uuidParam,
+  audited: true,
+})

@@ -13,9 +13,17 @@ export class ModelImportQueueError extends Error {
   }
 }
 
+type ImportTarget = { type: string; id: string; label: string }
+
+/**
+ * Records and queues an import. `record` writes the audit event; the API
+ * passes its own, which notes the token the import came through.
+ */
 export async function submitModelSourceImport(
   user: { id: string; name?: string | null },
   input: { libraryId: string; url: string },
+  record: (target: ImportTarget) => Promise<void> = (target) =>
+    audit(user, 'model.imported', target),
 ): Promise<{ id: string }> {
   const db = getDb()
   const created = await createModelSourceImport(db, {
@@ -45,7 +53,7 @@ export async function submitModelSourceImport(
     await markMakerWorldImportQueueFailed(db, user.id, created.id)
     throw new ModelImportQueueError()
   }
-  await audit(user, 'model.imported', {
+  await record({
     type: 'import',
     id: created.id,
     label: new URL(input.url).hostname.replace(/^www\./, ''),

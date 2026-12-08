@@ -169,3 +169,147 @@ export const searchFilamentCatalog = defineContract({
   }),
   response: pageSchema(catalogFilamentSchema),
 })
+
+const write = { scope: 'filament:write', action: 'filament:manage' } as const
+
+const text = (max: number) => z.string().max(max).nullable()
+
+/** A filament as it can be written. On PATCH, fields left out are unchanged and `null` clears. */
+const filamentFields = z.object({
+  name: z.string().trim().min(1).max(200),
+  material: z.string().trim().min(1).max(100),
+  brand: text(200),
+  colorName: text(100),
+  colorHex: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, 'A hex colour like #1a2b3c')
+    .nullable(),
+  diameterMm: z.number().min(0.01).max(10),
+  nozzleTempC: z.number().int().min(0).max(500).nullable(),
+  bedTempC: z.number().int().min(0).max(500).nullable(),
+  notes: text(5000),
+  catalogVariantUuid: z.string().max(64).nullable(),
+})
+
+/** A spool as it can be written. Grams throughout. */
+const spoolFields = z.object({
+  label: text(200),
+  nominalWeight: z.number().positive().max(100_000),
+  emptyWeight: z.number().min(0).max(100_000).nullable(),
+  purchaseCost: z.number().min(0).max(1_000_000).nullable(),
+  location: text(200),
+  notes: text(5000),
+  lowStockThreshold: z.number().min(0).max(100_000),
+  catalogSizeUuid: z.string().max(64).nullable(),
+})
+
+export const createFilament = defineContract({
+  id: 'createFilament',
+  method: 'POST',
+  path: '/filaments',
+  tag: 'Filaments',
+  summary: 'Add a filament',
+  description: 'A filament is the kind of material; add spools of it to track stock.',
+  access: write,
+  body: filamentFields.partial().required({ name: true, material: true }),
+  response: filamentSchema,
+  status: 201,
+  audited: true,
+})
+
+export const updateFilament = defineContract({
+  id: 'updateFilament',
+  method: 'PATCH',
+  path: '/filaments/{id}',
+  tag: 'Filaments',
+  summary: 'Change a filament',
+  description: '`archived: false` brings back an archived filament.',
+  access: write,
+  params: uuidParam,
+  body: filamentFields.extend({ archived: z.boolean() }).partial(),
+  response: filamentSchema,
+  audited: true,
+})
+
+export const archiveFilament = defineContract({
+  id: 'archiveFilament',
+  method: 'DELETE',
+  path: '/filaments/{id}',
+  tag: 'Filaments',
+  summary: 'Archive a filament',
+  description:
+    'Archived, not deleted: print history refers to it. Its spools leave the stock totals. ' +
+    'PATCH `archived: false` to bring it back.',
+  access: write,
+  params: uuidParam,
+  audited: true,
+})
+
+export const createSpool = defineContract({
+  id: 'createSpool',
+  method: 'POST',
+  path: '/filaments/{id}/spools',
+  tag: 'Filaments',
+  summary: 'Add a spool of a filament',
+  description: '`remaining` defaults to `nominalWeight`, a full spool.',
+  access: write,
+  params: uuidParam,
+  body: spoolFields.partial().extend({ remaining: z.number().min(0).max(100_000).optional() }),
+  response: spoolSchema,
+  status: 201,
+  audited: true,
+})
+
+export const updateSpool = defineContract({
+  id: 'updateSpool',
+  method: 'PATCH',
+  path: '/spools/{id}',
+  tag: 'Filaments',
+  summary: 'Change a spool',
+  description:
+    'What is left is not changed here; record a measurement for that, so the stock ledger ' +
+    'says why. `archived: false` brings back an archived spool.',
+  access: write,
+  params: uuidParam,
+  body: spoolFields.extend({ archived: z.boolean() }).partial(),
+  response: spoolSchema,
+  audited: true,
+})
+
+export const archiveSpool = defineContract({
+  id: 'archiveSpool',
+  method: 'DELETE',
+  path: '/spools/{id}',
+  tag: 'Filaments',
+  summary: 'Archive a spool',
+  description: 'Archived, not deleted: print history refers to it.',
+  access: write,
+  params: uuidParam,
+  audited: true,
+})
+
+export const measureSpool = defineContract({
+  id: 'measureSpool',
+  method: 'POST',
+  path: '/spools/{id}/measurements',
+  tag: 'Filaments',
+  summary: 'Record how much is left on a spool',
+  description:
+    'Send `remaining` in grams, or `grossWeight`, the spool weighed whole, which needs the ' +
+    "spool's empty weight (stored, or sent as `emptyWeight`). Written to the stock ledger as " +
+    'a correction with your reason.',
+  access: write,
+  params: uuidParam,
+  body: z
+    .object({
+      remaining: z.number().min(0).max(100_000).optional(),
+      grossWeight: z.number().min(0).max(100_000).optional(),
+      emptyWeight: z.number().min(0).max(100_000).optional(),
+      reason: z.string().trim().min(1).max(500).default('Weighed'),
+    })
+    .refine((body) => (body.remaining === undefined) !== (body.grossWeight === undefined), {
+      message: 'Send either remaining or grossWeight.',
+    }),
+  response: spoolSchema,
+  audited: true,
+})

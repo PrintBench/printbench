@@ -5,10 +5,9 @@ import { revalidatePath } from 'next/cache'
 import {
   PolicyError,
   assertCan,
-  decryptSecret,
   encryptSecret,
   isValidEndpoint,
-  probeHost,
+  probePrinter,
   type PrintHostProtocol,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
@@ -158,29 +157,9 @@ export async function testPrintHost(id: string): Promise<ProbeResult> {
   try {
     await requireAdmin()
 
-    const rows = await getDb()
-      .select()
-      .from(schema.printHosts)
-      .where(eq(schema.printHosts.id, id))
-      .limit(1)
-
-    const host = rows[0]
-    if (!host) return { ok: false, error: 'That printer no longer exists.' }
-
-    const status = await probeHost({
-      id: host.id,
-      name: host.name,
-      protocol: host.protocol,
-      endpoint: host.endpoint,
-      apiKey: decryptSecret(host.credentials),
-    })
-
-    // Recorded so the list can show which printers were last reachable without
-    // probing every one of them on each page load.
-    await getDb()
-      .update(schema.printHosts)
-      .set({ lastSeenOk: status.ok ? new Date() : host.lastSeenOk, updatedAt: new Date() })
-      .where(eq(schema.printHosts.id, id))
+    // Also records when it last answered, so the list can show it without probing each one.
+    const status = await probePrinter(getDb(), id)
+    if (!status) return { ok: false, error: 'That printer no longer exists.' }
 
     revalidatePath('/admin/printers')
 

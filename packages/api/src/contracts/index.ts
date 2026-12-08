@@ -1,28 +1,67 @@
 import type { RouteContract } from '../contract'
 import { getCollection, getCreator, listCollections, listCreators, listTags } from './browse'
 import {
+  archiveFilament,
+  archiveSpool,
+  createFilament,
+  createSpool,
   getFilament,
+  measureSpool,
+  updateFilament,
+  updateSpool,
   getSpoolHistory,
   listFilamentSpools,
   listFilaments,
   searchFilamentCatalog,
 } from './filaments'
 import { getMe, getOpenApiDocument, getSystemInfo, listMyTokens, revokeMyToken } from './identity'
-import { getLibrary, listLibraries } from './libraries'
 import {
+  browseFolders,
+  createLibrary,
+  deleteLibrary,
+  getLibrary,
+  getLibraryRemovalPreview,
+  getScan,
+  listLibraries,
+  listLibraryScans,
+  startLibraryScan,
+  updateLibrary,
+} from './libraries'
+import {
+  addModelToCollection,
+  deleteModel,
   getFileContent,
   getFileThumbnail,
   getModel,
   getModelArchive,
   listModelFiles,
   listModels,
+  likeModel,
   listMyLikes,
   quickSearch,
   searchModels,
+  removeModelFromCollection,
+  unlikeModel,
+  updateModel,
 } from './models'
-import { getPrinter, listPrinters } from './printers'
-import { getPrint, getPrintStats, listPrints } from './prints'
-import { getQueueItem, getQueueStats, listQueue } from './queue'
+import { createImport, createUpload, getImport, getUpload } from './uploads'
+import { getPrinter, getPrinterStatus, listPrinters, sendToPrinter } from './printers'
+import {
+  createPrint,
+  deletePrint,
+  getPrint,
+  getPrintStats,
+  listPrints,
+  updatePrint,
+} from './prints'
+import {
+  createQueueItem,
+  deleteQueueItem,
+  getQueueItem,
+  getQueueStats,
+  listQueue,
+  updateQueueItem,
+} from './queue'
 
 export * from './browse'
 export * from './common'
@@ -33,6 +72,7 @@ export * from './models'
 export * from './printers'
 export * from './prints'
 export * from './queue'
+export * from './uploads'
 
 /**
  * Every route the API serves. A route file under apps/web/app/api/v1 must use
@@ -44,14 +84,32 @@ export const CONTRACTS: readonly RouteContract[] = [
   listMyTokens,
   revokeMyToken,
   listMyLikes,
+  likeModel,
+  unlikeModel,
   getSystemInfo,
   getOpenApiDocument,
   listLibraries,
   getLibrary,
+  createLibrary,
+  updateLibrary,
+  getLibraryRemovalPreview,
+  deleteLibrary,
+  startLibraryScan,
+  listLibraryScans,
+  getScan,
+  browseFolders,
   listModels,
   getModel,
+  updateModel,
+  deleteModel,
+  addModelToCollection,
+  removeModelFromCollection,
   listModelFiles,
   getModelArchive,
+  createUpload,
+  getUpload,
+  createImport,
+  getImport,
   getFileContent,
   getFileThumbnail,
   searchModels,
@@ -64,14 +122,29 @@ export const CONTRACTS: readonly RouteContract[] = [
   listQueue,
   getQueueStats,
   getQueueItem,
+  createQueueItem,
+  updateQueueItem,
+  deleteQueueItem,
   listPrints,
   getPrintStats,
   getPrint,
+  createPrint,
+  updatePrint,
+  deletePrint,
   listFilaments,
   getFilament,
   listFilamentSpools,
   getSpoolHistory,
   searchFilamentCatalog,
+  createFilament,
+  updateFilament,
+  archiveFilament,
+  createSpool,
+  updateSpool,
+  archiveSpool,
+  measureSpool,
   listPrinters,
   getPrinter,
+  getPrinterStatus,
+  sendToPrinter,
 ]

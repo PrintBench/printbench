@@ -35,6 +35,7 @@ export const AUDIT_ACTIONS = {
   'model.restored': 'Restored a removed model',
   'model.moved': 'Moved a model',
   'model.imported': 'Started a model import',
+  'model.uploaded': 'Started an upload',
   'model.shared': 'Created a share link',
   'model.unshared': 'Revoked a share link',
   'model.sent_to_printer': 'Sent a file to a printer',
@@ -81,6 +82,14 @@ export const AUDIT_ACTIONS = {
   'request.status_changed': 'Moved a print request',
   'request.completed': 'Print request completed',
   'request.deleted': 'Removed a print request',
+
+  'filament.created': 'Added a filament',
+  'filament.updated': 'Changed a filament',
+  'filament.archived': 'Archived a filament',
+  'spool.created': 'Added a spool',
+  'spool.updated': 'Changed a spool',
+  'spool.archived': 'Archived a spool',
+  'spool.measured': 'Corrected what is left on a spool',
 
   'printer.created': 'Added a printer',
   'printer.updated': 'Changed a printer',

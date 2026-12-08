@@ -723,6 +723,55 @@ differs from §5 and §7:_
 Libraries (create/edit/remove/scan), model edit/delete, uploads (tus tickets + status tracking), imports,
 likes, queue, prints, filaments/spools, printer jobs; `Idempotency-Key` support.
 
+_Status 2026-12-08: done on branch `feat/api-phase3-writes` (stacked on phase 2). 33 write and status
+routes, 67 operations in all. Where it differs from §5–§7:_
+
+- _**Idempotency:**_
+  - _Keys belong to a token, not a user, so two integrations cannot collide._
+  - _A key is claimed before the work runs, so a racing repeat gets 409 `idempotency_in_progress`
+    rather than running twice. The same key with a different request gets 422
+    `idempotency_key_reused`. A failed call releases its key._
+  - _Repeats carry `Idempotent-Replayed: true`. The worker prunes keys nightly._
+- _**Uploads:**_
+  - _The ticket signs the upload record's id (`upload:<libraryId>:<uploadId>:<expires>`), not the
+    user id. The record already names the user, and the worker files the upload at the record's
+    path, whatever the tus metadata says. One ticket takes one file._
+  - _The path is checked when the ticket is asked for, with the worker's rules (now in core)._
+  - _"Done" is not stored: it is when a scan has indexed a model at the stored path. `api_uploads`
+    is the Q7 tracking table._
+  - _The ticket URL field is `uploadUrl`; the secrets whitelist rightly refuses anything named
+    `…Endpoint`._
+- _**Shapes:**_
+  - _`POST /queue` takes one request per call, not an array, so a retry with a key means one thing._
+  - _`DELETE /models/{publicId}` takes `?deleteFiles=true` rather than a body._
+  - _Collection membership is `PUT`/`DELETE /models/{publicId}/collections/{id}`: an idempotent set._
+  - _`DELETE /libraries/{id}` also offers `forget`, which the UI has. It answers 202 with
+    `{ queued }`._
+  - _Printer jobs answer 201 once the printer has the file. The send is synchronous today, as in the
+    UI._
+- _**Scans:**_
+  - _`POST /libraries/{id}/scans` points `Location` at the library's scan list, because the run row
+    is made by the worker when the job starts._
+  - _`force` and `restoreSidecars` also need `library:write` on the token._
+  - _Scan errors are reported as a count only: the details carry file paths._
+- _**Printers:** the online check is `GET /printers/{id}/status` (scope `printer:send`), not
+  `?probe=true`. It needs a different permission from reading the printer, and it never passes on
+  the printer's error text, which can name its address. The probe now lives in core
+  (`probePrinter`), and the admin page uses it too._
+- _**Removal preview:** the file count is opt-in (`?countFiles=true`) because it walks the
+  library._
+- _**Audit:** new actions `filament.*`, `spool.*` and `model.uploaded`. Filament changes made in the
+  UI are still not audited; that is a separate change. Likes and collection membership are not
+  audited, as in the UI._
+- _**Not done:** a catalogue scenario for an end-to-end API upload (proposed API-003). It needs the
+  maintainer's `test-policy` label, so the upload path is covered by a ticket-binding unit test and
+  a manual run instead._
+- _**Tests:**_
+  - _`lib/api/writes.test.ts` (API-002 and `api/contracts`): idempotent replay, key reuse, key
+    release and per-token keys; PATCH merge semantics; the queue's viewer and member rules; and
+    `force` needing `library:write`. The replay tests fail with idempotency switched off._
+  - _`upload.test.ts`: a ticket is bound to its upload record._
+
 ### Phase 4: admin endpoints
 
 Users (read), settings, health problems, audit events, logs, debug report; Admin → API page.

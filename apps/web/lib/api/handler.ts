@@ -17,12 +17,21 @@ import {
   type ResolvedToken,
 } from '@pb/auth/api-tokens'
 import {
+  DemoModeError,
+  FilamentValidationError,
+  IDEMPOTENCY_KEY_PATTERN,
   PolicyError,
+  PrintValidationError,
+  ReadOnlyLibraryError,
+  RequestValidationError,
   SettingsValidationError,
   assertCan,
+  claimIdempotencyKey,
+  completeIdempotencyKey,
   getSettings,
   isDemoMode,
   recordAudit,
+  releaseIdempotencyKey,
   type AuditAction,
   type AuditEventInput,
   type Settings,
@@ -52,6 +61,11 @@ export interface ApiContext<C extends RouteContract> {
   params: ContractInput<C, 'params'>
   query: ContractInput<C, 'query'>
   body: ContractInput<C, 'body'>
+  /**
+   * Sets the `Location` header, as an /api/v1 path: where a created resource
+   * lives, or where to follow work answered with 202.
+   */
+  setLocation: (path: string) => void
   /** Records an audit event attributed to the user, noting the token and that it came over the API. */
   audit: (
     action: AuditAction,
@@ -109,6 +123,7 @@ export function apiRoute<C extends RouteContract>(
   return async (request, routeContext) => {
     const requestId = randomUUID()
     const headers = new Headers({ 'Cache-Control': 'private, no-store', 'X-Request-Id': requestId })
+    let claimed: { tokenId: string; key: string } | null = null
 
     try {
       const db = getDb()
@@ -178,7 +193,51 @@ export function apiRoute<C extends RouteContract>(
       const query = contract.query
         ? parse(contract.query, Object.fromEntries(new URL(request.url).searchParams), 'query')
         : undefined
-      const body = contract.body ? parse(contract.body, await readJson(request), 'body') : undefined
+      const raw = contract.body ? await readJson(request) : null
+      const body = contract.body && raw ? parse(contract.body, raw.value, 'body') : undefined
+
+      /*
+       * Claimed after validation, so a malformed call never holds a key, and
+       * before the handler, so a racing repeat cannot run the work twice.
+       */
+      const idempotencyKey = contract.idempotent ? request.headers.get('Idempotency-Key') : null
+      if (idempotencyKey !== null && token) {
+        if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+          throw new ApiError(
+            'bad_request',
+            'An Idempotency-Key is 1 to 255 printable ASCII characters.',
+          )
+        }
+        const url = new URL(request.url)
+        const claim = await claimIdempotencyKey(db, {
+          tokenId: token.id,
+          key: idempotencyKey,
+          operation: contract.id,
+          fingerprint: url.pathname + url.search + '\n' + (raw?.text ?? ''),
+        })
+        if (claim.state === 'in_progress') {
+          throw new ApiError(
+            'idempotency_in_progress',
+            'The first request with this Idempotency-Key has not finished. Retry shortly.',
+            { headers: { 'Retry-After': '1' } },
+          )
+        }
+        if (claim.state === 'mismatch') {
+          throw new ApiError(
+            'idempotency_key_reused',
+            'This Idempotency-Key was already used for a different request.',
+          )
+        }
+        if (claim.state === 'replay') {
+          headers.set('Idempotent-Replayed', 'true')
+          if (claim.answer.location) headers.set('Location', claim.answer.location)
+          if (claim.answer.status === 204) {
+            return new Response(null, { status: 204, headers })
+          }
+          return Response.json(claim.answer.body, { status: claim.answer.status, headers })
+        }
+        claimed = { tokenId: token.id, key: idempotencyKey }
+      }
 
       const actor = user
       const result = await handler({
@@ -190,6 +249,7 @@ export function apiRoute<C extends RouteContract>(
         params,
         query,
         body,
+        setLocation: (path) => headers.set('Location', `/api/v1${path}`),
         audit: async (action, target, detail) => {
           if (!actor) return
           await recordAudit(db, {
@@ -203,6 +263,7 @@ export function apiRoute<C extends RouteContract>(
       } as ApiContext<C>)
 
       if (result instanceof Response) {
+        if (claimed) await releaseIdempotencyKey(db, claimed.tokenId, claimed.key)
         for (const [name, value] of headers) {
           if (!result.headers.has(name)) result.headers.set(name, value)
         }
@@ -214,7 +275,10 @@ export function apiRoute<C extends RouteContract>(
         // These routes answer with their own Response; anything else is a bug in the route.
         throw new Error(`${contract.id} must return a Response`)
       }
-      if (!contract.response || status === 204) return new Response(null, { status: 204, headers })
+      if (!contract.response || status === 204) {
+        if (claimed) await remember(db, claimed, 204, null, headers)
+        return new Response(null, { status: 204, headers })
+      }
       const output = contract.response.safeParse(result)
       if (!output.success) {
         // The handler broke its own contract. Say so in the log; tell the client nothing internal.
@@ -224,8 +288,13 @@ export function apiRoute<C extends RouteContract>(
         })
         throw new ApiError('internal_error', 'The server could not complete this request.')
       }
+      if (claimed) await remember(db, claimed, status, output.data, headers)
       return Response.json(output.data, { status, headers })
     } catch (error) {
+      if (claimed) {
+        // A failed call is something the client should be able to retry for real.
+        await releaseIdempotencyKey(getDb(), claimed.tokenId, claimed.key).catch(() => {})
+      }
       return problemResponse(toApiError(error, contract, requestId), requestId, headers)
     }
   }
@@ -245,7 +314,21 @@ function parse<T extends z.ZodType>(
   })
 }
 
-async function readJson(request: Request): Promise<unknown> {
+async function remember(
+  db: Database,
+  claimed: { tokenId: string; key: string },
+  status: number,
+  body: unknown,
+  headers: Headers,
+): Promise<void> {
+  await completeIdempotencyKey(db, claimed.tokenId, claimed.key, {
+    status,
+    body,
+    location: headers.get('Location'),
+  })
+}
+
+async function readJson(request: Request): Promise<{ text: string; value: unknown }> {
   const type = request.headers.get('Content-Type') ?? ''
   if (!/^application\/(?:[\w.+-]+\+)?json\b/i.test(type)) {
     throw new ApiError('unsupported_media_type', 'Send the body as application/json.')
@@ -255,20 +338,33 @@ async function readJson(request: Request): Promise<unknown> {
   const text = await request.text()
   if (Buffer.byteLength(text) > MAX_BODY_BYTES) throw new ApiError('payload_too_large')
   try {
-    return JSON.parse(text)
+    return { text, value: JSON.parse(text) }
   } catch {
     throw new ApiError('bad_request', 'The body is not valid JSON.')
   }
 }
+
+const VALIDATION_ERRORS = [
+  SettingsValidationError,
+  ApiTokenError,
+  RequestValidationError,
+  PrintValidationError,
+  FilamentValidationError,
+]
 
 function toApiError(error: unknown, contract: RouteContract, requestId: string): ApiError {
   if (error instanceof ApiError) return error
   if (error instanceof PolicyError) {
     return new ApiError('forbidden', 'Your role does not allow this.')
   }
-  if (error instanceof SettingsValidationError || error instanceof ApiTokenError) {
-    return new ApiError('validation_failed', error.message)
+  // The domain's own refusals carry messages written for people, safe to pass on.
+  if (VALIDATION_ERRORS.some((type) => error instanceof type)) {
+    return new ApiError('validation_failed', (error as Error).message)
   }
+  if (error instanceof ReadOnlyLibraryError) {
+    return new ApiError('read_only_library', error.message)
+  }
+  if (error instanceof DemoModeError) return new ApiError('demo_unavailable', error.message)
   console.error(`[api] ${contract.id} failed`, { requestId, error })
   return new ApiError('internal_error', 'The server could not complete this request.')
 }
