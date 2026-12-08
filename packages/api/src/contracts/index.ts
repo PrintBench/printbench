@@ -60,6 +60,17 @@ import {
   updateModel,
 } from './models'
 import { createImport, createUpload, getImport, getUpload } from './uploads'
+import {
+  createWebhook,
+  deleteWebhook,
+  getWebhook,
+  listWebhookDeliveries,
+  listWebhookEvents,
+  listWebhooks,
+  pingWebhook,
+  retryWebhookDelivery,
+  updateWebhook,
+} from './webhooks'
 import { getPrinter, getPrinterStatus, listPrinters, sendToPrinter } from './printers'
 import {
   createPrint,
@@ -89,6 +100,7 @@ export * from './printers'
 export * from './prints'
 export * from './queue'
 export * from './uploads'
+export * from './webhooks'
 
 /**
  * Every route the API serves. A route file under apps/web/app/api/v1 must use
@@ -176,4 +188,13 @@ export const CONTRACTS: readonly RouteContract[] = [
   listAuditEvents,
   listLogs,
   getDebugReport,
+  listWebhooks,
+  createWebhook,
+  getWebhook,
+  updateWebhook,
+  deleteWebhook,
+  pingWebhook,
+  listWebhookDeliveries,
+  retryWebhookDelivery,
+  listWebhookEvents,
 ]

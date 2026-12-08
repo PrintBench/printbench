@@ -806,6 +806,49 @@ operations in all. Where it differs from §7.10–7.12:_
 Outbox + `emitEvent` calls across core services, dispatcher and delivery jobs in the worker, SSRF guard,
 webhook endpoints, Admin → Webhooks UI, delivery pruning.
 
+_Status 2026-12-08: done on branch `feat/api-phase5-webhooks` (stacked on phase 4). New tables
+`webhooks`, `domain_events` and `webhook_deliveries` (migration 0031). Ten routes:
+`/webhooks` CRUD, `/ping`, `/deliveries` (keyset), `/deliveries/{id}/retry` and
+`/webhook-events`. Where it differs from §8:_
+
+- _Events are thin: `data` carries the resource id, an `href` to fetch it from the API and a few
+  identifying fields, not the full resource. Core cannot build API response shapes without a
+  package cycle (`@pb/api` depends on `@pb/core`). Thin events are also never stale when a retry
+  arrives hours later._
+- _Delivery does not use pg-boss jobs. `webhook_deliveries` is the queue: the worker claims due
+  rows with `FOR UPDATE SKIP LOCKED` and a two-minute lease, woken by `LISTEN pb_webhooks`
+  (`emitEvent` sends `pg_notify`) and a 30-second sweep. Retries after 1 min, 5 min, 30 min, 2 h,
+  6 h, 12 h and 24 h (±10%): 8 attempts over about two days. A webhook whose every delivery has
+  failed for three days is switched off with a reason, audited as `webhook.disabled`._
+- _Signing secrets never appear in an API response, because the contract test forbids
+  `secret` fields. An admin sees the secret once on creation, reveals it later and rotates it in
+  Admin → Webhooks. There is no rotate-secret endpoint. During a rotation both signatures are sent
+  for 24 hours._
+- _The health page reports `problems.changed` (one event per check, with counts) instead of
+  `problem.detected` and `problem.resolved`. `spool.low` fires when a spool's stock crosses its
+  own `lowStockG` downwards._
+- _`emitEvent` stores nothing when no active webhook wants that type. Each process caches which
+  types are wanted for 30 seconds, so a webhook added in the web process can miss up to 30 seconds
+  of the worker's events (scans, imports)._
+- _A library that is forgotten emits `library.removed` but no `model.deleted` per model, because
+  the models stay until the removal finishes. Pruned missing models do emit `model.deleted` with
+  `reason: "missing"`._
+- _SSRF: link-local, cloud metadata, multicast and reserved addresses are always refused,
+  IPv4-mapped forms included. Private ranges follow the new `webhookAllowPrivateNetworks` setting
+  (default on, for Home Assistant and n8n). DNS is resolved and checked when the request is sent,
+  and the connection goes to the checked address. There are no redirects, a 10-second timeout and
+  a 4 KiB cap on the stored response._
+- _Events and their deliveries are pruned after 30 days in the nightly maintenance job._
+- _A new scenario, API-004, is in `tests/scenarios/catalogue.json`. It needs the maintainer's
+  `test-policy` label. Behind it, `apps/worker/src/webhooks/sender.test.ts` checks signing, retry,
+  auto-disable and the private-network guard against a real local receiver. The Standard Webhooks
+  reference vector is in `security.test.ts`._
+- _Live run: a webhook added in the UI received a ping. A `*` webhook added over the API received
+  `library.created`, `model.created` ×2, `scan.completed`, `problems.changed`, `webhook.ping` and
+  `print.logged`. A retry redelivered with the same `webhook-id`, and all 10 received signatures
+  verified. Metadata addresses, including `::ffff:169.254.169.254`, were refused with 422, and no
+  response carried a secret._
+
 ### Phase 6: clipper switch-over and docs
 
 Clipper aliases with deprecation headers, extension update, docs site pages, release notes, stale-spec and

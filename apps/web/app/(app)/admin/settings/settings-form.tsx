@@ -272,6 +272,14 @@ export function SettingsForm({
               <span className="text-sm text-[var(--color-ink-muted)]">a minute</span>
             </div>
           </Field>
+
+          <Toggle
+            label="Allow webhooks to private network addresses"
+            hint="Lets webhooks reach other services on your network, such as Home Assistant or n8n. Turn off if only people you would not trust with your network can manage webhooks. Cloud metadata and link-local addresses are always refused."
+            checked={values.webhookAllowPrivateNetworks}
+            locked={isLocked('webhookAllowPrivateNetworks')}
+            onChange={(value) => set('webhookAllowPrivateNetworks', value)}
+          />
         </CardContent>
       </Card>
 

@@ -102,6 +102,12 @@ export const AUDIT_ACTIONS = {
   'token.created': 'Created an API token',
   'token.revoked': 'Revoked an API token',
 
+  'webhook.created': 'Added a webhook',
+  'webhook.updated': 'Changed a webhook',
+  'webhook.deleted': 'Removed a webhook',
+  'webhook.secret_rotated': 'Rotated a webhook signing secret',
+  'webhook.disabled': 'Turned off a failing webhook',
+
   'health.rechecked': 'Re-examined library health',
   'health.problems_updated': 'Triaged health problems',
 
@@ -134,6 +140,7 @@ export const AUDIT_CATEGORIES = {
   settings: 'Settings',
   integration: 'Integrations',
   token: 'API tokens',
+  webhook: 'Webhooks',
   health: 'Health',
   maintenance: 'Maintenance',
   diagnostics: 'Diagnostics',

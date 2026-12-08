@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import {
   COSMETIC_KINDS,
   PROBLEM_META,
@@ -53,6 +54,17 @@ export async function detectProblems(
   }
 
   const resolved = await resolveStale(db, active, options.libraryId)
+  // One event per check, not one per problem: a first scan can raise thousands.
+  if (raised > 0 || resolved > 0) {
+    await emitEvent(db, 'problems.changed', {
+      id: options.libraryId ?? 'all',
+      href: '/api/v1/problems/summary',
+      libraryId: options.libraryId ?? null,
+      raised,
+      resolved,
+      byKind,
+    })
+  }
   return { raised, resolved, byKind }
 }
 

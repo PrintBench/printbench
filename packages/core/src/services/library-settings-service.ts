@@ -1,5 +1,6 @@
 import { eq } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent, libraryHref } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import {
   checkLocation,
@@ -188,6 +189,11 @@ export async function updateLibrarySettings(
         updatedAt: new Date(),
       })
       .where(eq(schema.libraries.id, libraryId))
+    await emitEvent(db, 'library.updated', {
+      id: libraryId,
+      href: libraryHref(libraryId),
+      changed,
+    })
   }
 
   return { ok: true, data: { name, previousName: library.name, changed } }

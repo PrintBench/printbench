@@ -8,6 +8,7 @@
 
 import { eq } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { decryptSecret } from '../security/secret-box'
 import { createStorageAdapter } from '../storage/factory'
 import type { StorageAdapter } from '../storage/types'
@@ -121,6 +122,17 @@ export async function sendModelFileToPrinter(
     { filename, data },
     { startPrint: input.startPrint },
   )
+  if (result.ok) {
+    await emitEvent(db, 'printer.job_sent', {
+      id: host.id,
+      href: `/api/v1/printers/${host.id}`,
+      printerName: host.name,
+      fileId: input.fileId,
+      modelPublicId: row.model.publicId,
+      filename,
+      started: input.startPrint,
+    })
+  }
 
   return {
     attempted: true,

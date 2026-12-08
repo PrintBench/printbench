@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { deletePrint, logPrint } from './print-service'
 import {
   MAX_BULK_REQUESTS,
@@ -225,7 +226,9 @@ export async function createRequest(
             ${input.dueAt ?? null}, ${createdBy})
     RETURNING id`)
 
-  return { id: rows.rows[0]!.id, autoLinked }
+  const id = rows.rows[0]!.id
+  await emitEvent(db, 'queue.created', { id, href: queueHref(id), title })
+  return { id, autoLinked }
 }
 
 /**
@@ -303,6 +306,7 @@ export async function updateRequest(
   sets.push(sql`updated_at = now()`)
   await db.execute(sql`
     UPDATE print_requests SET ${sql.join(sets, sql`, `)} WHERE id = ${requestId}`)
+  await emitEvent(db, 'queue.updated', { id: requestId, href: queueHref(requestId) })
 }
 
 /**
@@ -392,6 +396,14 @@ export async function setRequestStatus(
         print_run_id = ${printRunId},
         updated_at = now()
     WHERE id = ${requestId}`)
+  if (next !== current.status) {
+    await emitEvent(db, 'queue.status_changed', {
+      id: requestId,
+      href: queueHref(requestId),
+      from: current.status,
+      to: next,
+    })
+  }
 }
 
 /**
@@ -455,10 +467,18 @@ export async function linkRequest(
         model_file_id = ${modelId ? modelFileId : null},
         updated_at = now()
     WHERE id = ${requestId}`)
+  await emitEvent(db, 'queue.updated', { id: requestId, href: queueHref(requestId) })
 }
 
 export async function deleteRequest(db: Database, requestId: string): Promise<void> {
-  await db.execute(sql`DELETE FROM print_requests WHERE id = ${requestId}`)
+  const removed = await db.execute(
+    sql`DELETE FROM print_requests WHERE id = ${requestId} RETURNING id`,
+  )
+  if (removed.rows.length > 0) await emitEvent(db, 'queue.deleted', { id: requestId })
+}
+
+function queueHref(id: string): string {
+  return `/api/v1/queue/${id}`
 }
 
 /* ------------------------------------------------------------------ *

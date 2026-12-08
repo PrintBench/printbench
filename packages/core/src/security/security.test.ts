@@ -2,6 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SecretUnavailableError, decryptSecret, encryptSecret, maskSecret } from './secret-box'
 import { signToken, verifyToken } from './signed-token'
+import { addressRefusal, checkWebhookUrl } from '../webhooks/address-guard'
+import {
+  generateWebhookSecret,
+  signWebhook,
+  signatureHeader,
+  verifyWebhook,
+} from '../webhooks/signing'
 
 const SECRET = 'a-test-secret-that-is-long-enough'
 
@@ -129,5 +136,66 @@ describe('maskSecret', () => {
 
   it('passes null through', () => {
     expect(maskSecret(null)).toBeNull()
+  })
+})
+
+describe('webhook signatures', () => {
+  // The worked example published with the Standard Webhooks specification, so
+  // a receiver using any of its libraries accepts what PrintBench sends.
+  const secret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw' // gitleaks:allow (public test vector)
+  const id = 'msg_p5jXN8AQM9LWM0D4loKWxJek'
+  const timestamp = 1614265330
+  const body = '{"test": 2432232314}'
+
+  it('matches the Standard Webhooks reference signature', () => {
+    expect(signWebhook(secret, id, timestamp, body)).toBe(
+      'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=',
+    )
+  })
+
+  it('signs with both secrets during a rotation, and either verifies', () => {
+    const next = generateWebhookSecret()
+    const header = signatureHeader([next, secret], id, timestamp, body)
+    expect(verifyWebhook(secret, id, timestamp, body, header)).toBe(true)
+    expect(verifyWebhook(next, id, timestamp, body, header)).toBe(true)
+    expect(verifyWebhook(generateWebhookSecret(), id, timestamp, body, header)).toBe(false)
+    expect(verifyWebhook(secret, id, timestamp, body + ' ', header)).toBe(false)
+  })
+})
+
+describe('webhook address guard', () => {
+  it.each([
+    ['169.254.169.254', true, 'reserved or metadata'], // AWS, GCP, Azure metadata
+    ['fd00:ec2::254', true, 'reserved or metadata'],
+    ['::ffff:169.254.169.254', true, 'reserved or metadata'], // the same, IPv4-mapped
+    ['100.100.100.200', true, 'reserved or metadata'],
+    ['0.0.0.0', true, 'reserved or metadata'],
+    ['fe80::1', true, 'reserved or metadata'],
+    ['64:ff9b::a9fe:a9fe', true, 'reserved or metadata'], // NAT64 into the metadata service
+    ['192.168.1.20', false, 'private network'],
+    ['127.0.0.1', false, 'private network'],
+    ['::1', false, 'private network'],
+    ['fd12:3456::1', false, 'private network'],
+  ])('refuses %s (private allowed: %s)', (address, allowPrivate, reason) => {
+    expect(addressRefusal(address, allowPrivate)).toContain(reason)
+  })
+
+  it.each([
+    ['192.168.1.20', true],
+    ['127.0.0.1', true],
+    ['93.184.216.34', false],
+    ['2606:2800:220:1::1', false],
+  ])('lets %s through (private allowed: %s)', (address, allowPrivate) => {
+    expect(addressRefusal(address, allowPrivate)).toBeNull()
+  })
+
+  it.each([
+    ['ftp://example.com/hook', 'https://'],
+    ['https://user:pass@example.com/hook', 'credentials'],
+    ['http://169.254.169.254/latest/meta-data', 'metadata'],
+    ['http://[::ffff:a9fe:a9fe]/', 'metadata'],
+    ['not a url', 'not a valid URL'],
+  ])('refuses to save %s', (url, message) => {
+    expect(() => checkWebhookUrl(url, true)).toThrow(message)
   })
 })

@@ -135,6 +135,14 @@
       "source": "reference/api.md"
     },
     {
+      "id": "API-004",
+      "title": "My webhook receives a signed event when a print is logged, and is retried if I'm down",
+      "persona": "admin",
+      "tier": "pr",
+      "deployments": ["compose"],
+      "source": "docs/plans/public-rest-api.md"
+    },
+    {
       "id": "LIB-001",
       "title": "I add an existing folder as a read-only library and nothing on disk changes",
       "persona": "admin",

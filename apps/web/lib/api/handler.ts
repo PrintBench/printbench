@@ -25,6 +25,8 @@ import {
   ReadOnlyLibraryError,
   RequestValidationError,
   SettingsValidationError,
+  WebhookUrlError,
+  WebhookValidationError,
   assertCan,
   claimIdempotencyKey,
   completeIdempotencyKey,
@@ -355,6 +357,8 @@ const VALIDATION_ERRORS = [
   RequestValidationError,
   PrintValidationError,
   FilamentValidationError,
+  WebhookValidationError,
+  WebhookUrlError,
 ]
 
 function toApiError(error: unknown, contract: RouteContract, requestId: string): ApiError {

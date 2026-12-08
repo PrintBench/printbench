@@ -2,6 +2,7 @@ import { and, asc, eq, isNull, or, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import type { Readable } from 'node:stream'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { assertCan } from '../policy/policy'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
@@ -506,6 +507,11 @@ async function runMakerWorldImport(
           .update(schema.modelImports)
           .set({ state: 'complete', modelId: imported.id, error: null, updatedAt: new Date() })
           .where(eq(schema.modelImports.id, id))
+        await emitEvent(db, 'import.completed', {
+          id,
+          href: `/api/v1/imports/${id}`,
+          modelId: imported.id,
+        })
       } catch (error) {
         const [reservation] = await db
           .select({ modelId: schema.modelImports.modelId })
@@ -531,6 +537,7 @@ async function runMakerWorldImport(
       .update(schema.modelImports)
       .set({ state: 'failed', error: message, updatedAt: new Date() })
       .where(eq(schema.modelImports.id, id))
+    await emitEvent(db, 'import.failed', { id, href: `/api/v1/imports/${id}`, error: message })
   } finally {
     for (const temporary of temporaryPaths)
       await importStorage?.remove(temporary).catch(() => undefined)

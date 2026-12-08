@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 
 /**
  * Hard deletion, after the grace period.
@@ -92,9 +93,24 @@ export async function prune(db: Database, options: PruneOptions): Promise<PruneR
     WHERE m.id = f.model_id
       AND f.missing_at IS NOT NULL AND f.missing_at < ${cutoff} ${notSkipped}`)
 
-  const models = await db.execute(sql`
+  const models = await db.execute<{
+    id: string
+    public_id: string
+    name: string
+    library_id: string
+  }>(sql`
     DELETE FROM models m
-    WHERE m.missing_at IS NOT NULL AND m.missing_at < ${cutoff} ${notSkipped}`)
+    WHERE m.missing_at IS NOT NULL AND m.missing_at < ${cutoff} ${notSkipped}
+    RETURNING m.id, m.public_id, m.name, m.library_id`)
+  for (const model of models.rows) {
+    await emitEvent(db, 'model.deleted', {
+      id: model.id,
+      publicId: model.public_id,
+      name: model.name,
+      libraryId: model.library_id,
+      reason: 'missing',
+    })
+  }
 
   // Problems about things that no longer exist. The FK is ON DELETE CASCADE for
   // model-scoped rows; this catches any left resolved and stale.

@@ -80,6 +80,8 @@ const settingsFields = {
   apiTokenMaxLifetimeDays: z.number().int().min(0).max(3650),
   apiTokenAllowNonExpiring: z.boolean(),
   apiRequestsPerMinute: z.number().int().min(10).max(100_000),
+  /** Whether webhooks may go to private network addresses. Metadata addresses never may. */
+  webhookAllowPrivateNetworks: z.boolean(),
 }
 
 export const settingsSchema = z.object(settingsFields).meta({ id: 'Settings' })
@@ -265,6 +267,7 @@ export const auditCategories = allOf<AuditCategory>()([
   'settings',
   'integration',
   'token',
+  'webhook',
   'health',
   'maintenance',
   'diagnostics',

@@ -14,6 +14,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { isIndexable } from '../library/media-types'
 import { isIgnoredName, isSafeRelativePath, normalizePath } from '../library/paths'
 
@@ -320,4 +321,11 @@ export async function markApiUpload(
       updatedAt: new Date(),
     })
     .where(eq(schema.apiUploads.id, id))
+  const href = `/api/v1/uploads/${id}`
+  if (change.state === 'processing') {
+    // Stored and handed to the scan that indexes it; `model.created` follows.
+    await emitEvent(db, 'upload.completed', { id, href, path: change.storedPath })
+  } else if (change.state === 'failed') {
+    await emitEvent(db, 'upload.failed', { id, href, error: change.error })
+  }
 }

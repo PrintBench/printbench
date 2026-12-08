@@ -1,5 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
+import { emitEvent } from '../webhooks/emit'
 import { schema } from '@pb/db'
 import { ReadOnlyLibraryError, type StorageAdapter } from '../storage/types'
 
@@ -50,7 +51,12 @@ interface ModelRow {
   libraryId: string
   path: string
   name: string
+  publicId: string
   isFileModel: boolean
+}
+
+function modelGone(model: ModelRow) {
+  return { id: model.id, publicId: model.publicId, name: model.name, libraryId: model.libraryId }
 }
 
 async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
@@ -60,6 +66,7 @@ async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
       libraryId: schema.models.libraryId,
       path: schema.models.path,
       name: schema.models.name,
+      publicId: schema.models.publicId,
       isFileModel: schema.models.isFileModel,
     })
     .from(schema.models)
@@ -93,6 +100,7 @@ export async function removeModel(
 
   // Files, tags, collection membership and print history all cascade.
   await db.delete(schema.models).where(eq(schema.models.id, modelId))
+  await emitEvent(db, 'model.deleted', modelGone(model))
 
   return { filesKept: true, path: model.path, name: model.name }
 }
@@ -157,6 +165,7 @@ export async function deleteModelFiles(
    */
   if (result.failures.length === 0) {
     await db.delete(schema.models).where(eq(schema.models.id, modelId))
+    await emitEvent(db, 'model.deleted', { ...modelGone(model), filesDeleted: true })
   }
 
   return result

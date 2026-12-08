@@ -6,6 +6,7 @@ import {
   prune,
   pruneAuditEvents,
   pruneIdempotencyKeys,
+  pruneWebhookHistory,
   pruneLogs,
   recordAudit,
 } from '@pb/core'
@@ -108,4 +109,8 @@ export async function handleMaintArchive(): Promise<void> {
   // API idempotency keys answer repeats for a day; after that they are clutter.
   const keysPruned = await pruneIdempotencyKeys(db)
   if (keysPruned > 0) console.log(`[maint] forgot ${keysPruned} expired API idempotency keys`)
+
+  // The delivery log covers a month; older events go, and their deliveries with them.
+  const eventsPruned = await pruneWebhookHistory(db)
+  if (eventsPruned > 0) console.log(`[maint] forgot ${eventsPruned} old webhook events`)
 }
