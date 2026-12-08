@@ -148,6 +148,14 @@ is deleted in the meantime.
 
 ---
 
+## Bambu Cloud printer status
+
+In **Admin → Printers**, connect a Global Bambu account and select the printers to show on the **Dashboard**. Members and admins can see the names of selected printers, current jobs, progress and time remaining. Use **Reconnect** if Bambu requires sign-in again. Use Bambu Studio to send and control jobs.
+
+The web service needs outbound HTTPS access to `api.bambulab.com` and `bambulab.com` for sign-in and printer discovery. The worker needs outbound TLS on port `8883` to `us.mqtt.bambulab.com` for status. The printer stays connected to Bambu Cloud and can be on a different network from PrintBench.
+
+The integration is opt-in beta. The live check verified an **A1 mini running firmware `01.09.00.00`**.
+
 ## Two kinds of library
 
 The distinction matters and the UI now asks it in plain language, but for the
