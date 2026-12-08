@@ -17,6 +17,7 @@ export default async function FilamentsPage({
   if (!can(user, 'filament:view')) return <NotPermitted what="the filament library" />
   const canManage = can(user, 'filament:manage')
   const raw = await searchParams
+  const initialStock = first(raw.stock) === 'empty' ? 'empty' : 'active'
   const db = getDb()
   // `?add=<colour>&size=<spool>` comes from "Add spool" in the catalogue.
   const addVariant = canManage ? first(raw.add) : undefined
@@ -34,12 +35,14 @@ export default async function FilamentsPage({
       />
       <FilamentTabs active="spools" />
       <FilamentLibrary
+        key={initialStock}
         spools={spools}
         filaments={filaments}
         canManage={canManage}
         materials={materials}
         initialPick={picks[0] ?? null}
         initialSizeUuid={first(raw.size) ?? null}
+        initialStock={initialStock}
       />
     </>
   )

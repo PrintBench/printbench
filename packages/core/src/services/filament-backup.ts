@@ -1,4 +1,4 @@
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
 import type { FilamentDb } from './filament-service'
@@ -138,6 +138,10 @@ export async function restoreFilamentInventory(
         })
         .onConflictDoNothing()
     }
+    if (restoredSpools.size)
+      await tx.execute(
+        sql`SELECT repair_legacy_filament_stock(${sql.param([...restoredSpools])}::uuid[])`,
+      )
     for (const row of backup.usage) {
       const printRunId = restoredPrintIds.get(row.printRunId)
       // Existing spools retain their current balance and history in full.

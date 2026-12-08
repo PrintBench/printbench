@@ -1,8 +1,18 @@
 import Link from 'next/link'
 import { sql } from 'drizzle-orm'
-import { Boxes, ClipboardList, HardDrive, History, Printer, Wrench } from 'lucide-react'
+import {
+  Boxes,
+  ClipboardList,
+  HardDrive,
+  History,
+  Printer,
+  TriangleAlert,
+  Wrench,
+} from 'lucide-react'
 import {
   can,
+  countEmptySpools,
+  isDemoMode,
   listRequests,
   modelFormatSql,
   modelGeometrySql,
@@ -10,6 +20,7 @@ import {
   printStats,
 } from '@pb/core'
 import { getSessionUser } from '@pb/auth'
+import { readBambuDashboard } from '@pb/core/bambu-monitor'
 import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { Card, CardContent } from '@/components/ui/card'
@@ -17,6 +28,8 @@ import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import { ModelCard, formatDimensions } from '@/components/model/model-card'
+import { demoPrinterStatus } from '@/lib/demo-printer-status'
+import { BambuPrinterStatus, DemoPrinterStatus } from './bambu-printer-status'
 
 export const dynamic = 'force-dynamic'
 
@@ -138,12 +151,13 @@ export default async function DashboardPage() {
    */
   if (!user) return null
 
-  const policyUser = { id: user.id, role: user.role ?? 'viewer' }
+  const policyUser = { id: user.id, role: user.role ?? 'viewer', banned: user.banned }
   const canManage = can(policyUser, 'library:manage')
+  const demo = isDemoMode()
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [stats, prints, models, latestPrints, queued] = await Promise.all([
+  const [stats, prints, models, latestPrints, queued, printers, emptySpools] = await Promise.all([
     counts(),
     printStats(getDb()),
     recentModels(),
@@ -156,6 +170,8 @@ export default async function DashboardPage() {
     canQueue
       ? listRequests(getDb(), { status: ['requested', 'printing'], limit: 5 })
       : Promise.resolve([]),
+    !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
+    can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
   ])
 
   return (
@@ -164,6 +180,31 @@ export default async function DashboardPage() {
         title={`Welcome, ${user.name.split(' ')[0]}`}
         description="Your print library at a glance."
       />
+
+      {demo ? (
+        <DemoPrinterStatus initial={demoPrinterStatus()} />
+      ) : (
+        printers.length > 0 && <BambuPrinterStatus initial={printers} />
+      )}
+
+      {emptySpools > 0 && (
+        <Card className="mb-6">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <TriangleAlert
+                aria-hidden="true"
+                className="size-4 shrink-0 text-[var(--color-warning)]"
+              />
+              {emptySpools === 1
+                ? '1 filament spool needs attention'
+                : `${NUMBER.format(emptySpools)} filament spools need attention`}
+            </div>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/filaments?stock=empty">Review empty spools</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="mb-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Models" value={NUMBER.format(stats.models)} icon={Boxes} href="/models" />

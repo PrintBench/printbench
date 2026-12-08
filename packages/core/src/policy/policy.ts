@@ -50,6 +50,7 @@ export type Action =
   | 'problem:resolve'
   | 'health:view'
   | 'printhost:send'
+  | 'printhost:view-status'
   // Administration
   | 'library:manage'
   | 'printhost:manage'
@@ -99,6 +100,7 @@ const MINIMUM: Record<Action, Role> = {
   // Reading the problems list, apart from acting on it, for the public API.
   'health:view': ROLES.member,
   'printhost:send': ROLES.member,
+  'printhost:view-status': ROLES.member,
 
   'library:manage': ROLES.admin,
   'printhost:manage': ROLES.admin,
@@ -141,6 +143,7 @@ const DEMO_DENIED: ReadonlySet<Action> = new Set([
   'printhost:send',
   // Same reason as print hosts: the server would connect wherever a visitor says.
   'webhook:manage',
+  'printhost:view-status',
 ])
 
 /** Ownership-scoped resources: a viewer may edit their own list, not others'. */

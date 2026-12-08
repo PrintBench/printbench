@@ -447,6 +447,14 @@
       "source": "admin/printers.md"
     },
     {
+      "id": "PRINTER-002",
+      "title": "I opt in to Bambu Cloud and members can follow the current job on Home",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "admin/printers.md"
+    },
+    {
       "id": "QUEUE-001",
       "title": "I request a print and a member works through the queue",
       "persona": "viewer",
@@ -469,6 +477,15 @@
       "tier": "nightly",
       "deployments": ["compose"],
       "source": "guide/filaments.md"
+    },
+    {
+      "id": "BUG-7ee3ec9",
+      "title": "Logging more filament than a spool holds could make its stock negative",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "7ee3ec9",
+      "bug": "7ee3ec9"
     },
     {
       "id": "SETTINGS-001",

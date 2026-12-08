@@ -27,6 +27,7 @@ async function manage(action: (actorId: string) => Promise<string | void>): Prom
     revalidatePath('/filaments', 'layout')
     revalidatePath('/models', 'layout')
     revalidatePath('/prints')
+    revalidatePath('/')
     return { ok: true, ...(id ? { id } : {}) }
   } catch (error) {
     return {

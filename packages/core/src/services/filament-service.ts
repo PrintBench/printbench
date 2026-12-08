@@ -182,6 +182,17 @@ export async function listSpools(db: FilamentDb): Promise<Spool[]> {
     archived: row.archivedAt != null || byId.get(row.filamentId)!.archived,
   }))
 }
+export async function countEmptySpools(db: FilamentDb): Promise<number> {
+  const result = await db.execute<{ count: number }>(sql`
+    SELECT count(*)::int AS count
+    FROM filament_spools s JOIN filaments f ON f.id = s.filament_id
+    WHERE s.archived_at IS NULL AND f.archived_at IS NULL
+      AND coalesce((
+        SELECT sum(c.amount_g) FROM filament_stock_changes c WHERE c.spool_id = s.id
+      ), 0) = 0
+  `)
+  return result.rows[0]!.count
+}
 function spoolValues(input: SpoolInput) {
   return {
     label: text(input.label),
@@ -431,7 +442,9 @@ export async function reconcilePrintUsage(
       },
     }
   })
-  for (const spoolId of [...new Set([...previous, ...usages].map((row) => row.spoolId))].sort()) {
+  const changes: (typeof schema.filamentStockChanges.$inferInsert)[] = []
+  const deductions = new Map<string, number>()
+  for (const spoolId of new Set([...previous, ...usages].map((row) => row.spoolId))) {
     const before =
       previousStatus === 'in_progress'
         ? 0
@@ -439,8 +452,9 @@ export async function reconcilePrintUsage(
     const after =
       nextStatus === 'in_progress' ? 0 : (usages.find((row) => row.spoolId === spoolId)?.grams ?? 0)
     const delta = Math.round((before - after) * 100) / 100
+    if (delta < 0) deductions.set(spoolId, -delta)
     if (delta)
-      await db.insert(schema.filamentStockChanges).values({
+      changes.push({
         spoolId,
         amountG: String(delta),
         kind: delta < 0 ? 'consumption' : 'reversal',
@@ -450,6 +464,28 @@ export async function reconcilePrintUsage(
       })
     if (delta) await spoolStockChanged(db, spoolId, delta)
   }
+  if (deductions.size) {
+    // The spool locks held above keep these balances stable while the usage is saved.
+    const balances = await db
+      .select({
+        spoolId: schema.filamentStockChanges.spoolId,
+        remainingG: sql<string>`sum(${schema.filamentStockChanges.amountG})`,
+      })
+      .from(schema.filamentStockChanges)
+      .where(inArray(schema.filamentStockChanges.spoolId, [...deductions.keys()]))
+      .groupBy(schema.filamentStockChanges.spoolId)
+    const remaining = new Map(balances.map((row) => [row.spoolId, Number(row.remainingG)]))
+    for (const [spoolId, grams] of deductions) {
+      const available = remaining.get(spoolId) ?? 0
+      if (grams <= available) continue
+      const { name, spoolLabel } = usages.find((row) => row.spoolId === spoolId)!.snapshot
+      const spool = spoolLabel ? `${name} (${spoolLabel})` : name
+      throw new FilamentValidationError(
+        `${spool} has only ${available.toLocaleString()} g remaining. Check the spool weight or adjust the filament used.`,
+      )
+    }
+  }
+  if (changes.length) await db.insert(schema.filamentStockChanges).values(changes)
   await db
     .delete(schema.printFilamentUsage)
     .where(eq(schema.printFilamentUsage.printRunId, printId))
