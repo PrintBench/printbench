@@ -49,20 +49,30 @@ export async function withLibraryScanLocks<T>(
   work: () => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  const ids = [...new Set(libraryIds)].sort()
   for (;;) {
     signal?.throwIfAborted()
-    const result = await db.transaction(async (transaction) => {
-      for (const libraryId of ids) {
-        const locked = await transaction.execute<{ acquired: boolean }>(sql`
-          SELECT pg_try_advisory_xact_lock(hashtextextended(${'printbench:library-scan:' + libraryId}, 0)) AS acquired
-        `)
-        if (!locked.rows[0]?.acquired) return { acquired: false as const }
-      }
-      signal?.throwIfAborted()
-      return { acquired: true as const, value: await work() }
-    })
+    const result = await tryWithLibraryScanLocks(db, libraryIds, work, signal)
     if (result.acquired) return result.value
     await delay(50, undefined, { signal })
   }
+}
+
+/** A contended move gives the worker slot back to the queue after one attempt. */
+export async function tryWithLibraryScanLocks<T>(
+  db: Database,
+  libraryIds: string[],
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+) {
+  const ids = [...new Set(libraryIds)].sort()
+  return db.transaction(async (transaction) => {
+    for (const libraryId of ids) {
+      const locked = await transaction.execute<{ acquired: boolean }>(sql`
+          SELECT pg_try_advisory_xact_lock(hashtextextended(${'printbench:library-scan:' + libraryId}, 0)) AS acquired
+        `)
+      if (!locked.rows[0]?.acquired) return { acquired: false as const }
+    }
+    signal?.throwIfAborted()
+    return { acquired: true as const, value: await work() }
+  })
 }

@@ -1,7 +1,6 @@
 'use server'
 
 import { eq } from 'drizzle-orm'
-import { revalidatePath } from 'next/cache'
 import {
   MoveError,
   PolicyError,
@@ -13,8 +12,7 @@ import {
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
-import { JOB, getStartedQueue } from '@pb/jobs'
-import { audit } from '@/lib/audit'
+import { queueModelMove } from '../queue-model-move'
 
 /**
  * Moving a model to another library.
@@ -130,7 +128,10 @@ export async function moveToLibrary(
       return { ok: false, error: 'One of those libraries is being removed.' }
     }
 
-    await assertMoveAllowed(
+    if (destinationPath && destinationPath.length > 1000)
+      return { ok: false, error: 'That destination path is too long.' }
+
+    const checked = await assertMoveAllowed(
       db,
       createStorageAdapter(await resolveLibraryLocation(getDb(), found.library)),
       createStorageAdapter(await resolveLibraryLocation(getDb(), destinationRow)),
@@ -138,30 +139,14 @@ export async function moveToLibrary(
       { destinationPath },
     )
 
-    // The web process only sends jobs; start its queue before the first move.
-    const queue = await getStartedQueue()
-    const jobId = await queue.send(
-      JOB.modelMove,
-      {
-        modelId: found.model.id,
-        destinationLibraryId,
-        destinationPath,
-      },
-      { singletonKey: `move:${found.model.id}` },
-    )
-    if (!jobId) return { ok: false, error: 'A move is already queued for this model.' }
-    await audit(
+    const result = await queueModelMove(
       user,
-      'model.moved',
-      { type: 'model', id: publicId, label: found.model.name },
-      {
-        from: found.library.name,
-        to: destinationRow.name,
-      },
+      found.model,
+      found.library,
+      destinationRow,
+      checked.destinationPath,
     )
-
-    revalidatePath(`/models/${publicId}`)
-    revalidatePath('/models')
+    if (!result.ok) return result
 
     return {
       ok: true,

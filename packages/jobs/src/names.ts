@@ -45,10 +45,11 @@ export const payloads = {
   [JOB.libraryRemove]: z.object({ libraryId: z.string().uuid() }),
   [JOB.modelIndex]: z.object({ modelId: z.string().uuid() }),
   [JOB.modelMove]: z.object({
+    sourceLibraryId: z.string().uuid().optional(),
     modelId: z.string().uuid(),
     destinationLibraryId: z.string().uuid(),
     /** Absent means keep the path it already had. */
-    destinationPath: z.string().max(1000).optional(),
+    destinationPath: z.string().optional(),
   }),
   [JOB.fileDigest]: z.object({ fileId: z.string().uuid() }),
   [JOB.fileAnalyze]: z.object({ fileId: z.string().uuid() }),

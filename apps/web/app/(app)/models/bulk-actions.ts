@@ -1,13 +1,19 @@
 'use server'
 
-import { inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { requireUser } from '@pb/auth'
-import { addModelToCollection, can, removeModelFromCollection, setLiked } from '@pb/core'
+import {
+  can,
+  moveDestinationPath,
+  MoveError,
+  setCollectionMembershipForModels,
+  setLiked,
+} from '@pb/core'
 import { getDb, schema } from '@pb/db'
 import { removeFromLibrary } from './[publicId]/delete-actions'
-import { moveToLibrary } from './[publicId]/move-actions'
+import { queueModelMove } from './queue-model-move'
 import { MODELS_PER_PAGE } from './pagination'
 
 const operation = z.discriminatedUnion('kind', [
@@ -36,29 +42,51 @@ export async function applyModelAction(publicIds: string[], input: BulkOperation
   if (!can(user, permissions[action.kind])) return { error: 'Not permitted.' }
 
   const db = getDb()
+  const publicSelection = [...new Set(ids.data)]
+  if (action.kind === 'collection') {
+    const result = await setCollectionMembershipForModels(
+      db,
+      action.collectionId,
+      publicSelection,
+      action.member,
+    )
+    if (result.error) {
+      revalidatePath('/models')
+      return { error: result.error }
+    }
+    revalidatePath('/collections', 'layout')
+    for (const id of publicSelection) revalidatePath(`/models/${id}`)
+    return {
+      alreadyThere: 0,
+      failures: result.missing.map((publicId) => ({
+        publicId,
+        error: 'That model no longer exists.',
+      })),
+    }
+  }
   const rows = await db
     .select({
       id: schema.models.id,
+      name: schema.models.name,
+      isPackage: schema.models.isPackage,
       publicId: schema.models.publicId,
       path: schema.models.path,
       libraryId: schema.models.libraryId,
+      library: schema.libraries,
     })
     .from(schema.models)
-    .where(inArray(schema.models.publicId, ids.data))
+    .innerJoin(schema.libraries, eq(schema.libraries.id, schema.models.libraryId))
+    .where(inArray(schema.models.publicId, publicSelection))
   const byId = new Map(rows.map((row) => [row.publicId, row]))
-  // Two queued moves could both pass preflight before either takes the path.
-  const paths = new Set<string>()
-  const conflictingPaths = new Set<string>()
-  if (action.kind === 'move') {
-    for (const { path } of rows) {
-      if (paths.has(path)) conflictingPaths.add(path)
-      paths.add(path)
-    }
-  }
+  const [destination] =
+    action.kind === 'move'
+      ? await db.select().from(schema.libraries).where(eq(schema.libraries.id, action.libraryId))
+      : []
+  if (action.kind === 'move' && !destination) return { error: 'That library no longer exists.' }
 
   let alreadyThere = 0
   const failures: { publicId: string; error: string }[] = []
-  for (const publicId of new Set(ids.data)) {
+  for (const publicId of publicSelection) {
     const model = byId.get(publicId)
     if (!model) {
       failures.push({ publicId, error: 'That model no longer exists.' })
@@ -71,14 +99,20 @@ export async function applyModelAction(publicIds: string[], input: BulkOperation
             alreadyThere++
             break
           }
-          if (conflictingPaths.has(model.path)) {
-            failures.push({
-              publicId,
-              error: 'Another selected model has the same destination path.',
-            })
-            break
+          const source = model.library
+          if (!destination) throw new MoveError('That library no longer exists.')
+          if (model.isPackage) throw new MoveError('Packages cannot be moved.')
+          if (source.removalMode || destination.removalMode)
+            throw new MoveError('One of those libraries is being removed.')
+          if (
+            [source, destination].some(
+              (lib) => !(lib.backend === 's3' ? lib.s3ConnectionId : lib.path),
+            )
+          ) {
+            throw new MoveError('One of those libraries has no storage configured.')
           }
-          const moved = await moveToLibrary(publicId, action.libraryId)
+          const path = moveDestinationPath(source, destination, model)
+          const moved = await queueModelMove(user, model, source, destination, path)
           if (!moved.ok) failures.push({ publicId, error: moved.error })
           break
         }
@@ -87,23 +121,21 @@ export async function applyModelAction(publicIds: string[], input: BulkOperation
           if (!removed.ok) failures.push({ publicId, error: removed.error })
           break
         }
-        case 'collection':
-          if (action.member) await addModelToCollection(db, action.collectionId, model.id)
-          else await removeModelFromCollection(db, action.collectionId, model.id)
-          revalidatePath(`/models/${publicId}`)
-          break
         case 'love':
           await setLiked(db, user.id, model.id, true)
           revalidatePath(`/models/${publicId}`)
           break
       }
     } catch (error) {
-      console.error('[bulk models]', action.kind, publicId, error)
-      failures.push({ publicId, error: 'Could not update this model.' })
+      if (!(error instanceof MoveError))
+        console.error('[bulk models]', action.kind, publicId, error)
+      failures.push({
+        publicId,
+        error: error instanceof MoveError ? error.message : 'Could not update this model.',
+      })
     }
   }
 
   if (action.kind === 'love') revalidatePath('/lists')
-  if (action.kind === 'collection') revalidatePath('/collections', 'layout')
   return { failures, alreadyThere }
 }

@@ -53,14 +53,17 @@ describe('moveToLibrary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.limit.mockReset()
-    mocks.assertMoveAllowed.mockReset()
+    mocks.assertMoveAllowed.mockReset().mockResolvedValue({ destinationPath: 'Dragons/Dragon' })
     mocks.limit
       .mockResolvedValueOnce([
-        { model: { id: 'model', name: 'Dragon' }, library: { id: 'source' } },
+        {
+          model: { id: 'model', publicId: 'public-id', name: 'Dragon' },
+          library: { id: 'source' },
+        },
       ])
       .mockResolvedValueOnce([{ id: 'destination', name: 'Prints' }])
-    mocks.getStartedQueue.mockResolvedValue({ send: mocks.send })
-    mocks.send.mockResolvedValue('job')
+    mocks.getStartedQueue.mockResolvedValue({ sendModelMove: mocks.send })
+    mocks.send.mockResolvedValue('queued')
   })
 
   it('starts the web queue and enqueues a validated move', async () => {
@@ -76,9 +79,13 @@ describe('moveToLibrary', () => {
     )
     expect(mocks.getStartedQueue).toHaveBeenCalledOnce()
     expect(mocks.send).toHaveBeenCalledWith(
-      'model.move',
-      { modelId: 'model', destinationLibraryId: 'destination', destinationPath: 'Dragons/Dragon' },
-      { singletonKey: 'move:model' },
+      {
+        modelId: 'model',
+        sourceLibraryId: 'source',
+        destinationLibraryId: 'destination',
+        destinationPath: 'Dragons/Dragon',
+      },
+      expect.any(Function),
     )
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/models/public-id')
   })

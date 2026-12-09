@@ -6,6 +6,8 @@ import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import {
   assertLibraryScanLock,
+  tryWithLibraryScanLocks,
+  withLibraryScanLocks,
   withLibraryScanLock,
   type LibraryScanLock,
 } from './library-scan-lock'
@@ -43,6 +45,32 @@ describe('library scan publication lease', { tags: ['integration'] }, () => {
       }),
     ).rejects.toThrow('publication failed')
     expect(await withLibraryScanLock(second.db, id, async () => 'recovered')).toBe('recovered')
+  })
+
+  it('releases a partially acquired move lock and protects both libraries in either order', async () => {
+    const [source, destination] = [randomUUID(), randomUUID()].sort() as [string, string]
+    const unexpected = async () => {
+      throw new Error('entered a contended library')
+    }
+    await withLibraryScanLock(first.db, destination, async () => {
+      expect(await tryWithLibraryScanLocks(second.db, [destination, source], unexpected)).toEqual({
+        acquired: false,
+      })
+      expect(await tryWithLibraryScanLocks(second.db, [source], async () => 'free')).toEqual({
+        acquired: true,
+        value: 'free',
+      })
+    })
+    await withLibraryScanLocks(first.db, [destination, source], async () => {
+      for (const id of [source, destination]) {
+        expect(await tryWithLibraryScanLocks(second.db, [id], unexpected)).toEqual({
+          acquired: false,
+        })
+      }
+    })
+    expect(
+      await tryWithLibraryScanLocks(second.db, [source, destination], async () => 'moved'),
+    ).toEqual({ acquired: true, value: 'moved' })
   })
 
   it('cancels a competing scan without retaining a connection or disturbing the active lease', async () => {

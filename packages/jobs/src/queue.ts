@@ -1,4 +1,4 @@
-import { PgBoss } from 'pg-boss'
+import { PgBoss, type Db } from 'pg-boss'
 import { JOB, JOB_OPTIONS, payloads, type JobName, type JobPayload } from './names'
 
 /**
@@ -147,7 +147,16 @@ export class JobQueue {
   ): Promise<string | null> {
     this.assertStarted(`send ${name}`)
     const parsed = payloads[name].parse(payload)
-    return this.boss.send(name, parsed as object, {
+    return this.sendParsed(name, parsed, options)
+  }
+
+  private sendParsed(
+    name: JobName,
+    data: object,
+    options: { singletonKey?: string; startAfterSeconds?: number; db?: Db },
+  ) {
+    return this.boss.send(name, data, {
+      db: options.db,
       priority: JOB_OPTIONS[name].priority ?? 0,
       ...(options.singletonKey ? { singletonKey: options.singletonKey } : {}),
       ...(options.startAfterSeconds ? { startAfter: options.startAfterSeconds } : {}),
@@ -156,6 +165,48 @@ export class JobQueue {
       retryBackoff: true,
       expireInSeconds: 60 * 60 * 6,
     })
+  }
+
+  /** Reserve the model and destination path across simultaneous web requests. */
+  async sendModelMove(
+    input: JobPayload<typeof JOB.modelMove> & { destinationPath: string },
+    checkIndexedPath: () => Promise<void>,
+  ) {
+    this.assertStarted('send a model move')
+    const move = payloads[JOB.modelMove].parse(input)
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const tx = await this.boss.getDb().beginTransaction!()
+    try {
+      // All submissions take the model lock first and then the path lock. Workers
+      // keep the reservation visible while handing an active move to a delayed job.
+      const key = `move:${move.modelId}`
+      for (const lock of [key, `move-path:${move.destinationLibraryId}:${move.destinationPath}`]) {
+        await tx.db.executeSql('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock])
+      }
+      const { rows } = await tx.db.executeSql(
+        `SELECT singleton_key FROM "${schema}".job
+         WHERE name = $1 AND state IN ('created', 'retry', 'active')
+           AND (singleton_key = $2 OR (data->>'destinationLibraryId' = $3 AND data->>'destinationPath' = $4))
+         LIMIT 1`,
+        [JOB.modelMove, key, move.destinationLibraryId, move.destinationPath],
+      )
+      let result: 'queued' | 'model_busy' | 'path_busy'
+      if (rows.length) {
+        result = rows[0].singleton_key === key ? 'model_busy' : 'path_busy'
+      } else {
+        // A prior move can finish between the original selection and admission.
+        // Check its committed model row after looking for its outstanding job.
+        await checkIndexedPath()
+        const job = await this.sendParsed(JOB.modelMove, move, { singletonKey: key, db: tx.db })
+        result = job ? 'queued' : 'model_busy'
+      }
+      await tx.commit()
+      return result
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
   }
 
   /** Batched insert. A 50k-file library sends ~100 statements, not 50k. */

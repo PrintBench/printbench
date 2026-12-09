@@ -81,6 +81,7 @@ export function SelectableModels({
           action,
         )
         if (!result.failures) {
+          if (action.kind === 'collection') setCollectionId('')
           setMessage(result.error)
           return
         }

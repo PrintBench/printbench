@@ -5,7 +5,7 @@ import {
   createStorageAdapter,
   resolveLibraryLocation,
   moveModelToLibrary,
-  withLibraryScanLocks,
+  tryWithLibraryScanLocks,
 } from '@pb/core'
 import type { JobPayload } from '@pb/jobs'
 import { JOB, getQueue } from '@pb/jobs'
@@ -52,9 +52,24 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
     return
   }
 
-  await withLibraryScanLocks(db, [found.libraryId, payload.destinationLibraryId], () =>
-    moveBetweenLibraries(payload, found.libraryId),
+  if (payload.sourceLibraryId && found.libraryId !== payload.sourceLibraryId) return
+
+  const attempt = await tryWithLibraryScanLocks(
+    db,
+    [found.libraryId, payload.destinationLibraryId],
+    () => moveBetweenLibraries(payload, found.libraryId),
   )
+  if (!attempt.acquired) {
+    // The current job is active. The stately queue permits one delayed successor per model.
+    await getQueue().send(
+      JOB.modelMove,
+      { ...payload, sourceLibraryId: found.libraryId },
+      {
+        singletonKey: `move:${payload.modelId}`,
+        startAfterSeconds: 30,
+      },
+    )
+  }
 }
 
 async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, sourceId: string) {

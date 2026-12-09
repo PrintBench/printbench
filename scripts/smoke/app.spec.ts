@@ -1,5 +1,5 @@
 // @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 USER-003
-// @bug 609569b b16b8da
+// @bug 609569b b16b8da 9224bfd
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb, schema } from '@pb/db'
-import { createCollection } from '@pb/core'
+import { createCollection, withLibraryScanLocks } from '@pb/core'
 import { createThrowawayAccount } from '../lib/throwaway-account'
 
 // An ordinary tetrahedron, small enough to keep the smoke suite fast while
@@ -261,8 +261,32 @@ test('organise selected models together and keep their files when removing them'
     await check('Bulk Tower').check()
     await button('Move').click()
     await page.getByLabel('Destination library').selectOption(target)
-    await button('Move 2 models').click()
-    await expect(page.getByText('Move queued for 2 models.', { exact: false })).toBeVisible()
+    // A preceding move has started a scan. The next selection must still enter the queue.
+    await withLibraryScanLocks(db, [target], async () => {
+      const [scan] = await db
+        .insert(schema.scanRuns)
+        .values({
+          libraryId: target,
+          mode: 'fast',
+          status: 'running',
+        })
+        .returning({ id: schema.scanRuns.id })
+      try {
+        await button('Move 2 models').click()
+        await expect(page.getByText('Move queued for 2 models.', { exact: false })).toBeVisible()
+        // Both jobs should have yielded their slot while the scan still owns the destination.
+        await expect
+          .poll(async () => {
+            const delayed = await db.execute(sql`
+            SELECT 1 FROM pgboss.job WHERE name = 'model.move' AND state = 'created'
+              AND data->>'destinationLibraryId' = ${target} AND start_after > now()`)
+            return delayed.rows.length
+          })
+          .toBe(2)
+      } finally {
+        await db.execute(sql`UPDATE scan_runs SET status = 'succeeded' WHERE id = ${scan!.id}`)
+      }
+    })
     await expect
       .poll(
         async () => {
@@ -287,6 +311,13 @@ test('organise selected models together and keep their files when removing them'
       sql`SELECT model_id FROM collection_models WHERE collection_id = ${collection.id}`,
     )
     expect(members.rows).toHaveLength(0)
+
+    await button('Collections').click()
+    await page.getByLabel('Collection', { exact: true }).selectOption(collection.id)
+    await db.execute(sql`DELETE FROM collections WHERE id = ${collection.id}`)
+    await button('Add to collection').click()
+    await expect(page.getByText('That collection no longer exists.', { exact: true })).toBeVisible()
+    await expect(check('Bulk Tower')).toBeChecked()
 
     await button('Remove').click()
     await button('Cancel').click()
