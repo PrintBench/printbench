@@ -32,7 +32,7 @@ does not publish anything. Prepare and finish one release at a time.
 5. With a migrated development/test database, run `npm run check`. Run relevant
    verification scripts and `npm run build` for changes affecting builds.
 6. Run `npm run release:check -- v<version>`. This validates the version and notes,
-   checks the bundled filament catalogue, and prints the intended image tags
+   checks the bundled filament catalogue, and prints the primary GHCR tags
    without publishing. On a fork, set `GITHUB_REPOSITORY=owner/repository` to
    inspect that image name.
 7. Commit the version, lockfile and notes together, land them on `main`, and wait
@@ -57,15 +57,26 @@ The tag must name the prepared commit. Do not move or reuse a published tag.
    unit and integration tests, the web build, browser/worker smoke tests (including authentication checks)
    and the Docker build. Preparation and verification have read-only repository
    permissions.
-3. **Publish:** only after both succeed, build and push `amd64` and `arm64`
-   application and nginx images, attest their digests, then create a GitHub
-   release with the authored Markdown and a `compose.yaml` asset pinned to the
-   release's image tags. While signed in to GHCR, the workflow checks that each
-   image manifest contains both Linux architectures before publishing the asset.
+3. **Publish** the application and nginx images to GHCR and Docker Hub. Each
+   image is built once for Linux `amd64` and `arm64`, with BuildKit provenance
+   and SBOM attestations. The workflow also signs provenance for the primary
+   GHCR images. Before creating the GitHub release, it checks that every tag in
+   both registries resolves to the expected build digest and that each image
+   includes both architectures. The release's `compose.yaml` pins the GHCR images
+   to the exact version.
+4. **Sync both Docker Hub listings** after a stable release. Each listing uses
+   the tagged README. The app's short description comes from the GitHub repository
+   description, and the nginx listing uses the proxy image's description.
 
-Keep the official GHCR packages `printbench` and `printbench-nginx` public so
-users can pull the quick-start images anonymously. The release workflow uses
-the repository's GitHub Actions token to publish the images.
+Keep both images public in both registries for anonymous pulls. GHCR uses the
+repository's GitHub Actions token. Docker Hub uses the Actions secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` for both the push and listing sync.
+The Docker Hub repositories default to `<username>/printbench` and
+`<username>/printbench-nginx`. For an organization, set the Actions variable
+`DOCKERHUB_NAMESPACE` to the organization name. The listing action requires a
+personal access token with read, write and delete permissions and repository
+admin access for organization repositories. See the
+[listing action's inputs](https://github.com/peter-evans/dockerhub-description#action-inputs).
 
 | Release                  | Container tags                | GitHub release           |
 | ------------------------ | ----------------------------- | ------------------------ |
@@ -118,14 +129,18 @@ oci://ghcr.io/printbench/printbench:<version> --repo PrintBench/printbench` and
   published by that run. For a transient failure, rerun failed jobs. If source,
   version or notes need changing, commit a fix and use a fresh version/tag;
   rerunning a workflow uses the original tagged commit.
-- **Image push or attestation failed:** publication can be partial. Inspect GHCR
-  and the logs before retrying. Rerun failed jobs for the same commit only before
-  a newer stable release ships, because a retry can overwrite rolling tags and
-  rebuild the pinned image with a different digest.
+- **Image push, attestation or manifest verification failed:** publication can
+  be partial. Inspect both registries and the logs before retrying. Rerun failed
+  jobs for the same commit only before a newer stable release ships, because a
+  retry can overwrite rolling tags and rebuild the pinned image with a different
+  digest.
 - **GitHub release creation failed after attestation succeeded:** the images are
   already published. If the release is absent, rerun the failed job from the same
   tag before publishing any newer stable release. If the release exists, check
   that its notes and pinned `compose.yaml` asset match the tag.
+- **Docker Hub listing sync failed:** the images and GitHub release are already
+  published. After correcting the listing credentials or permissions, rerun only
+  the failed listing jobs while this is still the current stable release.
 - **A completed release is faulty:** publish a new fixed version. Do not move the
   original tag or rerun an older completed release. Migrations are forward-only;
   operator rollback requires the appropriate database backup.
