@@ -26,21 +26,41 @@ export async function withLibraryScanLock<T>(
   work: (lease: LibraryScanLock) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
-  for (;;) {
-    signal?.throwIfAborted()
-    const result = await db.transaction(async (transaction) => {
-      const locked = await transaction.execute<{ acquired: boolean }>(sql`
-        SELECT pg_try_advisory_xact_lock(hashtextextended(${'printbench:library-scan:' + libraryId}, 0)) AS acquired
-      `)
-      if (!locked.rows[0]?.acquired) return { acquired: false as const }
-      signal?.throwIfAborted()
+  return withLibraryScanLocks(
+    db,
+    [libraryId],
+    async () => {
       const lease = Object.freeze({ libraryId })
       leases.set(lease, db)
       try {
-        return { acquired: true as const, value: await work(lease) }
+        return await work(lease)
       } finally {
         leases.delete(lease)
       }
+    },
+    signal,
+  )
+}
+
+/** Hold both ends of a move so a scan queued by the preceding move cannot index half its files. */
+export async function withLibraryScanLocks<T>(
+  db: Database,
+  libraryIds: string[],
+  work: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const ids = [...new Set(libraryIds)].sort()
+  for (;;) {
+    signal?.throwIfAborted()
+    const result = await db.transaction(async (transaction) => {
+      for (const libraryId of ids) {
+        const locked = await transaction.execute<{ acquired: boolean }>(sql`
+          SELECT pg_try_advisory_xact_lock(hashtextextended(${'printbench:library-scan:' + libraryId}, 0)) AS acquired
+        `)
+        if (!locked.rows[0]?.acquired) return { acquired: false as const }
+      }
+      signal?.throwIfAborted()
+      return { acquired: true as const, value: await work() }
     })
     if (result.acquired) return result.value
     await delay(50, undefined, { signal })

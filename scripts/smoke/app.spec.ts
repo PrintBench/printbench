@@ -1,4 +1,4 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 UPLOAD-001 USER-003
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 USER-003
 // @bug 609569b b16b8da
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
@@ -6,7 +6,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
-import { createDb } from '@pb/db'
+import { createDb, schema } from '@pb/db'
+import { createCollection } from '@pb/core'
 import { createThrowawayAccount } from '../lib/throwaway-account'
 
 // An ordinary tetrahedron, small enough to keep the smoke suite fast while
@@ -173,6 +174,147 @@ test('browser scan, upload, thumbnail delivery and revoked permissions', async (
   } finally {
     try {
       await db.execute(sql`DELETE FROM libraries WHERE id IN (${scanId}, ${uploadId})`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+test('organise selected models together and keep their files when removing them', async ({
+  page,
+}) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const email = `bulk-${run}@example.test`
+  const password = `throwaway-${randomUUID()}`
+  const source = randomUUID()
+  const target = randomUUID()
+  const sourcePath = path.join(process.env.SMOKE_ROOT!, source)
+  const targetPath = path.join(process.env.SMOKE_ROOT!, target)
+  const names = ['Bulk Dragon', 'Bulk Tower', 'Keep Castle']
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const check = (name: string) =>
+    page.getByRole('checkbox', { name: `Select ${name}`, exact: true })
+
+  try {
+    await createThrowawayAccount(db, { name: 'Bulk organiser', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'member' WHERE email = ${email}`)
+    await mkdir(targetPath, { recursive: true })
+    await db.insert(schema.libraries).values([
+      { id: source, name: 'Bulk source', kind: 'managed', backend: 'local', path: sourcePath },
+      { id: target, name: 'Bulk destination', kind: 'managed', backend: 'local', path: targetPath },
+    ])
+    for (const name of names) {
+      await mkdir(path.join(sourcePath, name), { recursive: true })
+      await writeFile(path.join(sourcePath, name, 'mesh.stl'), mesh)
+      const [model] = await db
+        .insert(schema.models)
+        .values({
+          libraryId: source,
+          path: name,
+          name,
+          slug: name.toLowerCase().replace(' ', '-'),
+          publicId: randomUUID(),
+        })
+        .returning({ id: schema.models.id })
+      await db.insert(schema.modelFiles).values({
+        modelId: model!.id,
+        filename: 'mesh.stl',
+        extension: 'stl',
+        category: 'model',
+        size: mesh.length,
+      })
+    }
+    const collection = await createCollection(db, { name: `Bulk collection ${run}` })
+
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await button('Sign in').click()
+    await expect(page).toHaveURL('http://localhost:3000/')
+
+    await page.goto('/models')
+    await check('Bulk Dragon').check()
+    await button('Love').click()
+    await expect(page.getByText('Saved 1 model to Liked.')).toBeVisible()
+    await check('Bulk Tower').check()
+    await button('Love').click()
+    await expect(page.getByText('Saved 2 models to Liked.')).toBeVisible()
+    await page.goto('/lists')
+    await expect(page.getByRole('heading', { name: /^Bulk (Dragon|Tower)$/ })).toHaveCount(2)
+    await expect(page.getByRole('heading', { name: 'Keep Castle' })).toHaveCount(0)
+
+    await page.goto('/models')
+    await page.getByRole('checkbox', { name: 'Select all models on this page' }).check()
+    await check('Keep Castle').uncheck()
+    await button('Collections').click()
+    await page.getByLabel('Collection', { exact: true }).selectOption(collection.id)
+    await button('Add to collection').click()
+    await expect(page.getByText('Added 2 models to the collection.')).toBeVisible()
+    await page.goto(`/collections/${collection.slug}`)
+    await expect(page.getByRole('heading', { name: /^Bulk (Dragon|Tower)$/ })).toHaveCount(2)
+    await expect(page.getByRole('heading', { name: 'Keep Castle' })).toHaveCount(0)
+
+    await page.goto('/models')
+    await check('Bulk Dragon').check()
+    await check('Bulk Tower').check()
+    await button('Move').click()
+    await page.getByLabel('Destination library').selectOption(target)
+    await button('Move 2 models').click()
+    await expect(page.getByText('Move queued for 2 models.', { exact: false })).toBeVisible()
+    await expect
+      .poll(
+        async () => {
+          const result = await db.execute<{ name: string }>(sql`
+        SELECT m.name FROM models m JOIN collection_models cm ON cm.model_id = m.id
+        WHERE cm.collection_id = ${collection.id} AND m.library_id = ${target}
+        ORDER BY m.name`)
+          return result.rows.map((model) => model.name)
+        },
+        { timeout: 60000 },
+      )
+      .toEqual(['Bulk Dragon', 'Bulk Tower'])
+
+    await page.reload()
+    await check('Bulk Dragon').check()
+    await check('Bulk Tower').check()
+    await button('Collections').click()
+    await page.getByLabel('Collection', { exact: true }).selectOption(collection.id)
+    await button('Remove from it').click()
+    await expect(page.getByText('Removed 2 models from the collection.')).toBeVisible()
+    const members = await db.execute(
+      sql`SELECT model_id FROM collection_models WHERE collection_id = ${collection.id}`,
+    )
+    expect(members.rows).toHaveLength(0)
+
+    await button('Remove').click()
+    await button('Cancel').click()
+    await expect(check('Bulk Dragon')).toBeChecked()
+    await button('Remove').click()
+    await button('Remove 2 models').click()
+    await expect(check('Bulk Dragon')).toHaveCount(0)
+    await expect(check('Bulk Tower')).toHaveCount(0)
+    await expect(check('Keep Castle')).toBeVisible()
+    for (const name of ['Bulk Dragon', 'Bulk Tower']) {
+      expect(await readFile(path.join(targetPath, name, 'mesh.stl'))).toEqual(mesh)
+    }
+
+    await check('Keep Castle').check()
+    await button('Remove').click()
+    await db.execute(sql`UPDATE "user" SET role = 'viewer' WHERE email = ${email}`)
+    await button('Remove 1 model').click()
+    await expect(page.getByText('Not permitted.', { exact: true })).toBeVisible()
+    await page.reload()
+    await check('Keep Castle').check()
+    await expect(button('Love')).toBeEnabled()
+    await expect(button('Move')).toHaveCount(0)
+    await expect(button('Collections')).toHaveCount(0)
+    await expect(button('Remove')).toHaveCount(0)
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM libraries WHERE id IN (${source}, ${target})`)
+      await db.execute(sql`DELETE FROM collections WHERE name = ${`Bulk collection ${run}`}`)
       await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
     } finally {
       await pool.end()

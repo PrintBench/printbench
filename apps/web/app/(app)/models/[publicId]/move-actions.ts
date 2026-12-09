@@ -1,6 +1,6 @@
 'use server'
 
-import { and, eq, isNull, or } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import {
   MoveError,
@@ -8,6 +8,7 @@ import {
   assertCan,
   assertMoveAllowed,
   createStorageAdapter,
+  listUploadTargets,
   resolveLibraryLocation,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
@@ -68,28 +69,7 @@ export async function listMoveTargets(publicId: string): Promise<MoveTarget[]> {
   if (!found) return []
 
   const db = getDb()
-  const rows = await db
-    .select({
-      id: schema.libraries.id,
-      name: schema.libraries.name,
-      backend: schema.libraries.backend,
-      path: schema.libraries.path,
-      s3ConnectionId: schema.libraries.s3ConnectionId,
-    })
-    .from(schema.libraries)
-    .where(
-      and(
-        or(eq(schema.libraries.kind, 'managed'), eq(schema.libraries.allowWrites, true)),
-        // A library being removed takes nothing new.
-        isNull(schema.libraries.removalMode),
-      ),
-    )
-
-  const candidates = rows.filter(
-    (row) =>
-      row.id !== found.model.libraryId &&
-      (row.backend === 's3' ? Boolean(row.s3ConnectionId) : Boolean(row.path)),
-  )
+  const candidates = (await listUploadTargets(db)).filter((row) => row.id !== found.model.libraryId)
 
   if (candidates.length === 0) return []
 
@@ -145,6 +125,11 @@ export async function moveToLibrary(
     const destinationRow = destinationRows[0]
     if (!destinationRow) return { ok: false, error: 'That library no longer exists.' }
 
+    if (found.model.isPackage) return { ok: false, error: 'Packages cannot be moved.' }
+    if (found.library.removalMode || destinationRow.removalMode) {
+      return { ok: false, error: 'One of those libraries is being removed.' }
+    }
+
     await assertMoveAllowed(
       db,
       createStorageAdapter(await resolveLibraryLocation(getDb(), found.library)),
@@ -155,7 +140,7 @@ export async function moveToLibrary(
 
     // The web process only sends jobs; start its queue before the first move.
     const queue = await getStartedQueue()
-    await queue.send(
+    const jobId = await queue.send(
       JOB.modelMove,
       {
         modelId: found.model.id,
@@ -164,6 +149,7 @@ export async function moveToLibrary(
       },
       { singletonKey: `move:${found.model.id}` },
     )
+    if (!jobId) return { ok: false, error: 'A move is already queued for this model.' }
     await audit(
       user,
       'model.moved',

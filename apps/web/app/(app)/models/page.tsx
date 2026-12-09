@@ -1,16 +1,17 @@
 import Link from 'next/link'
 import { Boxes, ChevronLeft, ChevronRight, HardDrive } from 'lucide-react'
-import { getDb } from '@pb/db'
-import { listModelPage } from '@pb/core'
+import { getDb, schema } from '@pb/db'
+import { getSessionUser } from '@pb/auth'
+import { can, listModelPage, listUploadTargets } from '@pb/core'
 import { PageHeader } from '@/components/shell/page-header'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
-import { ModelCard, formatDimensions } from '@/components/model/model-card'
+import { formatDimensions } from '@/components/model/model-card'
+import { SelectableModels } from './selectable-models'
+import { MODELS_PER_PAGE } from './pagination'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Models' }
-
-const PAGE_SIZE = 48
 
 /** Keyset-paginated by (name, id); see listModelPage for why. */
 export default async function ModelsPage({
@@ -24,10 +25,13 @@ export default async function ModelsPage({
   const afterName = params.after
   const afterId = params.afterId
 
-  const { rows, hasMore, total } = await listModelPage(db, {
-    after: afterName && afterId ? { name: afterName, id: afterId } : undefined,
-    limit: PAGE_SIZE,
-  })
+  const [user, { rows, hasMore, total }] = await Promise.all([
+    getSessionUser(),
+    listModelPage(db, {
+      after: afterName && afterId ? { name: afterName, id: afterId } : undefined,
+      limit: MODELS_PER_PAGE,
+    }),
+  ])
   const last = rows[rows.length - 1]
 
   if (total === 0) {
@@ -47,6 +51,22 @@ export default async function ModelsPage({
       </>
     )
   }
+
+  const permissions = {
+    move: can(user, 'model:edit'),
+    collection: can(user, 'collection:edit'),
+    remove: can(user, 'model:delete'),
+    love: can(user, 'like:toggle'),
+  }
+  const [libraries, collections] = await Promise.all([
+    permissions.move ? listUploadTargets(db) : [],
+    permissions.collection
+      ? db
+          .select({ id: schema.collections.id, name: schema.collections.name })
+          .from(schema.collections)
+          .orderBy(schema.collections.name)
+      : [],
+  ])
 
   return (
     <>
@@ -68,29 +88,31 @@ export default async function ModelsPage({
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {rows.map((row) => (
-              <ModelCard
-                key={row.id}
-                publicId={row.public_id}
-                name={row.name}
-                path={row.path}
-                fileCount={row.file_count}
-                totalSize={Number(row.total_size)}
-                libraryName={row.library_name}
-                previewExtension={row.preview_extension}
-                isPackage={row.is_package}
-                previewImageFileId={row.preview_image_file_id}
-                thumbFileId={row.thumb_file_id}
-                thumbKey={row.thumb_key}
-                dimensions={formatDimensions(
-                  Number(row.bbox_x ?? 0),
-                  Number(row.bbox_y ?? 0),
-                  Number(row.bbox_z ?? 0),
-                )}
-              />
-            ))}
-          </div>
+          <SelectableModels
+            key={afterId ?? 'first'}
+            permissions={permissions}
+            libraries={libraries}
+            collections={collections}
+            models={rows.map((row) => ({
+              publicId: row.public_id,
+              name: row.name,
+              path: row.path,
+              libraryId: row.library_id,
+              libraryName: row.library_name,
+              fileCount: row.file_count,
+              totalSize: Number(row.total_size),
+              previewExtension: row.preview_extension,
+              isPackage: row.is_package,
+              previewImageFileId: row.preview_image_file_id,
+              thumbFileId: row.thumb_file_id,
+              thumbKey: row.thumb_key,
+              dimensions: formatDimensions(
+                Number(row.bbox_x),
+                Number(row.bbox_y),
+                Number(row.bbox_z),
+              ),
+            }))}
+          />
 
           <nav className="mt-8 flex items-center justify-between" aria-label="Pagination">
             <Button asChild variant="secondary" size="sm" disabled={!afterName}>

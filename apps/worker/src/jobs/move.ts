@@ -5,6 +5,7 @@ import {
   createStorageAdapter,
   resolveLibraryLocation,
   moveModelToLibrary,
+  withLibraryScanLocks,
 } from '@pb/core'
 import type { JobPayload } from '@pb/jobs'
 import { JOB, getQueue } from '@pb/jobs'
@@ -51,12 +52,19 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
     return
   }
 
+  await withLibraryScanLocks(db, [found.libraryId, payload.destinationLibraryId], () =>
+    moveBetweenLibraries(payload, found.libraryId),
+  )
+}
+
+async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, sourceId: string) {
+  const db = getDb()
   const libraries = await db
     .select()
     .from(schema.libraries)
-    .where(inArray(schema.libraries.id, [found.libraryId, payload.destinationLibraryId]))
+    .where(inArray(schema.libraries.id, [sourceId, payload.destinationLibraryId]))
 
-  const sourceRow = libraries.find((row) => row.id === found.libraryId)
+  const sourceRow = libraries.find((row) => row.id === sourceId)
   const destinationRow = libraries.find((row) => row.id === payload.destinationLibraryId)
 
   if (!sourceRow || !destinationRow) {
@@ -72,8 +80,8 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
     return
   }
 
-  const source = createStorageAdapter(await resolveLibraryLocation(getDb(), sourceRow))
-  const destination = createStorageAdapter(await resolveLibraryLocation(getDb(), destinationRow))
+  const source = createStorageAdapter(await resolveLibraryLocation(db, sourceRow))
+  const destination = createStorageAdapter(await resolveLibraryLocation(db, destinationRow))
 
   const started = Date.now()
 
