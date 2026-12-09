@@ -36,6 +36,12 @@ export interface MoveModelOptions {
   destinationPath?: string
   /** Path reserved when a queued move keeps the model’s original path. */
   indexedPath?: string
+  /**
+   * Users cannot move a package on its own, but removing a library moves every
+   * model in it, and a package owns real files (instructions, archives, previews)
+   * that must go with the rest.
+   */
+  allowPackage?: boolean
 }
 
 export interface MoveModelResult {
@@ -258,7 +264,7 @@ export function moveDestinationPath(
   model: Pick<ModelRow, 'libraryId' | 'path' | 'isPackage'>,
   options: MoveModelOptions = {},
 ): string {
-  if (model.isPackage) throw new MoveError('Packages cannot be moved.')
+  if (model.isPackage && !options.allowPackage) throw new MoveError('Packages cannot be moved.')
   if (model.libraryId !== source.id) {
     // A caller that built the adapter from the wrong library would otherwise
     // read files from one place and record the move against another.
