@@ -499,6 +499,48 @@
         }
       }
     },
+    "/": {
+      "get": {
+        "operationId": "getApiIndex",
+        "summary": "Where to start",
+        "description": "Needs no token, so a client, or a person who opened `/api/v1` in a browser, can tell a PrintBench server is there and find the rest. Holds no data from the instance.",
+        "tags": ["System"],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "product": { "type": "string", "const": "PrintBench" },
+                    "apiVersion": { "type": "string", "const": "1" },
+                    "version": { "type": "string" },
+                    "links": {
+                      "type": "object",
+                      "properties": {
+                        "openapi": { "type": "string" },
+                        "me": { "type": "string" },
+                        "docs": { "type": "string", "format": "uri" }
+                      },
+                      "required": ["openapi", "me", "docs"]
+                    }
+                  },
+                  "required": ["product", "apiVersion", "version", "links"]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
     "/libraries": {
       "get": {
         "operationId": "listLibraries",

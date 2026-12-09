@@ -100,3 +100,29 @@ export const getOpenApiDocument = defineContract({
   access: 'public',
   response: z.looseObject({ openapi: z.string() }),
 })
+
+export const getApiIndex = defineContract({
+  id: 'getApiIndex',
+  method: 'GET',
+  path: '/',
+  tag: 'System',
+  summary: 'Where to start',
+  description:
+    'Needs no token, so a client, or a person who opened `/api/v1` in a browser, can tell a ' +
+    'PrintBench server is there and find the rest. Holds no data from the instance.',
+  access: 'public',
+  response: z.object({
+    product: z.literal('PrintBench'),
+    apiVersion: z.literal('1'),
+    /** The PrintBench release, or "unknown" in development. */
+    version: z.string(),
+    links: z.object({
+      /** This API, described in full. */
+      openapi: z.string(),
+      /** Who a token belongs to: the first call to make with one. */
+      me: z.string(),
+      /** The API guide. */
+      docs: z.url(),
+    }),
+  }),
+})
