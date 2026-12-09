@@ -214,6 +214,28 @@ export class JobQueue {
     }
   }
 
+  /**
+   * Which of these libraries a model move still waiting to run involves.
+   *
+   * A finished move scans both libraries for bookkeeping, but a scan holds the
+   * library's lock, so scanning mid-batch makes the next move wait and retry.
+   * The worker scans only libraries no queued move still needs.
+   */
+  async librariesWithQueuedMoves(libraryIds: string[]): Promise<Set<string>> {
+    this.assertStarted('look up queued model moves')
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const { rows } = await this.boss.getDb().executeSql(
+      `SELECT library.id FROM unnest($2::text[]) AS library(id)
+       WHERE EXISTS (
+         SELECT 1 FROM "${schema}".job
+         WHERE name = $1 AND state IN ('created', 'retry')
+           AND library.id IN (data->>'sourceLibraryId', data->>'destinationLibraryId'))`,
+      [JOB.modelMove, libraryIds],
+    )
+    return new Set(rows.map((row: { id: string }) => row.id))
+  }
+
   /** Batched insert. A 50k-file library sends ~100 statements, not 50k. */
   async sendMany<N extends JobName>(name: N, items: JobPayload<N>[]): Promise<void> {
     this.assertStarted(`send ${name}`)

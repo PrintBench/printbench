@@ -136,6 +136,21 @@ describe('JobQueue', { tags: ['integration'] }, () => {
     )
   })
 
+  it('names the libraries a queued move still needs, so a batch is scanned once', async () => {
+    const [source, destination, untouched] = [randomUUID(), randomUUID(), randomUUID()]
+    const move = {
+      modelId: randomUUID(),
+      sourceLibraryId: source,
+      destinationLibraryId: destination,
+      destinationPath: 'Bulk/Tower',
+    }
+    expect(await queue.librariesWithQueuedMoves([source, destination])).toEqual(new Set())
+    expect(await queue.sendModelMove(move, async () => {})).toBe('queued')
+    expect(await queue.librariesWithQueuedMoves([source, destination, untouched])).toEqual(
+      new Set([source, destination]),
+    )
+  })
+
   it('inserts a batch in one round trip', async () => {
     const items = Array.from({ length: 120 }, (_, i) => ({
       fileId: `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`,

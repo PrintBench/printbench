@@ -28,7 +28,25 @@ import { JOB, getQueue } from '@pb/jobs'
  * routine.
  */
 export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>) {
+  const attempt = await attemptMove(payload)
+  if (attempt === 'waiting') return
+  /*
+   * Every job that is done with its libraries, whether it moved or declined,
+   * because an earlier move in the same batch may have left the scans to it.
+   */
+  await scanSettledLibraries(attempt.libraryIds)
+  return attempt.output
+}
+
+type MoveAttempt =
+  'waiting' | { output: { refusal: string } | undefined; libraryIds: (string | undefined)[] }
+
+async function attemptMove(payload: JobPayload<typeof JOB.modelMove>): Promise<MoveAttempt> {
   const db = getDb()
+  const settled = (output?: { refusal: string }, sourceId = payload.sourceLibraryId) => ({
+    output,
+    libraryIds: [sourceId, payload.destinationLibraryId],
+  })
 
   const model = await db
     .select({ id: schema.models.id, libraryId: schema.models.libraryId })
@@ -40,7 +58,7 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
   if (!found) {
     // Deleted between enqueue and execution. Retrying will not bring it back.
     console.warn(`[move] model ${payload.modelId} no longer exists, skipping`)
-    return { refusal: 'That model no longer exists.' }
+    return settled({ refusal: 'That model no longer exists.' })
   }
 
   if (found.libraryId === payload.destinationLibraryId) {
@@ -50,28 +68,59 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
      * alarm about a move that worked.
      */
     console.log(`[move] model ${payload.modelId} is already in the destination, nothing to do`)
-    return
+    return settled()
   }
 
   if (payload.sourceLibraryId && found.libraryId !== payload.sourceLibraryId)
-    return { refusal: 'The model is no longer in the original library.' }
+    return settled({ refusal: 'The model is no longer in the original library.' })
 
   const attempt = await tryWithLibraryScanLocks(
     db,
     [found.libraryId, payload.destinationLibraryId],
     () => moveBetweenLibraries(payload, found.libraryId),
   )
-  if (attempt.acquired) return attempt.value
+  if (attempt.acquired) return settled(attempt.value, found.libraryId)
 
   const waitingSince = payload.waitingSince ?? Date.now()
   if (Date.now() - waitingSince >= 2 * 60 * 60 * 1000)
-    return { refusal: 'The libraries stayed busy for two hours. Try again once they are free.' }
+    return settled(
+      { refusal: 'The libraries stayed busy for two hours. Try again once they are free.' },
+      found.libraryId,
+    )
   // The active job keeps its reservation until its delayed successor exists.
   await getQueue().send(
     JOB.modelMove,
     { ...payload, sourceLibraryId: found.libraryId, waitingSince },
     { singletonKey: `move:${payload.modelId}`, startAfterSeconds: 30 },
   )
+  return 'waiting'
+}
+
+/*
+ * Both libraries, fast mode.
+ *
+ * The model itself needs neither — its row and file rows are already correct,
+ * which is the whole point of moving rather than re-uploading. The scans are for
+ * the two libraries' own bookkeeping: the source has directory fingerprints for a
+ * folder that is gone, and the destination has none for the folder that arrived,
+ * so without this the next fast scan of either can skip past what changed.
+ *
+ * Not while another queued move still involves a library, though: the scan would
+ * hold that library's lock and make the move wait 30 seconds to retry, once per
+ * model in a bulk move. The last move to finish with a library scans it.
+ */
+async function scanSettledLibraries(candidates: (string | undefined)[]) {
+  const libraryIds = [...new Set(candidates.filter((id): id is string => Boolean(id)))]
+  const queue = getQueue()
+  const stillNeeded = await queue.librariesWithQueuedMoves(libraryIds)
+  for (const libraryId of libraryIds) {
+    if (stillNeeded.has(libraryId)) continue
+    await queue.send(
+      JOB.libraryScan,
+      { libraryId, mode: 'fast', force: false },
+      { singletonKey: `scan:${libraryId}` },
+    )
+  }
 }
 
 async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, sourceId: string) {
@@ -122,22 +171,4 @@ async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, s
       (result.sourceFolderKept ? ', source folder kept (other files in it)' : '') +
       (result.filesSkipped > 0 ? `, ${result.filesSkipped} already missing` : ''),
   )
-
-  /*
-   * Both libraries, fast mode.
-   *
-   * The model itself needs neither — its row and file rows are already
-   * correct, which is the whole point of moving rather than re-uploading. The
-   * scans are for the two libraries' own bookkeeping: the source has directory
-   * fingerprints for a folder that is gone, and the destination has none for
-   * the folder that arrived, so without this the next fast scan of either can
-   * skip past what changed.
-   */
-  for (const libraryId of [sourceRow.id, destinationRow.id]) {
-    await getQueue().send(
-      JOB.libraryScan,
-      { libraryId, mode: 'fast', force: false },
-      { singletonKey: `scan:${libraryId}` },
-    )
-  }
 }
