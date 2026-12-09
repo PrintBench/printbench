@@ -15,6 +15,8 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
+  APP_DESCRIPTION: ${{ github.event.repository.description || 'Self-hosted library for managing and finding your 3D print files.' }}
+  NGINX_DESCRIPTION: Nginx reverse proxy for the PrintBench 3D printing workspace.
 
 jobs:
   prepare:
@@ -108,6 +110,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Add Docker Hub mirrors to the release tags
+        id: mirrors
+        env:
+          HUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}
+          APP_TAGS: ${{ needs.prepare.outputs.tags }}
+          NGINX_TAGS: ${{ needs.prepare.outputs.nginx_tags }}
+        run: |
+          mirror_tags() {
+            local tag
+            while IFS= read -r tag; do
+              printf '%s\ndocker.io/%s/%s:%s\n' "$tag" "$HUB_NAMESPACE" "$2" "${tag##*:}"
+            done <<< "$1"
+          }
+          {
+            echo 'tags<<TAGS'
+            mirror_tags "$APP_TAGS" printbench
+            echo 'TAGS'
+            echo 'nginx_tags<<TAGS'
+            mirror_tags "$NGINX_TAGS" printbench-nginx
+            echo 'TAGS'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         id: push
         uses: docker/build-push-action@v7
@@ -122,10 +152,12 @@ jobs:
           platforms: linux/amd64,linux/arm64
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          tags: ${{ needs.prepare.outputs.tags }}
+          tags: ${{ steps.mirrors.outputs.tags }}
+          provenance: mode=max
+          sbom: true
           labels: |
             org.opencontainers.image.title=PrintBench
-            org.opencontainers.image.description=Self-hosted web app for managing and finding your 3D print files (STL, 3MF, OBJ, PLY)
+            org.opencontainers.image.description=${{ env.APP_DESCRIPTION }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -148,8 +180,11 @@ jobs:
           file: docker/nginx.Dockerfile
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ needs.prepare.outputs.nginx_tags }}
+          tags: ${{ steps.mirrors.outputs.nginx_tags }}
+          provenance: mode=max
+          sbom: true
           labels: |
+            org.opencontainers.image.description=${{ env.NGINX_DESCRIPTION }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -178,17 +213,30 @@ jobs:
 
       - name: Verify the published image manifests
         env:
-          VERSION: ${{ needs.prepare.outputs.version }}
-          APP_IMAGE: ${{ needs.prepare.outputs.image }}
-          NGINX_IMAGE: ${{ needs.prepare.outputs.nginx_image }}
+          APP_TAGS: ${{ steps.mirrors.outputs.tags }}
+          NGINX_TAGS: ${{ steps.mirrors.outputs.nginx_tags }}
+          APP_DIGEST: ${{ steps.push.outputs.digest }}
+          NGINX_DIGEST: ${{ steps.nginx.outputs.digest }}
         run: |
-          for image in "$APP_IMAGE" "$NGINX_IMAGE"; do
-            if ! docker buildx imagetools inspect --raw "$image:$VERSION" | jq -e \
-              '[.manifests[].platform | select(.os == "linux") | .architecture] | contains(["amd64", "arm64"])' > /dev/null; then
-              echo "::error::$image:$VERSION is missing a readable linux/amd64 or linux/arm64 manifest."
+          verify_tags() {
+            local tag checksum manifest="$RUNNER_TEMP/manifest.json"
+            while IFS= read -r tag; do
+              docker buildx imagetools inspect --raw "$tag" > "$manifest"
+              checksum=$(sha256sum < "$manifest")
+              if [[ "sha256:${checksum%% *}" != "$2" ]]; then
+                echo "::error::$tag does not match build digest $2."
+                exit 1
+              fi
+            done <<< "$1"
+            # Every tag above resolved to the same index.
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+              contains(["amd64", "arm64"])' "$manifest" > /dev/null || {
+              echo "::error::Missing linux/amd64 or linux/arm64 in $2."
               exit 1
-            fi
-          done
+            }
+          }
+          verify_tags "$APP_TAGS" "$APP_DIGEST"
+          verify_tags "$NGINX_TAGS" "$NGINX_DIGEST"
 
       - name: Create the GitHub Release
         env:
@@ -209,3 +257,35 @@ jobs:
             --notes-file "$RELEASE_NOTES" \
             --verify-tag \
             "${flags[@]}"
+
+  dockerhub-listing:
+    name: Sync Docker Hub listing for ${{ matrix.image }}
+    needs: [prepare, publish]
+    if: needs.prepare.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [printbench, printbench-nginx]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve repository-relative HTML links in the README
+        run: |
+          source_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          sed -E \
+            -e "s|(src=\")([.[:alnum:]_-][^:\"]*\")|\1$source_url/raw/$GITHUB_SHA/\2|g" \
+            -e "s|(href=\")([.[:alnum:]_-][^:\"]*\")|\1$source_url/blob/$GITHUB_SHA/\2|g" \
+            README.md > "$RUNNER_TEMP/README.md"
+          mv "$RUNNER_TEMP/README.md" README.md
+
+      - name: Update README and short description
+        uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77 # v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ vars.DOCKERHUB_NAMESPACE || secrets.DOCKERHUB_USERNAME }}/${{ matrix.image }}
+          enable-url-completion: true
+          short-description: ${{ matrix.image == 'printbench-nginx' && env.NGINX_DESCRIPTION || env.APP_DESCRIPTION }}
