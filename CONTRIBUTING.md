@@ -196,6 +196,11 @@ up in `apps/web`, the worker cannot enforce it.
   See [docs/testing.md](docs/testing.md).
 - Formatting is Prettier's problem, not yours or a reviewer's: `npm run format`.
 
+## Licensing of contributions
+
+PrintBench is licensed under the [AGPL-3.0](LICENSE). By opening a pull request you agree that your
+contribution is licensed under the same terms.
+
 ## Reporting bugs and security issues
 
 Use [SUPPORT.md](SUPPORT.md) to choose between a bug report, feature request
