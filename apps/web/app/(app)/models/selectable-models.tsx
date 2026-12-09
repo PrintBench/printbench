@@ -22,7 +22,7 @@ function successMessage(count: number, action: BulkOperation) {
   const models = countModels(count)
   switch (action.kind) {
     case 'move':
-      return `Move queued for ${models}.`
+      return `Move queued for ${models}. Follow progress in Background activity.`
     case 'remove':
       return `Removed ${models} from the library.`
     case 'collection':
@@ -94,6 +94,8 @@ export function SelectableModels({
             : summary,
         )
         setQueued(action.kind === 'move' && successes > 0)
+        if (action.kind === 'move' && successes > 0)
+          window.dispatchEvent(new Event('model-move-queued'))
         if (failures.length || action.kind === 'move' || action.kind === 'remove') {
           setIds(failures.map((failure) => failure.publicId))
         }

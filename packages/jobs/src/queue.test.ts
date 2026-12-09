@@ -116,9 +116,18 @@ describe('JobQueue', { tags: ['integration'] }, () => {
   it('admits one of two concurrent moves to a path and keeps the model reserved too', async () => {
     const destinationLibraryId = randomUUID()
     const first = { modelId: randomUUID(), destinationLibraryId, destinationPath: 'Dragons/Red' }
+    await expect(
+      queue.sendModelMove({ ...first, destinationPath: 'x'.repeat(1001) }, async () => {}),
+    ).rejects.toThrow()
     const second = { ...first, modelId: randomUUID() }
     const send = (move: typeof first) => queue.sendModelMove(move, async () => {})
-    const results = await Promise.all([send(first), send(second)])
+    const results = await Promise.all([
+      send(first),
+      queue.sendModelMove(
+        { modelId: second.modelId, destinationLibraryId, indexedPath: second.destinationPath },
+        async () => {},
+      ),
+    ])
     expect([...results].sort()).toEqual(['path_busy', 'queued'])
     const winner = results[0] === 'queued' ? first : second
     expect(await send({ ...winner, destinationPath: 'Elsewhere' })).toBe('model_busy')

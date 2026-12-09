@@ -50,12 +50,24 @@ describe('global activity endpoint', () => {
     const response = await get()
     expect(response.status).toBe(200)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
-    expect(mocks.readActivity).toHaveBeenCalledWith(undefined, expect.any(Object), operations, [])
+    expect(mocks.readActivity).toHaveBeenCalledWith(
+      undefined,
+      expect.any(Object),
+      operations,
+      [],
+      role === 'viewer' ? undefined : 'user',
+    )
   })
   it('passes valid tracked IDs and rejects invalid IDs before reading', async () => {
     const id = 'ac710000-0000-4000-8000-000000000001'
     expect((await get(`?id=${id}`)).status).toBe(200)
-    expect(mocks.readActivity).toHaveBeenLastCalledWith(undefined, expect.any(Object), false, [id])
+    expect(mocks.readActivity).toHaveBeenLastCalledWith(
+      undefined,
+      expect.any(Object),
+      false,
+      [id],
+      undefined,
+    )
     mocks.readActivity.mockClear()
     expect((await get('?id=invalid')).status).toBe(400)
     expect(

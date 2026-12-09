@@ -34,6 +34,8 @@ export interface MoveModelOptions {
    * structure came from the user in the first place.
    */
   destinationPath?: string
+  /** Path reserved when a queued move keeps the model’s original path. */
+  indexedPath?: string
 }
 
 export interface MoveModelResult {
@@ -56,7 +58,10 @@ export interface MoveModelResult {
 }
 
 export class MoveError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly publicMessage = message,
+  ) {
     super(message)
     this.name = 'MoveError'
   }
@@ -68,6 +73,7 @@ interface ModelRow {
   path: string
   name: string
   isFileModel: boolean
+  isPackage: boolean
 }
 
 /**
@@ -146,6 +152,9 @@ export async function moveModelToLibrary(
             ? ` ${stranded.length} file(s) could not be put back and are now in the ` +
               `destination library: ${stranded.join(', ')}.`
             : ' Nothing was moved.'),
+        stranded.length
+          ? 'The transfer failed. Some files could not be returned to the source library.'
+          : 'The transfer failed. Nothing was moved.',
       )
     }
   }
@@ -225,13 +234,31 @@ export async function assertMoveAllowed(
   return { model, destinationPath }
 }
 
+type MoveLibrary = Pick<
+  typeof schema.libraries.$inferSelect,
+  'backend' | 'path' | 's3ConnectionId' | 'removalMode'
+>
+
+/** Check a user-requested move before opening either storage adapter. */
+export function assertMoveLibraries(source: MoveLibrary, destination: MoveLibrary) {
+  if (source.removalMode || destination.removalMode)
+    throw new MoveError('One of those libraries is being removed.')
+  if (
+    [source, destination].some(
+      (library) => !(library.backend === 's3' ? library.s3ConnectionId : library.path),
+    )
+  )
+    throw new MoveError('One of those libraries has no storage configured.')
+}
+
 /** Bulk preflight uses indexed metadata. The worker checks storage under both library locks. */
 export function moveDestinationPath(
   source: Pick<StorageAdapter['library'], 'kind' | 'id' | 'allowWrites'>,
   destination: Pick<StorageAdapter['library'], 'kind' | 'id' | 'allowWrites'>,
-  model: Pick<ModelRow, 'libraryId' | 'path'>,
+  model: Pick<ModelRow, 'libraryId' | 'path' | 'isPackage'>,
   options: MoveModelOptions = {},
 ): string {
+  if (model.isPackage) throw new MoveError('Packages cannot be moved.')
   if (model.libraryId !== source.id) {
     // A caller that built the adapter from the wrong library would otherwise
     // read files from one place and record the move against another.
@@ -244,6 +271,8 @@ export function moveDestinationPath(
   assertWritable(source, 'moved out of')
   assertWritable(destination, 'moved into')
 
+  if (options.indexedPath !== undefined && options.indexedPath !== normalizePath(model.path))
+    throw new MoveError('The model’s path changed after the move was queued.')
   const destinationPath = normalizePath(options.destinationPath ?? model.path)
   if (!isSafeRelativePath(destinationPath)) {
     throw new MoveError('That destination path is not valid.')
@@ -260,6 +289,7 @@ async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
       path: schema.models.path,
       name: schema.models.name,
       isFileModel: schema.models.isFileModel,
+      isPackage: schema.models.isPackage,
     })
     .from(schema.models)
     .where(eq(schema.models.id, modelId))

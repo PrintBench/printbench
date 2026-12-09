@@ -1,11 +1,10 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useTransition } from 'react'
 import { Cloud, FolderInput, HardDrive, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { currentLibrary, listMoveTargets, moveToLibrary, type MoveTarget } from './move-actions'
+import { listMoveTargets, moveToLibrary, type MoveTarget } from './move-actions'
 
 /**
  * Moving a model to another library.
@@ -15,15 +14,7 @@ import { currentLibrary, listMoveTargets, moveToLibrary, type MoveTarget } from 
  * history and share link on the way. So the panel says what comes with it:
  * the reason to use this rather than the obvious workaround is exactly what a
  * user cannot see from the outside.
- *
- * The move itself runs in the worker, so this waits by asking where the model
- * is until the answer changes. A local move finishes almost at once; one
- * between backends copies every byte and genuinely takes a while.
  */
-/** Half-second polls first, covering a same-disk move that lands immediately. */
-const QUICK_POLLS = 10
-/** Then three-second ones, to a little over ten minutes in total. */
-const MAX_POLLS = 210
 
 export function MoveButton({
   publicId,
@@ -34,16 +25,13 @@ export function MoveButton({
   name: string
   libraryName: string
 }) {
-  const router = useRouter()
+  const [open, setOpen] = useState(false)
   const [targets, setTargets] = useState<MoveTarget[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [moving, setMoving] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => () => clearTimeout(timer.current ?? undefined), [])
 
   function load(open: boolean) {
+    setOpen(open)
     setError(null)
     if (!open) return
     // Fetched on open rather than with the page: most visits never touch this,
@@ -53,56 +41,20 @@ export function MoveButton({
 
   function move(target: MoveTarget) {
     setError(null)
-    setMoving(target.id)
 
     startTransition(async () => {
       const result = await moveToLibrary(publicId, target.id)
       if (!result.ok) {
         setError(result.error)
-        setMoving(null)
         return
       }
-      poll(target.id, 0)
+      setOpen(false)
+      window.dispatchEvent(new Event('model-move-queued'))
     })
   }
 
-  /*
-   * Asks where the model is until it is where it was sent.
-   *
-   * Polling rather than a progress stream because there is one thing worth
-   * knowing — whether it landed — and a job-progress channel for a single
-   * boolean would be a lot of machinery to maintain. Slows down after the
-   * first few seconds so a cross-backend move is not a request every half
-   * second for ten minutes, and gives up rather than spinning forever: the
-   * move continues in the worker either way, and a reload will show it.
-   *
-   * Counting attempts rather than watching the clock keeps this callable from
-   * a render path without reaching for `Date.now`.
-   */
-  function poll(destinationId: string, attempt: number) {
-    if (attempt >= MAX_POLLS) {
-      setMoving(null)
-      setError('This is taking a while. It is still running. Reload to see where it got to.')
-      return
-    }
-
-    timer.current = setTimeout(
-      () => {
-        void currentLibrary(publicId).then((libraryId) => {
-          if (libraryId === destinationId) {
-            setMoving(null)
-            router.refresh()
-            return
-          }
-          poll(destinationId, attempt + 1)
-        })
-      },
-      attempt < QUICK_POLLS ? 500 : 3000,
-    )
-  }
-
   return (
-    <Popover onOpenChange={load}>
+    <Popover open={open} onOpenChange={load}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="sm" title={`Move ${name} to another library`}>
           <FolderInput />
@@ -141,16 +93,10 @@ export function MoveButton({
                   variant="secondary"
                   size="sm"
                   className="w-full justify-start"
-                  disabled={pending || moving !== null || target.occupied}
+                  disabled={pending || target.occupied}
                   onClick={() => move(target)}
                 >
-                  {moving === target.id ? (
-                    <Loader2 className="animate-spin" />
-                  ) : target.backend === 's3' ? (
-                    <Cloud />
-                  ) : (
-                    <HardDrive />
-                  )}
+                  {target.backend === 's3' ? <Cloud /> : <HardDrive />}
                   <span className="truncate">{target.name}</span>
                 </Button>
                 {target.occupied && (
@@ -163,13 +109,6 @@ export function MoveButton({
               </li>
             ))}
           </ul>
-        )}
-
-        {moving && (
-          <p className="text-xs text-[var(--color-ink-muted)]">
-            Moving. A move between two libraries on the same disk is quick; one that has to copy
-            every byte takes as long as the files are big.
-          </p>
         )}
 
         {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}

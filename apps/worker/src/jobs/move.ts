@@ -2,6 +2,7 @@ import { eq, inArray } from 'drizzle-orm'
 import { getDb, schema } from '@pb/db'
 import {
   MoveError,
+  assertMoveLibraries,
   createStorageAdapter,
   resolveLibraryLocation,
   moveModelToLibrary,
@@ -26,7 +27,7 @@ import { JOB, getQueue } from '@pb/jobs'
  * it is why the queue is `stately`, so a replay is unlikely rather than
  * routine.
  */
-export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>): Promise<void> {
+export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>) {
   const db = getDb()
 
   const model = await db
@@ -39,7 +40,7 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
   if (!found) {
     // Deleted between enqueue and execution. Retrying will not bring it back.
     console.warn(`[move] model ${payload.modelId} no longer exists, skipping`)
-    return
+    return { refusal: 'That model no longer exists.' }
   }
 
   if (found.libraryId === payload.destinationLibraryId) {
@@ -52,24 +53,25 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
     return
   }
 
-  if (payload.sourceLibraryId && found.libraryId !== payload.sourceLibraryId) return
+  if (payload.sourceLibraryId && found.libraryId !== payload.sourceLibraryId)
+    return { refusal: 'The model is no longer in the original library.' }
 
   const attempt = await tryWithLibraryScanLocks(
     db,
     [found.libraryId, payload.destinationLibraryId],
     () => moveBetweenLibraries(payload, found.libraryId),
   )
-  if (!attempt.acquired) {
-    // The current job is active. The stately queue permits one delayed successor per model.
-    await getQueue().send(
-      JOB.modelMove,
-      { ...payload, sourceLibraryId: found.libraryId },
-      {
-        singletonKey: `move:${payload.modelId}`,
-        startAfterSeconds: 30,
-      },
-    )
-  }
+  if (attempt.acquired) return attempt.value
+
+  const waitingSince = payload.waitingSince ?? Date.now()
+  if (Date.now() - waitingSince >= 2 * 60 * 60 * 1000)
+    return { refusal: 'The libraries stayed busy for two hours. Try again once they are free.' }
+  // The active job keeps its reservation until its delayed successor exists.
+  await getQueue().send(
+    JOB.modelMove,
+    { ...payload, sourceLibraryId: found.libraryId, waitingSince },
+    { singletonKey: `move:${payload.modelId}`, startAfterSeconds: 30 },
+  )
 }
 
 async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, sourceId: string) {
@@ -84,26 +86,19 @@ async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, s
 
   if (!sourceRow || !destinationRow) {
     console.warn(`[move] a library involved in moving ${payload.modelId} no longer exists`)
-    return
+    return { refusal: 'One of those libraries no longer exists.' }
   }
-
-  if (sourceRow.removalMode || destinationRow.removalMode) {
-    // The library's own removal moves its models; a separate move racing it
-    // would be moving files out from under the deletion or into a library
-    // that is about to go.
-    console.warn(`[move] skipping ${payload.modelId}: a library involved is being removed`)
-    return
-  }
-
-  const source = createStorageAdapter(await resolveLibraryLocation(db, sourceRow))
-  const destination = createStorageAdapter(await resolveLibraryLocation(db, destinationRow))
 
   const started = Date.now()
 
   let result
   try {
+    assertMoveLibraries(sourceRow, destinationRow)
+    const source = createStorageAdapter(await resolveLibraryLocation(db, sourceRow))
+    const destination = createStorageAdapter(await resolveLibraryLocation(db, destinationRow))
     result = await moveModelToLibrary(db, source, destination, payload.modelId, {
       destinationPath: payload.destinationPath,
+      indexedPath: payload.indexedPath,
     })
   } catch (error) {
     /*
@@ -115,7 +110,7 @@ async function moveBetweenLibraries(payload: JobPayload<typeof JOB.modelMove>, s
      */
     if (error instanceof MoveError) {
       console.warn(`[move] declined to move ${payload.modelId}: ${error.message}`)
-      return
+      return { refusal: error.publicMessage }
     }
     throw error
   }

@@ -1,5 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { PgBoss, type Db } from 'pg-boss'
-import { JOB, JOB_OPTIONS, payloads, type JobName, type JobPayload } from './names'
+import { JOB, MOVE_PATH_LIMIT, JOB_OPTIONS, payloads, type JobName, type JobPayload } from './names'
 
 /**
  * Job queue, backed by Postgres via pg-boss.
@@ -17,7 +18,9 @@ export interface QueueOptions {
   schema?: string
 }
 
-export type JobHandler<N extends JobName> = (payload: JobPayload<N>) => Promise<void>
+export type JobHandler<N extends JobName> = (
+  payload: JobPayload<N>,
+) => Promise<void | Record<string, unknown>>
 
 export class JobQueue {
   private boss: PgBoss
@@ -169,11 +172,13 @@ export class JobQueue {
 
   /** Reserve the model and destination path across simultaneous web requests. */
   async sendModelMove(
-    input: JobPayload<typeof JOB.modelMove> & { destinationPath: string },
+    input: JobPayload<typeof JOB.modelMove> &
+      ({ destinationPath: string } | { indexedPath: string }),
     checkIndexedPath: () => Promise<void>,
   ) {
     this.assertStarted('send a model move')
-    const move = payloads[JOB.modelMove].parse(input)
+    const move = payloads[JOB.modelMove].parse({ ...input, moveId: randomUUID() })
+    const path = move.destinationPath ?? move.indexedPath
     const schema = this.options.schema ?? 'pgboss'
     if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
     const tx = await this.boss.getDb().beginTransaction!()
@@ -181,15 +186,15 @@ export class JobQueue {
       // All submissions take the model lock first and then the path lock. Workers
       // keep the reservation visible while handing an active move to a delayed job.
       const key = `move:${move.modelId}`
-      for (const lock of [key, `move-path:${move.destinationLibraryId}:${move.destinationPath}`]) {
+      for (const lock of [key, `move-path:${move.destinationLibraryId}:${path}`]) {
         await tx.db.executeSql('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock])
       }
       const { rows } = await tx.db.executeSql(
         `SELECT singleton_key FROM "${schema}".job
          WHERE name = $1 AND state IN ('created', 'retry', 'active')
-           AND (singleton_key = $2 OR (data->>'destinationLibraryId' = $3 AND data->>'destinationPath' = $4))
+           AND (singleton_key = $2 OR (data->>'destinationLibraryId' = $3 AND coalesce(data->>'destinationPath', data->>'indexedPath') = $4))
          LIMIT 1`,
-        [JOB.modelMove, key, move.destinationLibraryId, move.destinationPath],
+        [JOB.modelMove, key, move.destinationLibraryId, path],
       )
       let result: 'queued' | 'model_busy' | 'path_busy'
       if (rows.length) {
@@ -229,12 +234,21 @@ export class JobQueue {
       name,
       { batchSize: 1, pollingIntervalSeconds: 2 },
       async (jobs) => {
-        for (const job of jobs) {
-          // Validate on the way in: a payload written by an older version of
-          // the app must fail loudly here rather than midway through a handler.
-          const payload = payloads[name].parse(job.data) as JobPayload<N>
-          await handler(payload)
-        }
+        const { data } = jobs[0]!
+        // Older bulk jobs pinned the model's own path as destinationPath. Preserve
+        // those jobs while verifying the inherited path again before moving files.
+        const legacyMove =
+          name === JOB.modelMove &&
+          !('moveId' in data) &&
+          'destinationPath' in data &&
+          typeof data.destinationPath === 'string' &&
+          data.destinationPath.length > MOVE_PATH_LIMIT
+        const payload = payloads[name].parse(
+          legacyMove
+            ? { ...data, indexedPath: data.destinationPath, destinationPath: undefined }
+            : data,
+        ) as JobPayload<N>
+        return handler(payload)
       },
     )
   }

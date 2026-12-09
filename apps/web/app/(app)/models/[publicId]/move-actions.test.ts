@@ -16,8 +16,8 @@ vi.mock('@/lib/audit', () => ({ audit: vi.fn(async () => {}) }))
 vi.mock('@pb/auth', () => ({
   requireUser: vi.fn().mockResolvedValue({ id: 'user', role: 'admin' }),
 }))
-vi.mock('@pb/core', () => ({
-  MoveError: class MoveError extends Error {},
+vi.mock('@pb/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pb/core')>()),
   PolicyError: class PolicyError extends Error {},
   assertCan: vi.fn(),
   assertMoveAllowed: mocks.assertMoveAllowed,
@@ -35,8 +35,8 @@ vi.mock('@pb/db', async (importOriginal) => {
   }
   return { ...actual, getDb: () => query }
 })
-vi.mock('@pb/jobs', () => ({
-  JOB: { modelMove: 'model.move' },
+vi.mock('@pb/jobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pb/jobs')>()),
   getStartedQueue: mocks.getStartedQueue,
   // A cold web process must not send through the unstarted singleton.
   getQueue: () => ({
@@ -58,10 +58,10 @@ describe('moveToLibrary', () => {
       .mockResolvedValueOnce([
         {
           model: { id: 'model', publicId: 'public-id', name: 'Dragon' },
-          library: { id: 'source' },
+          library: { id: 'source', path: '/source' },
         },
       ])
-      .mockResolvedValueOnce([{ id: 'destination', name: 'Prints' }])
+      .mockResolvedValueOnce([{ id: 'destination', name: 'Prints', path: '/prints' }])
     mocks.getStartedQueue.mockResolvedValue({ sendModelMove: mocks.send })
     mocks.send.mockResolvedValue('queued')
   })
@@ -72,8 +72,8 @@ describe('moveToLibrary', () => {
     expect(result.ok).toBe(true)
     expect(mocks.assertMoveAllowed).toHaveBeenCalledWith(
       expect.anything(),
-      { id: 'source' },
-      { id: 'destination', name: 'Prints' },
+      { id: 'source', path: '/source' },
+      { id: 'destination', name: 'Prints', path: '/prints' },
       'model',
       { destinationPath: 'Dragons/Dragon' },
     )
@@ -81,6 +81,8 @@ describe('moveToLibrary', () => {
     expect(mocks.send).toHaveBeenCalledWith(
       {
         modelId: 'model',
+        modelName: 'Dragon',
+        requestedBy: 'user',
         sourceLibraryId: 'source',
         destinationLibraryId: 'destination',
         destinationPath: 'Dragons/Dragon',

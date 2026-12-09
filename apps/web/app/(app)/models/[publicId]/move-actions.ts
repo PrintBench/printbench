@@ -6,23 +6,15 @@ import {
   PolicyError,
   assertCan,
   assertMoveAllowed,
+  assertMoveLibraries,
   createStorageAdapter,
   listUploadTargets,
   resolveLibraryLocation,
 } from '@pb/core'
+import { MOVE_PATH_LIMIT } from '@pb/jobs'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
 import { queueModelMove } from '../queue-model-move'
-
-/**
- * Moving a model to another library.
- *
- * The work happens in the worker — a move between two backends copies every
- * byte, and that does not belong in the process rendering pages. But a queued
- * job can only report "started", so everything that would refuse the move is
- * checked here first and answered immediately. The job checks again, because
- * anything it checks can change between the click and the move.
- */
 
 type Result = { ok: true; message: string } | { ok: false; error: string }
 
@@ -93,14 +85,7 @@ export async function listMoveTargets(publicId: string): Promise<MoveTarget[]> {
   }))
 }
 
-/**
- * Checks the move, then queues it.
- *
- * The check is the useful half of this function. It runs against the same code
- * the job does, so a refusal shown here is the refusal the job would have
- * reached — rather than a second, looser opinion that lets through moves the
- * worker then declines silently.
- */
+/** Check storage for the individual move before reserving its destination. */
 export async function moveToLibrary(
   publicId: string,
   destinationLibraryId: string,
@@ -123,12 +108,9 @@ export async function moveToLibrary(
     const destinationRow = destinationRows[0]
     if (!destinationRow) return { ok: false, error: 'That library no longer exists.' }
 
-    if (found.model.isPackage) return { ok: false, error: 'Packages cannot be moved.' }
-    if (found.library.removalMode || destinationRow.removalMode) {
-      return { ok: false, error: 'One of those libraries is being removed.' }
-    }
+    assertMoveLibraries(found.library, destinationRow)
 
-    if (destinationPath && destinationPath.length > 1000)
+    if (destinationPath && destinationPath.length > MOVE_PATH_LIMIT)
       return { ok: false, error: 'That destination path is too long.' }
 
     const checked = await assertMoveAllowed(
@@ -160,17 +142,4 @@ export async function moveToLibrary(
     console.error('[move]', error)
     return { ok: false, error: 'Could not start that move.' }
   }
-}
-
-/**
- * Where the model is now, so the page can tell whether a queued move landed.
- *
- * The move happens in the worker, so the page that queued it has no way of
- * knowing when it finished. This is what the button polls — the library id
- * changing is the move completing, and it is one small query rather than a
- * progress-reporting mechanism this is the only user of.
- */
-export async function currentLibrary(publicId: string): Promise<string | null> {
-  const found = await locate(publicId)
-  return found?.model.libraryId ?? null
 }

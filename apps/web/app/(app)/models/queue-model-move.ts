@@ -6,7 +6,7 @@ import { audit } from '@/lib/audit'
 
 export async function queueModelMove(
   user: Parameters<typeof audit>[0],
-  model: { id: string; publicId: string; name: string },
+  model: { id: string; publicId: string; name: string; path: string },
   source: { id: string; name: string },
   destination: { id: string; name: string },
   destinationPath: string,
@@ -17,7 +17,9 @@ export async function queueModelMove(
       modelId: model.id,
       sourceLibraryId: source.id,
       destinationLibraryId: destination.id,
-      destinationPath,
+      ...(destinationPath === model.path ? { indexedPath: destinationPath } : { destinationPath }),
+      requestedBy: user.id,
+      modelName: model.name,
     },
     () => assertIndexedPathFree(getDb(), destination.id, destinationPath),
   )

@@ -283,6 +283,9 @@ test('organise selected models together and keep their files when removing them'
             return delayed.rows.length
           })
           .toBe(2)
+        await expect(
+          page.getByText('Waiting to move “Bulk Dragon” until the libraries are free'),
+        ).toBeVisible()
       } finally {
         await db.execute(sql`UPDATE scan_runs SET status = 'succeeded' WHERE id = ${scan!.id}`)
       }
@@ -330,6 +333,38 @@ test('organise selected models together and keep their files when removing them'
     for (const name of ['Bulk Dragon', 'Bulk Tower']) {
       expect(await readFile(path.join(targetPath, name, 'mesh.stl'))).toEqual(mesh)
     }
+
+    // Age one queued move while the destination lock is held to exercise the retry deadline.
+    await withLibraryScanLocks(db, [target], async () => {
+      await check('Keep Castle').check()
+      await button('Move').click()
+      await page.getByLabel('Destination library').selectOption(target)
+      await button('Move 1 model').click()
+      await expect
+        .poll(async () => {
+          const updated = await db.execute(sql`UPDATE pgboss.job SET
+          data = jsonb_set(data, '{waitingSince}', to_jsonb(0)), start_after = now()
+          WHERE name = 'model.move' AND state = 'created' AND data ? 'waitingSince'
+            AND data->>'destinationLibraryId' = ${target} AND data->>'modelName' = 'Keep Castle'
+          RETURNING id`)
+          return updated.rows.length
+        })
+        .toBe(1)
+      await expect(
+        page.getByText(/Could not move “Keep Castle”. The libraries stayed busy for two hours/),
+      ).toBeVisible()
+    })
+
+    // An unindexed destination passes bulk admission. The member sees the worker's refusal.
+    await mkdir(path.join(targetPath, 'Keep Castle'), { recursive: true })
+    await check('Keep Castle').check()
+    await button('Move').click()
+    await page.getByLabel('Destination library').selectOption(target)
+    await button('Move 1 model').click()
+    await expect(
+      page.getByText(/Could not move “Keep Castle”. There are already files at Keep Castle/),
+    ).toBeVisible()
+    expect(await readFile(path.join(sourcePath, 'Keep Castle', 'mesh.stl'))).toEqual(mesh)
 
     await check('Keep Castle').check()
     await button('Remove').click()

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { requireUser } from '@pb/auth'
 import {
   can,
+  assertMoveLibraries,
   moveDestinationPath,
   MoveError,
   setCollectionMembershipForModels,
@@ -101,16 +102,7 @@ export async function applyModelAction(publicIds: string[], input: BulkOperation
           }
           const source = model.library
           if (!destination) throw new MoveError('That library no longer exists.')
-          if (model.isPackage) throw new MoveError('Packages cannot be moved.')
-          if (source.removalMode || destination.removalMode)
-            throw new MoveError('One of those libraries is being removed.')
-          if (
-            [source, destination].some(
-              (lib) => !(lib.backend === 's3' ? lib.s3ConnectionId : lib.path),
-            )
-          ) {
-            throw new MoveError('One of those libraries has no storage configured.')
-          }
+          assertMoveLibraries(source, destination)
           const path = moveDestinationPath(source, destination, model)
           const moved = await queueModelMove(user, model, source, destination, path)
           if (!moved.ok) failures.push({ publicId, error: moved.error })
