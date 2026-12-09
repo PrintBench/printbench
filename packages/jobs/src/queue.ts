@@ -236,6 +236,35 @@ export class JobQueue {
     return new Set(rows.map((row: { id: string }) => row.id))
   }
 
+  /**
+   * Which of these libraries had files moved in or out since a scan of them
+   * was last queued.
+   *
+   * A move that skipped its scans leaves them to whichever move finishes last.
+   * If that last move is declined it changed nothing itself, so it scans only
+   * libraries an earlier move left owed: scanning after every refusal would
+   * hold the lock against the user's next move for no reason.
+   */
+  async librariesOwedMoveScans(libraryIds: string[]): Promise<Set<string>> {
+    this.assertStarted('look up owed move scans')
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const { rows } = await this.boss.getDb().executeSql(
+      `SELECT library.id FROM unnest($2::text[]) AS library(id)
+       WHERE EXISTS (
+         SELECT 1 FROM "${schema}".job moved
+         WHERE moved.name = $1 AND moved.state = 'completed' AND moved.output->>'moved' = 'true'
+           AND library.id IN (moved.data->>'sourceLibraryId', moved.data->>'destinationLibraryId')
+           -- Started, not completed: a move that queued its own scans finishes after them.
+           AND moved.started_on > coalesce(
+             (SELECT max(scan.created_on) FROM "${schema}".job scan
+              WHERE scan.name = $3 AND scan.data->>'libraryId' = library.id),
+             '-infinity'))`,
+      [JOB.modelMove, libraryIds, JOB.libraryScan],
+    )
+    return new Set(rows.map((row: { id: string }) => row.id))
+  }
+
   /** Batched insert. A 50k-file library sends ~100 statements, not 50k. */
   async sendMany<N extends JobName>(name: N, items: JobPayload<N>[]): Promise<void> {
     this.assertStarted(`send ${name}`)

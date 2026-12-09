@@ -151,6 +151,38 @@ describe('JobQueue', { tags: ['integration'] }, () => {
     )
   })
 
+  it('owes a scan only to libraries a finished move changed', async () => {
+    const [source, destination, refusedInto] = [randomUUID(), randomUUID(), randomUUID()]
+    const moved = randomUUID()
+    const refused = randomUUID()
+    const settled = new Set<string>()
+    // Earlier tests leave moves queued; they settle here too, owing nothing.
+    await queue.work(JOB.modelMove, async ({ modelId }) => {
+      settled.add(modelId)
+      if (modelId === moved) return { moved: true }
+      if (modelId === refused) return { refusal: 'There are already files there.' }
+    })
+    const owed = () => queue.librariesOwedMoveScans([source, destination, refusedInto])
+    expect(await owed()).toEqual(new Set())
+
+    for (const [modelId, destinationLibraryId] of [
+      [moved, destination],
+      [refused, refusedInto],
+    ] as const) {
+      const move = { modelId, sourceLibraryId: source, destinationLibraryId }
+      await queue.sendModelMove({ ...move, destinationPath: modelId }, async () => {})
+    }
+    await waitFor(() => settled.has(moved) && settled.has(refused))
+    // The job row is completed just after its handler returns.
+    for (let tries = 0; (await owed()).size === 0 && tries < 50; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    expect(await owed()).toEqual(new Set([source, destination]))
+
+    await queue.send(JOB.libraryScan, { libraryId: source, mode: 'fast', force: false })
+    expect(await owed()).toEqual(new Set([destination]))
+  })
+
   it('inserts a batch in one round trip', async () => {
     const items = Array.from({ length: 120 }, (_, i) => ({
       fileId: `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`,

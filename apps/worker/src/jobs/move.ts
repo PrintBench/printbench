@@ -34,17 +34,24 @@ export async function handleModelMove(payload: JobPayload<typeof JOB.modelMove>)
    * Every job that is done with its libraries, whether it moved or declined,
    * because an earlier move in the same batch may have left the scans to it.
    */
-  await scanSettledLibraries(attempt.libraryIds)
-  return attempt.output
+  await scanSettledLibraries(attempt.libraryIds, attempt.moved)
+  // `moved` is read back by librariesOwedMoveScans when a later move settles.
+  return attempt.moved ? { moved: true } : attempt.output
 }
 
 type MoveAttempt =
-  'waiting' | { output: { refusal: string } | undefined; libraryIds: (string | undefined)[] }
+  | 'waiting'
+  | {
+      output: { refusal: string } | undefined
+      moved: boolean
+      libraryIds: (string | undefined)[]
+    }
 
 async function attemptMove(payload: JobPayload<typeof JOB.modelMove>): Promise<MoveAttempt> {
   const db = getDb()
   const settled = (output?: { refusal: string }, sourceId = payload.sourceLibraryId) => ({
     output,
+    moved: false,
     libraryIds: [sourceId, payload.destinationLibraryId],
   })
 
@@ -79,7 +86,10 @@ async function attemptMove(payload: JobPayload<typeof JOB.modelMove>): Promise<M
     [found.libraryId, payload.destinationLibraryId],
     () => moveBetweenLibraries(payload, found.libraryId),
   )
-  if (attempt.acquired) return settled(attempt.value, found.libraryId)
+  if (attempt.acquired) {
+    // moveBetweenLibraries returns nothing once the files have moved.
+    return { ...settled(attempt.value, found.libraryId), moved: !attempt.value }
+  }
 
   const waitingSince = payload.waitingSince ?? Date.now()
   if (Date.now() - waitingSince >= 2 * 60 * 60 * 1000)
@@ -107,14 +117,20 @@ async function attemptMove(payload: JobPayload<typeof JOB.modelMove>): Promise<M
  *
  * Not while another queued move still involves a library, though: the scan would
  * hold that library's lock and make the move wait 30 seconds to retry, once per
- * model in a bulk move. The last move to finish with a library scans it.
+ * model in a bulk move. The last move to finish with a library scans it. A move
+ * that was declined changed nothing, so it scans only what an earlier move left
+ * owed; otherwise its scan would hold the lock against the user's next move.
  */
-async function scanSettledLibraries(candidates: (string | undefined)[]) {
+async function scanSettledLibraries(candidates: (string | undefined)[], moved: boolean) {
   const libraryIds = [...new Set(candidates.filter((id): id is string => Boolean(id)))]
   const queue = getQueue()
-  const stillNeeded = await queue.librariesWithQueuedMoves(libraryIds)
+  const [stillNeeded, owed] = await Promise.all([
+    queue.librariesWithQueuedMoves(libraryIds),
+    moved ? undefined : queue.librariesOwedMoveScans(libraryIds),
+  ])
   for (const libraryId of libraryIds) {
     if (stillNeeded.has(libraryId)) continue
+    if (owed && !owed.has(libraryId)) continue
     await queue.send(
       JOB.libraryScan,
       { libraryId, mode: 'fast', force: false },
