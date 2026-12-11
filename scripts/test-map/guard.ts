@@ -24,10 +24,12 @@ export interface Change {
   after?: string
 }
 
-/** The files that decide what counts as a passing test run. */
+const WORKFLOWS = '.github/workflows/'
+
+/** Test rules and workflows that require maintainer review. */
 export const PROTECTED = [
   '.claude/settings.json',
-  '.github/workflows/',
+  WORKFLOWS,
   'AGENTS.md',
   'docs/testing.md',
   'playwright.config.ts',
@@ -60,8 +62,11 @@ export function weakenings(base: Snapshot, head: Snapshot, changes: Change[]): s
       PROTECTED.some((rule) => (rule.endsWith('/') ? p.startsWith(rule) : p === rule)),
     )
     if (!guarded) continue
-    if (change.path.startsWith('.github/workflows/') && onlyActionVersions(change)) continue
-    found.push(`${change.path}: changes the test rules`)
+    if (change.path.startsWith(WORKFLOWS) && onlyActionVersions(change)) continue
+    const reason = paths.some((p) => p.startsWith(WORKFLOWS))
+      ? 'changes a protected GitHub Actions workflow'
+      : 'changes the test rules'
+    found.push(`${change.path}: ${reason}`)
   }
 
   for (const [name, command] of Object.entries(base.scripts)) {
