@@ -37,10 +37,14 @@ export function FolderPicker({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  async function open(target: string | null) {
+  function open(target: string | null) {
     setLoading(true)
     setError(null)
 
+    void load(target)
+  }
+
+  async function load(target: string | null) {
     const result = await browseFolders(target)
     setLoading(false)
 
@@ -56,8 +60,7 @@ export function FolderPicker({
   }
 
   useEffect(() => {
-    void open(null)
-    // Once, on mount: afterwards navigation is driven by clicks.
+    void load(null)
   }, [])
 
   return (
@@ -68,7 +71,7 @@ export function FolderPicker({
           {current ?? 'Loading…'}
         </span>
         {parent && (
-          <Button variant="ghost" size="sm" onClick={() => void open(parent)}>
+          <Button variant="ghost" size="sm" onClick={() => open(parent)}>
             <CornerLeftUp />
             Up
           </Button>
@@ -78,7 +81,7 @@ export function FolderPicker({
       {error ? (
         <div className="p-4">
           <p className="text-sm text-[var(--color-danger)]">{error}</p>
-          <Button variant="secondary" size="sm" className="mt-2" onClick={() => void open(null)}>
+          <Button variant="secondary" size="sm" className="mt-2" onClick={() => open(null)}>
             Start again
           </Button>
         </div>
@@ -100,7 +103,7 @@ export function FolderPicker({
               <li key={entry.path} className="flex items-center gap-2 px-3 py-2">
                 <button
                   type="button"
-                  onClick={() => void open(entry.path)}
+                  onClick={() => open(entry.path)}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm hover:text-[var(--color-accent)]"
                 >
                   {entry.looksLikeModels ? (
@@ -147,7 +150,7 @@ export function FolderPicker({
                   <button
                     key={root}
                     type="button"
-                    onClick={() => void open(root)}
+                    onClick={() => open(root)}
                     className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 font-mono text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
                   >
                     {root}

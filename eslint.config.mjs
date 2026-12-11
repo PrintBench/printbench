@@ -89,6 +89,7 @@ export default tseslint.config(
 
   {
     files: ['apps/web/**/*.{ts,tsx}'],
+    settings: { next: { rootDir: 'apps/web/' } },
     plugins: { 'react-hooks': reactHooks, '@next/next': next },
     languageOptions: {
       parserOptions: { ecmaFeatures: { jsx: true } },
@@ -98,18 +99,6 @@ export default tseslint.config(
       ...next.configs.recommended.rules,
       ...next.configs['core-web-vitals'].rules,
 
-      /*
-       * Warn, not error.
-       *
-       * This rule comes from the React Compiler ruleset and is stricter than
-       * several patterns here that are correct and have no better spelling:
-       * the `mounted` hydration guard next-themes requires, the
-       * IntersectionObserver feature-detect fallback in the viewer, the
-       * debounced search effects, and syncing a controlled input from a prop
-       * that changes on navigation. Every current report is one of those.
-       *
-       * rules-of-hooks and exhaustive-deps stay fatal — those catch real bugs.
-       */
       'react-hooks/set-state-in-effect': 'warn',
     },
   },

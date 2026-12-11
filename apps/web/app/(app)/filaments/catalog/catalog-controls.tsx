@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, useTransition } from 'react'
+import { useDebouncedQuery } from '@/lib/use-debounced-query'
 import { useRouter } from 'next/navigation'
 import { Loader2, Search, X } from 'lucide-react'
 import type { CatalogFacets } from '@pb/core'
@@ -23,24 +23,9 @@ export function CatalogControls({
   initialQuery: string
 }) {
   const router = useRouter()
-  const [value, setValue] = useState(initialQuery)
-  const [pending, startTransition] = useTransition()
-  const latest = useRef(initialQuery)
-
-  // Keep in step when navigation changes the query from outside (back button).
-  useEffect(() => {
-    setValue(initialQuery)
-    latest.current = initialQuery
-  }, [initialQuery])
-
-  useEffect(() => {
-    if (value === latest.current) return
-    const timer = setTimeout(() => {
-      latest.current = value
-      startTransition(() => router.push(catalogHref(params, { q: value || null })))
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [value, params, router])
+  const { value, setValue, pending, startTransition } = useDebouncedQuery(initialQuery, (q) =>
+    catalogHref(params, { q: q || null }),
+  )
 
   const go = (changes: Record<string, string | null>) =>
     startTransition(() => router.push(catalogHref(params, changes)))

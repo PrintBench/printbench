@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import type { Route } from 'next'
 import { Command } from 'cmdk'
@@ -46,9 +46,9 @@ export function CommandMenu({
 }) {
   const router = useRouter()
   const [query, setQuery] = useState('')
-  const [hits, setHits] = useState<QuickHit[]>([])
-  const [loading, setLoading] = useState(false)
-  const requestId = useRef(0)
+  const [result, setResult] = useState<{ query: string; hits: QuickHit[] } | null>(null)
+  const trimmed = query.trim()
+  const loading = trimmed !== '' && result?.query !== trimmed
 
   const go = useCallback(
     (href: Route) => {
@@ -60,15 +60,7 @@ export function CommandMenu({
   )
 
   useEffect(() => {
-    const trimmed = query.trim()
-    if (trimmed.length === 0) {
-      setHits([])
-      setLoading(false)
-      return
-    }
-
-    setLoading(true)
-    const id = ++requestId.current
+    if (!trimmed) return
     const controller = new AbortController()
 
     const timer = setTimeout(async () => {
@@ -77,13 +69,9 @@ export function CommandMenu({
           signal: controller.signal,
         })
         const data = (await response.json()) as { hits?: QuickHit[] }
-        // Ignore a slow response that has been overtaken by a newer keystroke,
-        // or results flicker back and forth as they arrive out of order.
-        if (id === requestId.current) setHits(data.hits ?? [])
+        if (!controller.signal.aborted) setResult({ query: trimmed, hits: data.hits ?? [] })
       } catch {
-        if (id === requestId.current) setHits([])
-      } finally {
-        if (id === requestId.current) setLoading(false)
+        if (!controller.signal.aborted) setResult({ query: trimmed, hits: [] })
       }
     }, 140)
 
@@ -91,9 +79,9 @@ export function CommandMenu({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query])
+  }, [trimmed])
 
-  const grouped = groupHits(hits)
+  const grouped = groupHits(result?.query === trimmed ? result.hits : [])
 
   return (
     <Command.Dialog
@@ -102,7 +90,7 @@ export function CommandMenu({
       label="Command menu"
       // cmdk filters client-side by default, which would hide server results
       // that matched by stemming, accent folding or a typo.
-      shouldFilter={query.trim().length === 0}
+      shouldFilter={trimmed.length === 0}
       className="fixed inset-0 z-50"
     >
       <div
@@ -130,7 +118,7 @@ export function CommandMenu({
             {loading ? 'Searching…' : `Nothing matches "${query}"`}
           </Command.Empty>
 
-          {query.trim().length > 0 &&
+          {trimmed.length > 0 &&
             grouped.map(([kind, items]) => {
               const Icon = KIND_ICON[kind]
               return (
@@ -159,7 +147,7 @@ export function CommandMenu({
               )
             })}
 
-          {query.trim().length > 0 && (
+          {trimmed.length > 0 && (
             <Command.Item
               value="see-all-results"
               onSelect={() => go(`/search?q=${encodeURIComponent(query.trim())}` as Route)}
@@ -170,7 +158,7 @@ export function CommandMenu({
             </Command.Item>
           )}
 
-          {query.trim().length === 0 &&
+          {trimmed.length === 0 &&
             NAV_SECTIONS.map((section, i) => (
               <Command.Group
                 key={section.title ?? i}
