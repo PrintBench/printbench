@@ -32,7 +32,7 @@ npm run db:up                      # dev Postgres 18 on :5433 (docker-compose.de
 npm run db:migrate                 # apply migrations
 npm run dev                        # web on :3000 + worker, concurrently
 
-npm run test:unit                  # no Postgres needed - the fast default while iterating
+npm run test:unit                  # no Postgres needed - the fast whole-suite checkpoint (see Test cadence)
 npm test                           # unit + integration; needs DATABASE_URL and a migrated DB
 npm run test:integration           # database-backed tests only
 npm run test:map                   # test rules, and which real-world scenarios have a test behind them
@@ -84,10 +84,34 @@ npm run api:openapi                # refresh docs/api/openapi.json after changin
 - Search has two known traps (single-token filenames, trigram operator direction): read
   `docs/search-notes.md` before changing search.
 
+## Test cadence - implement in batches, then test in a loop
+
+Running tests after every small edit turns a multi-hour change into a much longer one. For any change
+with more than one step:
+
+1. **Plan the units first.** A unit is one coherent slice: a whole screen, one feature slice, one planned
+   step. Write the list down before editing.
+2. **Implement the whole unit without running tests.** Don't run tests between edits within it, not even
+   `test:unit`. Typecheck or lint only if you are genuinely unsure an API call compiles.
+3. **Then test that unit in a loop**: run the tests for what you changed
+   (`npx vitest run --mode unit <files>` or `npx vitest related --run --mode unit <changed sources>`),
+   fix _every_ failure that run showed, then re-run only the failing files. Repeat until green.
+4. **Whole-suite checkpoint** once the units are done (or before committing / reporting back): prefix it
+   with `PB_CHECKPOINT=1`, e.g. `PB_CHECKPOINT=1 npm run check`.
+
+A small single fix is one unit: make it, test it, checkpoint. A hook (`scripts/agent-guards/bash-guard.mts`)
+holds back whole-suite commands (`npm test`, `npm run check`, `test:*`, `verify:*`, bare `vitest` or
+`playwright test`) without that prefix; it also enforces the branch names below. Use the prefix only at a
+real checkpoint, not to get past the hook.
+
 ## Workflow
 
 - `main` is protected: all changes go through a PR; required CI checks are `verify` and `docker`. Keep PRs to
   one subject, and keep CI job names stable (branch protection depends on them).
+- **Branch names are `<type>/<slug>`**: type is `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`,
+  `perf` or `build`; slug is lowercase words joined by hyphens, 60 characters at most in all
+  (`fix/scan-abort-on-empty-mount`, `chore/bump-drizzle`). If your session starts on a branch named
+  otherwise (`claude/...`, `codex/...`), rename it with `git branch -m` before the first push.
 - Releases follow `docs/releasing.md`; `npm run release:check -- v<version>` validates metadata locally.
 - Never commit secrets or `.env`. Security issues are reported privately per `SECURITY.md`, not as issues.
 
