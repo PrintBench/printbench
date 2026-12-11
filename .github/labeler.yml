@@ -70,3 +70,24 @@ github_actions:
           - .github/workflows/**
           - .github/labeler.yml
           - .github/dependabot.yml
+
+scripts:
+  - changed-files:
+      - any-glob-to-any-file: scripts/**
+
+# Any test, fixture or test rule, wherever it lives. Tests are co-located with the code, so this
+# sits alongside the area label; it makes a PR that changes tests or the test rules easy to spot
+# (see docs/testing.md).
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - tests/**
+          - '**/*.test.*'
+          - '**/*.spec.*'
+          - '**/__fixtures__/**'
+          - scripts/test-map/**
+          - scripts/smoke/**
+          - vitest.config.ts
+          - playwright.config.ts
+          - tsconfig.smoke.json
+          - docs/testing.md
