@@ -324,6 +324,35 @@ async function resolveRename(
   if (candidates.length !== 1) return
   const previous = candidates[0]!
 
+  /*
+   * Canonical equivalents are distinct physical filenames.
+   * The scanner owns legacy Unicode reconciliation and has
+   * already decided whether the identities can safely be
+   * combined. Do not override that decision using a digest.
+   */
+  const siblings = await db
+    .select({
+      id: schema.modelFiles.id,
+      filename: schema.modelFiles.filename,
+    })
+    .from(schema.modelFiles)
+    .where(eq(schema.modelFiles.modelId, fresh.modelId))
+
+  const freshNfc = fresh.filename.normalize('NFC')
+  const previousNfc = previous.filename.normalize('NFC')
+
+  if (freshNfc === previousNfc) return
+
+  const unicodeConflict = siblings.some(
+    (sibling) =>
+      sibling.id !== fresh.id &&
+      sibling.id !== previous.id &&
+      (sibling.filename.normalize('NFC') === freshNfc ||
+        sibling.filename.normalize('NFC') === previousNfc),
+  )
+
+  if (unicodeConflict) return
+
   await db.transaction(async (tx) => {
     /*
      * Deleted first, not second: (model_id, filename) is unique, and until

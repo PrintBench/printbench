@@ -30,7 +30,7 @@ export const models = pgTable(
       .notNull()
       .references(() => libraries.id, { onDelete: 'cascade' }),
 
-    /** POSIX separators, NFC-normalized, relative to the library root. */
+    /** POSIX separators, original Unicode, relative to the library root. */
     path: text('path').notNull(),
     name: text('name').notNull(),
     slug: text('slug').notNull(),

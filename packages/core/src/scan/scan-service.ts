@@ -27,6 +27,7 @@ import {
 import { walkLibrary, type DirFingerprint } from '../library/walker'
 import { lookup } from '../library/media-types'
 import { basename, slugify } from '../library/paths'
+import { planUnicodeCorrections, resolveUnicodeExclusions } from './unicode-reconciliation'
 import { refreshModelSearchVectors } from '../search/refresh'
 import { readPackageSidecar, readSidecar } from '../sidecar/sidecar'
 import type { LibraryLocation, StorageAdapter } from '../storage/types'
@@ -50,6 +51,12 @@ export type AbortReason = 'storage_unavailable' | 'empty_root' | 'mass_disappear
 
 export interface ScanOptions {
   mode?: 'fast' | 'deep'
+  /**
+   * Explicit maintenance operation for databases created by
+   * releases that normalised physical paths to NFC.
+   * Never enabled by routine scans or imports.
+   */
+  repairLegacyUnicode?: boolean
   /** Set by an admin to confirm a genuine mass deletion. */
   force?: boolean
   /** Explicitly make on-disk sidecar metadata authoritative for this scan. */
@@ -155,7 +162,9 @@ export async function scanLibraryUnderLock(
         status: 'aborted',
         abortReason: reason,
         finishedAt: new Date(),
-        errors: [{ reason: detail }],
+        dirsWalked: outcome.dirsWalked,
+        filesSeen: outcome.filesSeen,
+        errors: [{ reason: detail }, ...outcome.errors],
       })
       .where(eq(schema.scanRuns.id, scanRunId))
     await emitEvent(db, 'scan.failed', {
@@ -195,6 +204,19 @@ export async function scanLibraryUnderLock(
     outcome.filesSeen = walk.stats.filesSeen
     outcome.errors = walk.stats.errors
 
+    /*
+     * An incomplete enumeration cannot establish which paths
+     * genuinely disappeared. Do not reconcile identities or
+     * prune database records using a partial filesystem view.
+     */
+    if (walk.stats.truncated || walk.stats.errors.length > 0) {
+      const detail = walk.stats.truncated
+        ? 'Library traversal was truncated; refusing to reconcile an incomplete inventory.'
+        : `Library traversal encountered ${walk.stats.errors.length} unreadable paths; refusing to reconcile an incomplete inventory.`
+
+      return await abort('storage_unavailable', detail)
+    }
+
     options.onProgress?.({
       phase: 'grouping',
       dirsWalked: walk.stats.dirsWalked,
@@ -206,8 +228,73 @@ export async function scanLibraryUnderLock(
         (library as { groupingMode?: 'deepest' | 'top_level' | 'flat' }).groupingMode ?? 'deepest',
     })
 
+    // Legacy repair is an explicit maintenance operation.
+    // Ordinary scans preserve exact physical identities.
+    const repairLegacyUnicode =
+      options.repairLegacyUnicode === true &&
+      mode === 'deep' &&
+      !sourceImport &&
+      !walk.stats.truncated &&
+      walk.stats.errors.length === 0
+
+    // Plan Unicode corrections without modifying database identities.
+    const storedExclusions = await excludedPaths(db, library.id)
+
+    const excluded = repairLegacyUnicode
+      ? resolveUnicodeExclusions(
+          storedExclusions,
+          grouped.models.map((model) => model.path),
+          true,
+        )
+      : new Set(storedExclusions)
+
+    const legacyExclusionCorrections = [...excluded]
+      .filter((physicalPath) => !storedExclusions.has(physicalPath))
+      .map((physicalPath) => ({
+        previousPath: physicalPath.normalize('NFC'),
+        physicalPath,
+      }))
+
+    // Do not reinterpret a legacy exclusion in a way that would
+    // unexpectedly remove an existing active model.
+    const additionalExclusions = [...excluded].filter((value) => !storedExclusions.has(value))
+
+    if (additionalExclusions.length > 0) {
+      const conflictingModels = await db
+        .select({ path: schema.models.path })
+        .from(schema.models)
+        .where(
+          and(
+            eq(schema.models.libraryId, library.id),
+            isNull(schema.models.missingAt),
+            inArray(schema.models.path, additionalExclusions),
+          ),
+        )
+
+      if (conflictingModels.length > 0) {
+        throw new Error(
+          'Legacy Unicode exclusion conflicts with an active model: ' +
+            conflictingModels.map((model) => model.path).join(', '),
+        )
+      }
+    }
+
+    const unicodeCorrections = await planLegacyModelCorrections(
+      db,
+      library.id,
+      grouped.models,
+      excluded,
+      repairLegacyUnicode,
+    )
+
     // ---- Guard 3: mass disappearance --------------------------------------
     const seenPaths = new Set(grouped.models.map((m) => m.path))
+
+    // Validated Unicode corrections are not genuine disappearances.
+    for (const correction of unicodeCorrections) {
+      seenPaths.add(correction.previousPath)
+    }
+
     const wouldGoMissing = await countModelsNotIn(db, library.id, seenPaths)
 
     if (
@@ -227,12 +314,39 @@ export async function scanLibraryUnderLock(
     // ---- Reconcile ---------------------------------------------------------
     options.onProgress?.({ phase: 'reconciling', modelsSeen: grouped.models.length })
 
+    // Persist approved exclusions only after all scan safety guards pass.
+    if (legacyExclusionCorrections.length > 0) {
+      await db.transaction(async (tx) => {
+        for (const correction of legacyExclusionCorrections) {
+          const updated = await tx
+            .update(schema.modelExclusions)
+            .set({ path: correction.physicalPath })
+            .where(
+              and(
+                eq(schema.modelExclusions.libraryId, library.id),
+                eq(schema.modelExclusions.path, correction.previousPath),
+              ),
+            )
+            .returning({ path: schema.modelExclusions.path })
+
+          if (updated.length !== 1) {
+            throw new Error('Legacy Unicode exclusion changed during reconciliation')
+          }
+        }
+      })
+
+      // The legacy aliases no longer exist in the database. Subsequent
+      // reconciliation must use the corrected physical exclusions only.
+      for (const correction of legacyExclusionCorrections) {
+        excluded.delete(correction.previousPath)
+      }
+    }
+
     /*
      * Models the user has removed. Their folders are still on disk, so without
      * this the scan finds them and recreates them — which looks exactly like
      * the delete button not having worked.
      */
-    const excluded = await excludedPaths(db, library.id)
     if (excluded.size > 0) {
       outcome.modelsExcluded = grouped.models.filter((model) => excluded.has(model.path)).length
     }
@@ -247,7 +361,9 @@ export async function scanLibraryUnderLock(
      * single file — matching wrongly would need a coincidental byte-for-byte
      * duplicate of an entire model under a different name, not just one file.
      */
-    outcome.modelsRenamed = await foldRenamedModels(db, library.id, grouped.models, excluded)
+    outcome.modelsRenamed = await applyLegacyModelCorrections(db, library.id, unicodeCorrections)
+
+    outcome.modelsRenamed += await foldRenamedModels(db, library.id, grouped.models, excluded)
 
     const touchedModelIds: string[] = []
     for (const model of grouped.models) {
@@ -259,6 +375,7 @@ export async function scanLibraryUnderLock(
         model,
         startedAt,
         sourceImport?.modelPath === model.path ? sourceImport.id : undefined,
+        repairLegacyUnicode,
       )
       touchedModelIds.push(result.modelId)
       if (result.created) {
@@ -386,15 +503,23 @@ async function upsertModel(
   model: GroupedModel,
   seenAt: Date,
   sourceImportId?: string,
+  completeTraversal = false,
 ): Promise<UpsertResult> {
   if (sourceImportId) {
     // Files and their source reservation become visible together. A cancelled
     // import cannot expose an unreserved model to an already delivered analyzer.
     return db.transaction((transaction) =>
-      upsertModelRows(transaction as unknown as Database, libraryId, model, seenAt, sourceImportId),
+      upsertModelRows(
+        transaction as unknown as Database,
+        libraryId,
+        model,
+        seenAt,
+        sourceImportId,
+        completeTraversal,
+      ),
     )
   }
-  return upsertModelRows(db, libraryId, model, seenAt)
+  return upsertModelRows(db, libraryId, model, seenAt, undefined, completeTraversal)
 }
 
 async function upsertModelRows(
@@ -403,6 +528,7 @@ async function upsertModelRows(
   model: GroupedModel,
   seenAt: Date,
   sourceImportId?: string,
+  completeTraversal = false,
 ): Promise<UpsertResult> {
   const existing = await db
     .select({ id: schema.models.id, name: schema.models.name })
@@ -470,7 +596,7 @@ async function upsertModelRows(
     if (!reserved.length) throw new Error('The source import no longer owns its model reservation')
   }
 
-  const { filesCreated } = await upsertFiles(db, modelId, model, seenAt)
+  const { filesCreated } = await upsertFiles(db, modelId, model, seenAt, completeTraversal)
   await updateModelRollups(db, modelId, model)
 
   return { modelId, created, filesCreated }
@@ -481,6 +607,7 @@ async function upsertFiles(
   modelId: string,
   model: GroupedModel,
   seenAt: Date,
+  completeTraversal = false,
 ): Promise<{ filesCreated: number }> {
   const prefix = model.isFileModel ? '' : `${model.path}/`
   let filesCreated = 0
@@ -498,12 +625,79 @@ async function upsertFiles(
 
   const byFilename = new Map(existing.map((row) => [row.filename, row]))
 
-  for (const file of model.files) {
-    const filename = model.isFileModel
+  const relativeFilename = (file: GroupedModel['files'][number]) =>
+    model.isFileModel
       ? basename(file.path)
       : file.path.startsWith(prefix)
         ? file.path.slice(prefix.length)
         : basename(file.path)
+
+  /*
+   * Older releases normalised physical filenames to NFC. Reconcile
+   * a unique legacy identity before inserting replacement file rows.
+   *
+   * This is deliberately narrower than ordinary rename detection:
+   * canonical equivalence, size and mtime must all agree.
+   */
+  const corrections = planUnicodeCorrections(
+    existing.map((row) => ({ ...row, path: row.filename })),
+    model.files.map((file) => ({
+      path: relativeFilename(file),
+      size: file.size,
+      mtimeMs: file.mtimeMs,
+    })),
+    (previous, physical) =>
+      previous.mtimeMs !== null &&
+      previous.mtimeMs > 0 &&
+      previous.size === physical.size &&
+      previous.mtimeMs === physical.mtimeMs,
+    completeTraversal,
+  )
+
+  for (const correction of corrections) {
+    const previous = byFilename.get(correction.previousPath)
+    if (!previous) continue
+
+    const updated = await db
+      .update(schema.modelFiles)
+      .set({
+        filename: correction.physicalPath,
+        digest: null,
+        thumbKey: null,
+        thumbState: 'pending',
+        thumbError: null,
+        analysisState: 'pending',
+        analysisError: null,
+        triangleCount: null,
+        bboxX: null,
+        bboxY: null,
+        bboxZ: null,
+        manifold: null,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.modelFiles.id, correction.id),
+          eq(schema.modelFiles.modelId, modelId),
+          eq(schema.modelFiles.filename, correction.previousPath),
+        ),
+      )
+      .returning({ id: schema.modelFiles.id })
+
+    if (updated.length !== 1) {
+      throw new Error('Legacy Unicode file identity changed during reconciliation')
+    }
+
+    byFilename.delete(correction.previousPath)
+    byFilename.set(correction.physicalPath, {
+      ...previous,
+      filename: correction.physicalPath,
+      digest: null,
+    })
+  }
+
+  for (const file of model.files) {
+    const filename = relativeFilename(file)
 
     const info = lookup(filename)
     const row = byFilename.get(filename)
@@ -570,6 +764,172 @@ function extensionFrom(filename: string): string {
   return dot > 0 ? filename.slice(dot + 1).toLowerCase() : ''
 }
 
+type LegacyModelCorrection = ReturnType<typeof planUnicodeCorrections>[number]
+
+/**
+ * Identify legacy NFC model paths using a complete, unambiguous set
+ * of equivalent filenames, sizes and modification times.
+ *
+ * Include missing database identities in collision detection.
+ * Do not modify any rows before the scan safety guards pass.
+ */
+async function planLegacyModelCorrections(
+  db: Database,
+  libraryId: string,
+  models: GroupedModel[],
+  excluded: Set<string>,
+  completeTraversal: boolean,
+): Promise<LegacyModelCorrection[]> {
+  if (!completeTraversal) return []
+
+  const existing = await db
+    .select({
+      id: schema.models.id,
+      path: schema.models.path,
+      isFileModel: schema.models.isFileModel,
+      isPackage: schema.models.isPackage,
+      missingAt: schema.models.missingAt,
+    })
+    .from(schema.models)
+    .where(eq(schema.models.libraryId, libraryId))
+
+  const excludedNfc = new Set([...excluded].map((value) => value.normalize('NFC')))
+
+  const candidates = planUnicodeCorrections(
+    existing,
+    models,
+    (previous, physical) =>
+      previous.missingAt === null &&
+      previous.isFileModel === physical.isFileModel &&
+      previous.isPackage === physical.isPackage &&
+      !excludedNfc.has(physical.path.normalize('NFC')),
+    completeTraversal,
+  )
+
+  if (candidates.length === 0) return []
+
+  const modelsByPath = new Map(models.map((model) => [model.path, model]))
+  const approved: LegacyModelCorrection[] = []
+
+  for (const candidate of candidates) {
+    const physical = modelsByPath.get(candidate.physicalPath)
+    if (!physical) continue
+
+    const oldFiles = await db
+      .select({
+        filename: schema.modelFiles.filename,
+        size: schema.modelFiles.size,
+        mtimeMs: schema.modelFiles.mtimeMs,
+      })
+      .from(schema.modelFiles)
+      .where(and(eq(schema.modelFiles.modelId, candidate.id), isNull(schema.modelFiles.missingAt)))
+
+    if (oldFiles.length === 0 || oldFiles.length !== physical.files.length) {
+      continue
+    }
+
+    const prefix = `${physical.path}/`
+
+    const newFiles = physical.files.map((file) => ({
+      filename: physical.isFileModel
+        ? basename(file.path)
+        : file.path.startsWith(prefix)
+          ? file.path.slice(prefix.length)
+          : basename(file.path),
+      size: file.size,
+      mtimeMs: file.mtimeMs,
+    }))
+
+    const signature = (file: { filename: string; size: number; mtimeMs: number | null }) =>
+      JSON.stringify([file.filename.normalize('NFC'), file.size, file.mtimeMs])
+
+    if (
+      oldFiles.some((file) => file.mtimeMs === null || file.mtimeMs <= 0) ||
+      newFiles.some((file) => file.mtimeMs <= 0)
+    ) {
+      continue
+    }
+
+    // Distinct physical filenames must not collapse to the same identity.
+    if (
+      new Set(oldFiles.map((file) => file.filename.normalize('NFC'))).size !== oldFiles.length ||
+      new Set(newFiles.map((file) => file.filename.normalize('NFC'))).size !== newFiles.length
+    ) {
+      continue
+    }
+
+    const previousSignatures = oldFiles.map(signature).sort()
+    const physicalSignatures = newFiles.map(signature).sort()
+
+    if (previousSignatures.every((value, index) => value === physicalSignatures[index])) {
+      approved.push(candidate)
+    }
+  }
+
+  return approved
+}
+
+/** Apply only the identity corrections approved by the safety checks. */
+async function applyLegacyModelCorrections(
+  db: Database,
+  libraryId: string,
+  corrections: LegacyModelCorrection[],
+): Promise<number> {
+  if (corrections.length === 0) return 0
+
+  return db.transaction(async (tx) => {
+    for (const correction of corrections) {
+      const updated = await tx
+        .update(schema.models)
+        .set({
+          path: correction.physicalPath,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.models.id, correction.id),
+            eq(schema.models.libraryId, libraryId),
+            eq(schema.models.path, correction.previousPath),
+            isNull(schema.models.missingAt),
+          ),
+        )
+        .returning({ id: schema.models.id })
+
+      if (updated.length !== 1) {
+        throw new Error('Legacy Unicode model identity changed during reconciliation')
+      }
+
+      // The old physical path could not be resolved. Recompute derived
+      // information without deleting file identities or associations.
+      await tx
+        .update(schema.modelFiles)
+        .set({
+          digest: null,
+          thumbKey: null,
+          thumbState: 'pending',
+          thumbError: null,
+          analysisState: 'pending',
+          analysisError: null,
+          triangleCount: null,
+          bboxX: null,
+          bboxY: null,
+          bboxZ: null,
+          manifold: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.modelFiles.modelId, correction.id),
+            isNull(schema.modelFiles.missingAt),
+            eq(schema.modelFiles.previewable, true),
+          ),
+        )
+    }
+
+    return corrections.length
+  })
+}
+
 /**
  * Recognises a renamed or moved model folder by its files, and updates its
  * `path` in place so the ordinary upsert below finds it and treats it as the
@@ -591,21 +951,33 @@ async function foldRenamedModels(
   models: GroupedModel[],
   excluded: Set<string>,
 ): Promise<number> {
-  const live = await db
+  const existing = await db
     .select({
       id: schema.models.id,
       path: schema.models.path,
       isFileModel: schema.models.isFileModel,
+      missingAt: schema.models.missingAt,
     })
     .from(schema.models)
-    .where(and(eq(schema.models.libraryId, libraryId), isNull(schema.models.missingAt)))
+    .where(eq(schema.models.libraryId, libraryId))
+
+  const live = existing.filter((row) => row.missingAt === null)
 
   const seenPaths = new Set(models.map((model) => model.path))
-  const knownPaths = new Set(live.map((row) => row.path))
+
+  // Missing rows still occupy their unique database paths.
+  const knownPaths = new Set(existing.map((row) => row.path))
+
+  const discoveredNfc = new Set(models.map((model) => model.path.normalize('NFC')))
+
+  const existingNfc = new Set(existing.map((row) => row.path.normalize('NFC')))
 
   // About to be marked missing this scan, unless one of them turns out to be
   // the other side of a rename found below.
-  const missing = live.filter((row) => !row.isFileModel && !seenPaths.has(row.path))
+  const missing = live.filter(
+    (row) =>
+      !row.isFileModel && !seenPaths.has(row.path) && !discoveredNfc.has(row.path.normalize('NFC')),
+  )
   if (missing.length === 0) return 0
 
   const missingFiles = await db
@@ -648,6 +1020,10 @@ async function foldRenamedModels(
     if (model.isFileModel) continue
     if (knownPaths.has(model.path)) continue // an existing model, not a new one
     if (excluded.has(model.path)) continue // the user removed whatever lands here
+
+    // Unicode-equivalent identities belong to the stricter
+    // reconciliation planner, not the ordinary rename detector.
+    if (existingNfc.has(model.path.normalize('NFC'))) continue
 
     const prefix = `${model.path}/`
     const fingerprint = fingerprintOf(

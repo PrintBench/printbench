@@ -70,11 +70,14 @@ describe('key construction', () => {
     expect(keyOf(adapter, 'Dragon\\body.stl')).toBe('models/Dragon/body.stl')
   })
 
-  it('normalises unicode to NFC', () => {
+  it('preserves distinct Unicode object keys', () => {
     const adapter = new S3Adapter(base)
-    // "Pokémon" decomposed must not become a different key from the composed
-    // form, or the same file is two objects.
-    expect(keyOf(adapter, 'Pokémon/x.stl')).toBe('models/Pokémon/x.stl')
+    const nfc = 'Pok\u00e9mon/x.stl'
+    const nfd = 'Poke\u0301mon/x.stl'
+
+    expect(keyOf(adapter, nfc)).toBe(`models/${nfc}`)
+    expect(keyOf(adapter, nfd)).toBe(`models/${nfd}`)
+    expect(keyOf(adapter, nfc)).not.toBe(keyOf(adapter, nfd))
   })
 
   /*
@@ -358,5 +361,85 @@ describe('error messages', () => {
     expect(describeS3Error({ $metadata: { httpStatusCode: 403 } }, 'prints')).toMatch(
       /not allowed/i,
     )
+  })
+})
+
+describe('Unicode storage identities', () => {
+  const nfc = 'Osterb\u00e4r'
+  const nfd = 'Osterba\u0308r'
+
+  it('preserves distinct Unicode keys returned by listing', async () => {
+    const adapter = new S3Adapter(base)
+
+    const send = vi.fn(async () => ({
+      Contents: [
+        {
+          Key: `models/${nfc}.stl`,
+          Size: 84,
+        },
+        {
+          Key: `models/${nfd}.stl`,
+          Size: 134,
+        },
+      ],
+      CommonPrefixes: [{ Prefix: `models/${nfc}/` }, { Prefix: `models/${nfd}/` }],
+    }))
+
+    ;(adapter as unknown as { client: { send: unknown } }).client = { send }
+
+    const entries = await adapter.list('')
+
+    expect(entries).toHaveLength(4)
+
+    expect(entries.filter((entry) => !entry.isDirectory).map((entry) => entry.path)).toEqual([
+      `${nfc}.stl`,
+      `${nfd}.stl`,
+    ])
+
+    expect(entries.filter((entry) => entry.isDirectory).map((entry) => entry.path)).toEqual([
+      nfc,
+      nfd,
+    ])
+  })
+
+  it('uses the exact mixed Unicode key for object metadata', async () => {
+    const adapter = new S3Adapter(base)
+    const sent = stubClient(adapter)
+
+    const relative = `${nfc}/${nfd}.stl`
+
+    const entry = await adapter.stat(relative)
+
+    expect(entry?.path).toBe(relative)
+
+    expect(sent[0]).toMatchObject({
+      name: HeadObjectCommand.name,
+      input: {
+        Bucket: 'prints',
+        Key: `models/${relative}`,
+      },
+    })
+  })
+
+  it('does not treat distinct Unicode keys as the same move target', async () => {
+    const adapter = managed()
+    const sent = stubClient(adapter)
+
+    await adapter.move(`${nfc}.stl`, `${nfd}.stl`)
+
+    expect(sent.map((command) => command.name)).toEqual([
+      HeadObjectCommand.name,
+      CopyObjectCommand.name,
+      DeleteObjectCommand.name,
+    ])
+
+    expect(sent[1]?.input).toMatchObject({
+      Key: `models/${nfd}.stl`,
+      CopySource: `prints/models/${encodeURIComponent(nfc)}.stl`,
+    })
+
+    expect(sent[2]?.input).toMatchObject({
+      Key: `models/${nfc}.stl`,
+    })
   })
 })

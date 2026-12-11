@@ -2,14 +2,13 @@
  * Path normalisation and ignore rules.
  *
  * Every path that enters the system passes through here, so the rest of the app
- * can assume one canonical form: POSIX separators, NFC-normalised, no leading
- * or trailing slash, relative to a library root.
+ * can assume POSIX separators, no leading or trailing slash, and paths
+ * relative to a library root.
  *
- * This matters more than it looks. macOS writes filenames in NFD (so "ü" is
- * "u" + combining diaeresis), Linux stores whatever bytes it was given, and
- * Windows uses backslashes and compares case-insensitively. Without a single
- * normalisation point, the same file scanned from two machines produces two
- * different rows.
+ * Preserve the original Unicode representation of physical path components.
+ * Canonically equivalent Unicode names can identify different files on Linux
+ * and different objects in S3. Normalising physical paths can therefore make
+ * existing files inaccessible or collapse distinct storage identities.
  */
 
 /** Names that are never files worth indexing, matched case-insensitively. */
@@ -66,16 +65,15 @@ export function isPrintBenchMetadataFilename(name: string): boolean {
 }
 
 /**
- * Converts a native path to the canonical form.
+ * Normalises path separators without changing Unicode characters.
  *
- * NFC rather than NFD because it is the shorter, more widely expected form,
- * and because Postgres comparisons are byte-wise: two spellings of the same
- * name would otherwise be two different rows.
+ * Physical filenames must retain their original Unicode representation.
+ * Unicode normalisation belongs in display text, search, or explicitly
+ * validated legacy identity reconciliation, not filesystem path handling.
  */
 export function normalizePath(input: string): string {
   return input
     .replace(/\\/g, '/')
-    .normalize('NFC')
     .replace(/\/+/g, '/')
     .replace(/^\/+|\/+$/g, '')
 }

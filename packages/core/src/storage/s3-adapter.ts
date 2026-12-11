@@ -127,7 +127,7 @@ export class S3Adapter implements StorageAdapter {
   private pathFor(key: string): string {
     const withoutPrefix =
       this.prefix && key.startsWith(`${this.prefix}/`) ? key.slice(this.prefix.length + 1) : key
-    return withoutPrefix.normalize('NFC')
+    return withoutPrefix
   }
 
   private assertWritable(): void {

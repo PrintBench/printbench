@@ -1,7 +1,7 @@
 // @covers SCAN-003
 // @bug 7cf75b9
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { eq, sql } from 'drizzle-orm'
@@ -183,5 +183,147 @@ describe('rename detection', { tags: ['integration'] }, () => {
       .from(schema.modelFiles)
       .where(eq(schema.modelFiles.id, original.id))
     expect(stillMissing[0]?.missingAt).not.toBeNull()
+  })
+
+  it('does not override rejected Unicode filename reconciliation', async () => {
+    const composed = 'Osterb\u00e4r.stl'
+    const decomposed = 'Osterba\u0308r.stl'
+
+    await rename(path.join(root, 'Widget', 'part.stl'), path.join(root, 'Widget', composed))
+
+    await scan()
+
+    const original = await fileRow(composed)
+    if (!original) throw new Error('Composed fixture missing')
+
+    await handleFileDigest({ fileId: original.id })
+
+    const digested = await fileRow(composed)
+    expect(digested?.digest).toBeTruthy()
+
+    const physicalPath = path.join(root, 'Widget', decomposed)
+
+    await rename(path.join(root, 'Widget', composed), physicalPath)
+
+    // Keep identical content but deliberately change the mtime.
+    // The scanner must not consider this a corroborated legacy
+    // Unicode path correction.
+    const changedTime = new Date(Number(original.mtimeMs) + 10000)
+
+    await utimes(physicalPath, changedTime, changedTime)
+
+    await scan()
+
+    const fresh = await fileRow(decomposed)
+    if (!fresh) throw new Error('Decomposed fixture missing')
+
+    expect(fresh.id).not.toBe(original.id)
+
+    const oldBeforeDigest = await fileRow(composed)
+    expect(oldBeforeDigest?.missingAt).toBeTruthy()
+
+    await handleFileDigest({ fileId: fresh.id })
+
+    const oldAfterDigest = await fileRow(composed)
+    const newAfterDigest = await fileRow(decomposed)
+
+    // A matching digest must not bypass the scanner's rejected
+    // Unicode identity reconciliation.
+    expect(oldAfterDigest?.id).toBe(original.id)
+    expect(oldAfterDigest?.missingAt).toBeTruthy()
+
+    expect(newAfterDigest?.id).toBe(fresh.id)
+    expect(newAfterDigest?.missingAt).toBeNull()
+    expect(newAfterDigest?.digest).toBe(digested?.digest)
+  })
+
+  it('preserves a missing identity with a Unicode-equivalent sibling', async () => {
+    const composed = 'Osterb\u00e4r.stl'
+    const decomposed = 'Osterba\u0308r.stl'
+    const renamed = 'replacement.stl'
+
+    await rename(path.join(root, 'Widget', 'part.stl'), path.join(root, 'Widget', composed))
+
+    await writeFile(path.join(root, 'Widget', decomposed), 'different physical content')
+
+    await scan()
+
+    const original = await fileRow(composed)
+    const sibling = await fileRow(decomposed)
+
+    if (!original || !sibling) {
+      throw new Error('Unicode fixture missing')
+    }
+
+    expect(original.id).not.toBe(sibling.id)
+
+    await handleFileDigest({ fileId: original.id })
+
+    const digested = await fileRow(composed)
+    expect(digested?.digest).toBeTruthy()
+
+    await rename(path.join(root, 'Widget', composed), path.join(root, 'Widget', renamed))
+
+    await scan()
+
+    const fresh = await fileRow(renamed)
+    if (!fresh) throw new Error('Replacement fixture missing')
+
+    expect(fresh.id).not.toBe(original.id)
+
+    await handleFileDigest({ fileId: fresh.id })
+
+    expect((await fileRow(composed))?.id).toBe(original.id)
+    expect((await fileRow(composed))?.missingAt).toBeTruthy()
+
+    expect((await fileRow(decomposed))?.id).toBe(sibling.id)
+    expect((await fileRow(decomposed))?.missingAt).toBeNull()
+
+    expect((await fileRow(renamed))?.id).toBe(fresh.id)
+    expect((await fileRow(renamed))?.missingAt).toBeNull()
+    expect((await fileRow(renamed))?.digest).toBe(digested?.digest)
+  })
+
+  it('preserves a fresh identity with a Unicode-equivalent sibling', async () => {
+    const composed = 'Osterb\u00e4r.stl'
+    const decomposed = 'Osterba\u0308r.stl'
+
+    await writeFile(path.join(root, 'Widget', composed), 'different physical content')
+
+    await scan()
+
+    const original = await fileRow('part.stl')
+    const sibling = await fileRow(composed)
+
+    if (!original || !sibling) {
+      throw new Error('Unicode fixture missing')
+    }
+
+    await handleFileDigest({ fileId: original.id })
+
+    const digested = await fileRow('part.stl')
+    expect(digested?.digest).toBeTruthy()
+
+    await rename(path.join(root, 'Widget', 'part.stl'), path.join(root, 'Widget', decomposed))
+
+    await scan()
+
+    const fresh = await fileRow(decomposed)
+    if (!fresh) throw new Error('Replacement fixture missing')
+
+    expect(fresh.id).not.toBe(original.id)
+    expect(fresh.id).not.toBe(sibling.id)
+
+    await handleFileDigest({ fileId: fresh.id })
+
+    expect((await fileRow('part.stl'))?.id).toBe(original.id)
+    expect((await fileRow('part.stl'))?.missingAt).toBeTruthy()
+
+    expect((await fileRow(composed))?.id).toBe(sibling.id)
+    expect((await fileRow(composed))?.missingAt).toBeNull()
+
+    expect((await fileRow(decomposed))?.id).toBe(fresh.id)
+    expect((await fileRow(decomposed))?.missingAt).toBeNull()
+    expect((await fileRow(decomposed))?.digest).toBe(digested?.digest)
   })
 })

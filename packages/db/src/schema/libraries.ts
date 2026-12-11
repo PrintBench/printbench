@@ -136,7 +136,7 @@ export const libraryDirs = pgTable(
     libraryId: uuid('library_id')
       .notNull()
       .references(() => libraries.id, { onDelete: 'cascade' }),
-    /** POSIX separators, NFC-normalized, relative to the library root. */
+    /** POSIX separators, original Unicode, relative to the library root. */
     relPath: text('rel_path').notNull(),
     mtimeMs: bigint('mtime_ms', { mode: 'number' }),
     entryCount: integer('entry_count').notNull().default(0),

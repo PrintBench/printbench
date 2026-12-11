@@ -15,7 +15,7 @@
 import type { Readable } from 'node:stream'
 
 export interface StorageEntry {
-  /** POSIX, NFC-normalised, relative to the library root. */
+  /** POSIX, Unicode-preserving, relative to the library root. */
   path: string
   isDirectory: boolean
   size: number

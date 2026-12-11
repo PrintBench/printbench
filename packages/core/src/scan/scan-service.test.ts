@@ -311,6 +311,39 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   describe('safety guards', () => {
+    it('aborts when the real directory depth limit is exceeded', async () => {
+      await scan()
+
+      const before = await liveModels()
+
+      const deep = Array.from({ length: 30 }, (_, index) => `level-${index}`).join('/')
+
+      await mkdir(path.join(root, deep), {
+        recursive: true,
+      })
+
+      await writeFile(path.join(root, deep, 'deep-part.stl'), 'deep traversal fixture')
+
+      const outcome = await scan({
+        mode: 'deep',
+        force: true,
+      })
+
+      expect(outcome.status).toBe('aborted')
+      expect(outcome.abortReason).toBe('storage_unavailable')
+
+      expect(outcome.errors.some((entry) => entry.reason.includes('Exceeded max depth'))).toBe(true)
+
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.modelsMissing).toBe(0)
+      expect(outcome.modelsRenamed).toBe(0)
+      expect(outcome.filesCreated).toBe(0)
+      expect(outcome.filesMissing).toBe(0)
+
+      expect(await liveModels()).toEqual(before)
+      expect(await missingModelCount()).toBe(0)
+    })
+
     it('aborts when the library root has vanished', async () => {
       await scan()
       await rm(root, { recursive: true, force: true })
@@ -556,6 +589,944 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       expect(stillBridge.rows[0]?.path).toBe('Terrain/Bridge')
 
       await db.execute(sql`DELETE FROM model_exclusions WHERE library_id = ${LIBRARY_ID}`)
+    })
+  })
+
+  describe('legacy Unicode filename reconciliation', () => {
+    it('ordinary scans do not reinterpret a newly indexed Unicode filename', async () => {
+      const folder = 'Dragons/Blue Dragon'
+      const composed = 'Osterb\u00e4r.stl'
+      const decomposed = 'Osterba\u0308r.stl'
+
+      await writeFile(path.join(root, folder, composed), 'ordinary Unicode filename fixture')
+
+      await scan()
+
+      const original = await db.execute<{ id: string }>(sql`
+        SELECT f.id
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename = ${composed}
+      `)
+
+      const originalId = original.rows[0]?.id
+
+      expect(originalId).toBeTruthy()
+
+      // A physical rename normally preserves size and modification
+      // time. Those values do not prove a historical NFC defect.
+      await rename(path.join(root, folder, composed), path.join(root, folder, decomposed))
+
+      const outcome = await scan()
+
+      expect(outcome.status).toBe('succeeded')
+
+      const records = await db.execute<{
+        id: string
+        filename: string
+        missing_at: Date | null
+      }>(sql`
+        SELECT f.id, f.filename, f.missing_at
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename IN (${composed}, ${decomposed})
+      `)
+
+      expect(records.rows).toHaveLength(2)
+
+      const previous = records.rows.find((row) => row.filename === composed)
+
+      const physical = records.rows.find((row) => row.filename === decomposed)
+
+      expect(previous?.id).toBe(originalId)
+      expect(previous?.missing_at).toBeTruthy()
+
+      expect(physical?.id).toBeTruthy()
+      expect(physical?.id).not.toBe(originalId)
+      expect(physical?.missing_at).toBeNull()
+
+      // Subsequent scans must retain the same separate identities.
+      await scan({ mode: 'fast' })
+
+      const repeated = await db.execute<{ id: string }>(sql`
+        SELECT f.id
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename = ${decomposed}
+      `)
+
+      expect(repeated.rows[0]?.id).toBe(physical?.id)
+    })
+
+    const nfc = 'Osterb\u00e4r.stl'
+    const nfd = 'Osterba\u0308r.stl'
+    const folder = 'Dragons/Blue Dragon'
+
+    async function unicodeFiles() {
+      const result = await db.execute<{
+        id: string
+        filename: string
+        digest: string | null
+        analysis_state: string
+        thumb_state: string
+        analysis_error: string | null
+        thumb_error: string | null
+        missing_at: Date | null
+      }>(sql`
+        SELECT f.id, f.filename, f.digest,
+          f.analysis_state, f.thumb_state,
+          f.analysis_error, f.thumb_error, f.missing_at
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename IN (${nfc}, ${nfd})
+        ORDER BY f.filename
+      `)
+      return result.rows
+    }
+
+    it('preserves file identity while recovering a legacy NFC filename', async () => {
+      await writeFile(path.join(root, folder, nfd), 'unicode mesh')
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await unicodeFiles())[0]!
+      expect(before.filename).toBe(nfd)
+
+      // Simulate the filename persisted by an older PrintBench release.
+      await db.execute(sql`
+        UPDATE model_files
+        SET filename = ${nfc},
+          digest = NULL,
+          analysis_state = 'failed',
+          thumb_state = 'failed',
+          analysis_error = 'ENOENT',
+          thumb_error = 'ENOENT'
+        WHERE id = ${before.id}
+      `)
+
+      const queued: string[] = []
+
+      const outcome = await scan({
+        repairLegacyUnicode: true,
+        onDerivedWork: (ids: string[]) => {
+          queued.push(...ids)
+        },
+      })
+
+      const after = await unicodeFiles()
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.filesCreated).toBe(0)
+      expect(outcome.filesMissing).toBe(0)
+      expect(after).toHaveLength(1)
+      expect(after[0]?.id).toBe(before.id)
+      expect(after[0]?.filename).toBe(nfd)
+      expect(after[0]?.missing_at).toBeNull()
+      expect(after[0]?.digest).toBeNull()
+      expect(after[0]?.analysis_state).toBe('pending')
+      expect(after[0]?.thumb_state).toBe('pending')
+      expect(after[0]?.analysis_error).toBeNull()
+      expect(after[0]?.thumb_error).toBeNull()
+      expect(queued).toContain(before.id)
+
+      const repeated = await scan({ repairLegacyUnicode: true })
+
+      expect(repeated.filesCreated).toBe(0)
+      expect(repeated.filesMissing).toBe(0)
+      expect((await unicodeFiles())[0]?.id).toBe(before.id)
+    })
+
+    it('preserves distinct composed and decomposed files', async () => {
+      await writeFile(path.join(root, folder, nfc), 'first mesh', {
+        flag: 'wx',
+      })
+      await writeFile(path.join(root, folder, nfd), 'second mesh', {
+        flag: 'wx',
+      })
+
+      await scan({ repairLegacyUnicode: true })
+
+      const before = await unicodeFiles()
+
+      expect(before).toHaveLength(2)
+      expect(new Set(before.map((file) => file.id)).size).toBe(2)
+      expect(new Set(before.map((file) => file.filename))).toEqual(new Set([nfc, nfd]))
+
+      await scan({ repairLegacyUnicode: true })
+
+      expect(await unicodeFiles()).toEqual(before)
+    })
+
+    it('does not reconcile when file metadata disagrees', async () => {
+      await writeFile(path.join(root, folder, nfd), 'original mesh')
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await unicodeFiles())[0]!
+
+      await db.execute(sql`
+        UPDATE model_files
+        SET filename = ${nfc}, size = size + 100
+        WHERE id = ${before.id}
+      `)
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+      const after = await unicodeFiles()
+
+      expect(outcome.filesCreated).toBe(1)
+      expect(after).toHaveLength(2)
+
+      const legacy = after.find((file) => file.id === before.id)
+      const physical = after.find((file) => file.filename === nfd)
+
+      expect(legacy?.missing_at).not.toBeNull()
+      expect(physical?.id).not.toBe(before.id)
+    })
+
+    it('does not overwrite an existing physical destination record', async () => {
+      await writeFile(path.join(root, folder, nfd), 'original mesh')
+      await scan({ repairLegacyUnicode: true })
+
+      const original = (await unicodeFiles())[0]!
+
+      await db.execute(sql`
+        INSERT INTO model_files (
+          model_id, filename, extension, category, size,
+          mtime_ms, missing_at
+        )
+        SELECT model_id, ${nfc}, extension, category, size,
+          mtime_ms, now()
+        FROM model_files
+        WHERE id = ${original.id}
+      `)
+
+      await scan({ repairLegacyUnicode: true })
+
+      const after = await unicodeFiles()
+
+      expect(after).toHaveLength(2)
+      expect(after.find((file) => file.filename === nfd)?.id).toBe(original.id)
+      expect(after.find((file) => file.filename === nfc)?.missing_at).not.toBeNull()
+    })
+  })
+
+  describe('legacy Unicode model reconciliation', () => {
+    const nfc = 'Osterb\u00e4r'
+    const nfd = 'Osterba\u0308r'
+
+    async function modelIdentity(modelPath: string) {
+      const result = await db.execute<{
+        id: string
+        public_id: string
+        path: string
+        notes: string | null
+        missing_at: Date | null
+      }>(sql`
+        SELECT id, public_id, path, notes, missing_at
+        FROM models
+        WHERE library_id = ${LIBRARY_ID}
+          AND path = ${modelPath}
+      `)
+
+      return result.rows[0]
+    }
+
+    async function addModel(modelPath: string) {
+      await mkdir(path.join(root, modelPath), { recursive: true })
+      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode model content')
+    }
+
+    it('preserves model identity, public ID, notes and file identity', async () => {
+      const physical = `Dragons/${nfd}`
+      const legacy = `Dragons/${nfc}`
+
+      await addModel(physical)
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await modelIdentity(physical))!
+
+      const filesBefore = await db.execute<{ id: string }>(sql`
+        SELECT id FROM model_files
+        WHERE model_id = ${before.id}
+      `)
+
+      await db.execute(sql`
+        UPDATE models
+        SET path = ${legacy}, notes = 'Preserve this metadata'
+        WHERE id = ${before.id}
+      `)
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+      const after = await modelIdentity(physical)
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.modelsMissing).toBe(0)
+      expect(outcome.modelsRenamed).toBe(1)
+      expect(after?.id).toBe(before.id)
+      expect(after?.public_id).toBe(before.public_id)
+      expect(after?.notes).toBe('Preserve this metadata')
+      expect(after?.missing_at).toBeNull()
+
+      const filesAfter = await db.execute<{ id: string }>(sql`
+        SELECT id FROM model_files
+        WHERE model_id = ${before.id}
+      `)
+
+      expect(filesAfter.rows).toEqual(filesBefore.rows)
+
+      const repeated = await scan({ repairLegacyUnicode: true })
+
+      expect(repeated.modelsCreated).toBe(0)
+      expect(repeated.modelsRenamed).toBe(0)
+      expect((await modelIdentity(physical))?.id).toBe(before.id)
+    })
+
+    it('preserves separate composed and decomposed directories', async () => {
+      const first = `Dragons/${nfc}`
+      const second = `Dragons/${nfd}`
+
+      await addModel(first)
+      await addModel(second)
+
+      await scan({ repairLegacyUnicode: true })
+
+      const beforeFirst = (await modelIdentity(first))!
+      const beforeSecond = (await modelIdentity(second))!
+
+      expect(beforeFirst.id).not.toBe(beforeSecond.id)
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.modelsRenamed).toBe(0)
+      expect((await modelIdentity(first))?.id).toBe(beforeFirst.id)
+      expect((await modelIdentity(second))?.id).toBe(beforeSecond.id)
+    })
+
+    it('recognises multiple Unicode corrections before the mass guard', async () => {
+      const folders = [
+        `Unicode/${nfd}-One`,
+        `Unicode/${nfd}-Two`,
+        `Unicode/${nfd}-Three`,
+        `Unicode/${nfd}-Four`,
+      ]
+
+      for (const folder of folders) await addModel(folder)
+
+      await scan({ repairLegacyUnicode: true })
+
+      const ids = new Map<string, string>()
+
+      for (const folder of folders) {
+        const before = (await modelIdentity(folder))!
+
+        ids.set(folder, before.id)
+
+        await db.execute(sql`
+          UPDATE models
+          SET path = ${folder.normalize('NFC')}
+          WHERE id = ${before.id}
+        `)
+      }
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.modelsRenamed).toBe(4)
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.modelsMissing).toBe(0)
+
+      for (const folder of folders) {
+        expect((await modelIdentity(folder))?.id).toBe(ids.get(folder))
+      }
+    })
+
+    it('does not apply Unicode corrections when the mass guard aborts', async () => {
+      const physical = `Unicode/${nfd}`
+      const legacy = physical.normalize('NFC')
+
+      await addModel(physical)
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await modelIdentity(physical))!
+
+      await db.execute(sql`
+        UPDATE models SET path = ${legacy}
+        WHERE id = ${before.id}
+      `)
+
+      await rm(path.join(root, 'Dragons'), {
+        recursive: true,
+        force: true,
+      })
+
+      await rm(path.join(root, 'Terrain'), {
+        recursive: true,
+        force: true,
+      })
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+
+      expect(outcome.status).toBe('aborted')
+      expect(outcome.abortReason).toBe('mass_disappearance')
+      expect((await modelIdentity(legacy))?.id).toBe(before.id)
+      expect(await modelIdentity(physical)).toBeUndefined()
+    })
+
+    it('preserves a legacy loose-file model identity', async () => {
+      const physical = `${nfd}.stl`
+      const legacy = `${nfc}.stl`
+
+      await writeFile(path.join(root, physical), 'unicode mesh')
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await modelIdentity(physical))!
+
+      await db.execute(sql`
+        UPDATE models SET path = ${legacy}
+        WHERE id = ${before.id}
+      `)
+
+      await db.execute(sql`
+        UPDATE model_files SET filename = ${legacy}
+        WHERE model_id = ${before.id}
+      `)
+
+      const outcome = await scan({ repairLegacyUnicode: true })
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.filesCreated).toBe(0)
+      expect(outcome.modelsMissing).toBe(0)
+      expect((await modelIdentity(physical))?.id).toBe(before.id)
+    })
+  })
+
+  describe('legacy Unicode exclusion protection', () => {
+    it('ordinary scans do not reinterpret newly created Unicode exclusions', async () => {
+      const composed = `Dragons/${nfc}`
+      const decomposed = `Dragons/${nfd}`
+
+      await addPhysicalModel(decomposed)
+      await addExcludedPath(composed)
+
+      try {
+        const outcome = await scan()
+
+        expect(outcome.status).toBe('succeeded')
+        expect(outcome.modelsExcluded).toBe(0)
+
+        expect((await liveModels()).map((model) => model.path)).toContain(decomposed)
+
+        const stored = await db.execute<{ path: string }>(sql`
+          SELECT path FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+
+        expect(stored.rows.map((row) => row.path)).toEqual([composed])
+
+        const repeated = await scan({ mode: 'fast' })
+
+        expect(repeated.modelsExcluded).toBe(0)
+        expect(repeated.modelsCreated).toBe(0)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('preserves exclusion metadata and the corrected physical path across ordinary scans', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await addPhysicalModel(physical)
+      await addExcludedPath(legacy)
+
+      try {
+        await db.execute(sql`
+          UPDATE model_exclusions
+          SET
+            name = 'Original exclusion name',
+            excluded_at = '2025-01-15T12:00:00Z',
+            excluded_by = 'unicode-regression-user'
+          WHERE library_id = ${LIBRARY_ID}
+            AND path = ${legacy}
+        `)
+
+        const before = await db.execute(sql`
+          SELECT name, excluded_at, excluded_by
+          FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+            AND path = ${legacy}
+        `)
+
+        const repaired = await scan({
+          repairLegacyUnicode: true,
+        })
+
+        expect(repaired.status).toBe('succeeded')
+        expect(repaired.modelsExcluded).toBe(1)
+
+        const after = await db.execute(sql`
+          SELECT name, excluded_at, excluded_by
+          FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+            AND path = ${physical}
+        `)
+
+        expect(after.rows).toHaveLength(1)
+        expect(after.rows).toEqual(before.rows)
+
+        // A genuinely distinct composed path appears later.
+        // It must not inherit the repaired physical exclusion.
+        await addPhysicalModel(legacy)
+
+        const repeated = await scan()
+
+        expect(repeated.status).toBe('succeeded')
+        expect(repeated.modelsExcluded).toBe(1)
+
+        const paths = (await liveModels()).map((model) => model.path)
+
+        expect(paths).toContain(legacy)
+        expect(paths).not.toContain(physical)
+
+        const stored = await db.execute<{ path: string }>(sql`
+          SELECT path FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+
+        expect(stored.rows.map((row) => row.path)).toEqual([physical])
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('does not persist exclusion corrections when the mass disappearance guard aborts', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await scan()
+
+      await addPhysicalModel(physical)
+      await addExcludedPath(legacy)
+
+      try {
+        await rm(path.join(root, 'Terrain'), {
+          recursive: true,
+          force: true,
+        })
+
+        await rm(path.join(root, 'Boxes'), {
+          recursive: true,
+          force: true,
+        })
+
+        const outcome = await scan({
+          repairLegacyUnicode: true,
+        })
+
+        expect(outcome.status).toBe('aborted')
+        expect(outcome.abortReason).toBe('mass_disappearance')
+
+        const stored = await db.execute<{ path: string }>(sql`
+          SELECT path FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+
+        expect(stored.rows.map((row) => row.path)).toEqual([legacy])
+        expect(await missingModelCount()).toBe(0)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    const nfc = 'Osterb\u00e4r'
+    const nfd = 'Osterba\u0308r'
+
+    async function addExcludedPath(modelPath: string) {
+      await db.execute(sql`
+        INSERT INTO model_exclusions (
+          library_id, path, name
+        )
+        VALUES (
+          ${LIBRARY_ID},
+          ${modelPath},
+          'Excluded Unicode model'
+        )
+      `)
+    }
+
+    async function addPhysicalModel(modelPath: string) {
+      await mkdir(path.join(root, modelPath), { recursive: true })
+      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode mesh')
+    }
+
+    it('does not recreate a model excluded under its legacy NFC path', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await addPhysicalModel(physical)
+      await addExcludedPath(legacy)
+
+      try {
+        const outcome = await scan({ repairLegacyUnicode: true })
+
+        expect(outcome.status).toBe('succeeded')
+        expect(outcome.modelsExcluded).toBe(1)
+
+        expect((await liveModels()).map((model) => model.path)).not.toContain(physical)
+
+        const stored = await db.execute<{ path: string }>(sql`
+          SELECT path FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+
+        expect(stored.rows.map((row) => row.path)).toEqual([physical])
+
+        const repeated = await scan()
+
+        expect(repeated.modelsCreated).toBe(0)
+        expect(repeated.modelsExcluded).toBe(1)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('restores an excluded model when its legacy exclusion is removed', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await addPhysicalModel(physical)
+      await addExcludedPath(legacy)
+
+      try {
+        await scan({ repairLegacyUnicode: true })
+
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+            AND path = ${physical}
+        `)
+
+        const outcome = await scan()
+
+        expect(outcome.modelsCreated).toBe(1)
+
+        expect((await liveModels()).map((model) => model.path)).toContain(physical)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('does not exclude a distinct Unicode path when an exact match exists', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await addPhysicalModel(legacy)
+      await addPhysicalModel(physical)
+      await addExcludedPath(legacy)
+
+      try {
+        const outcome = await scan()
+        const paths = (await liveModels()).map((model) => model.path)
+
+        expect(outcome.status).toBe('succeeded')
+        expect(outcome.modelsExcluded).toBe(1)
+        expect(paths).not.toContain(legacy)
+        expect(paths).toContain(physical)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('refuses to reinterpret an exclusion over an active model', async () => {
+      const legacy = `Dragons/${nfc}`
+      const physical = `Dragons/${nfd}`
+
+      await addPhysicalModel(physical)
+      await scan()
+      await addExcludedPath(legacy)
+
+      try {
+        await expect(scan({ repairLegacyUnicode: true })).rejects.toThrow(
+          'Legacy Unicode exclusion conflicts with an active model',
+        )
+
+        expect((await liveModels()).map((model) => model.path)).toContain(physical)
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+
+    it('refuses ambiguous exclusions before indexing models', async () => {
+      const legacy = 'Unicode/\u00e9-\u00e9'
+      const first = 'Unicode/e\u0301-\u00e9'
+      const second = 'Unicode/\u00e9-e\u0301'
+
+      await addPhysicalModel(first)
+      await addPhysicalModel(second)
+      await addExcludedPath(legacy)
+
+      try {
+        await expect(scan({ repairLegacyUnicode: true })).rejects.toThrow(
+          'Ambiguous legacy Unicode exclusion',
+        )
+
+        expect(await liveModels()).toEqual([])
+      } finally {
+        await db.execute(sql`
+          DELETE FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+      }
+    })
+  })
+
+  describe('Unicode reconciliation safety', () => {
+    const nfc = 'Osterb\u00e4r'
+    const nfd = 'Osterba\u0308r'
+
+    async function addModel(modelPath: string) {
+      await mkdir(path.join(root, modelPath), {
+        recursive: true,
+      })
+
+      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode safety fixture')
+    }
+
+    async function identity(modelPath: string) {
+      const result = await db.execute<{
+        id: string
+        path: string
+        missing_at: Date | null
+      }>(sql`
+        SELECT id, path, missing_at
+        FROM models
+        WHERE library_id = ${LIBRARY_ID}
+          AND path = ${modelPath}
+      `)
+
+      return result.rows[0]
+    }
+
+    it('does not let ordinary rename detection bypass rejected Unicode metadata', async () => {
+      const physical = `Dragons/${nfd}`
+      const legacy = `Dragons/${nfc}`
+
+      await addModel(physical)
+      await scan({ repairLegacyUnicode: true })
+
+      const before = (await identity(physical))!
+
+      await db.execute(sql`
+        UPDATE models
+        SET path = ${legacy}
+        WHERE id = ${before.id}
+      `)
+
+      // Size and filename still match the ordinary folder fingerprint,
+      // but the Unicode planner must reject this modification time.
+      await db.execute(sql`
+        UPDATE model_files
+        SET mtime_ms = mtime_ms + 10000
+        WHERE model_id = ${before.id}
+      `)
+
+      await scan({ repairLegacyUnicode: true })
+
+      const after = await identity(physical)
+
+      // A rejected Unicode identity must not be reassigned by
+      // a less restrictive ordinary rename detector.
+      expect(after?.id).not.toBe(before.id)
+      expect((await identity(legacy))?.id).toBe(before.id)
+    })
+
+    it('does not automatically reconcile a missing destination identity', async () => {
+      const physical = `Dragons/${nfd}`
+      const legacy = `Dragons/${nfc}`
+
+      await addModel(physical)
+      await scan({ repairLegacyUnicode: true })
+
+      const original = (await identity(physical))!
+
+      await db.execute(sql`
+        UPDATE models
+        SET missing_at = now()
+        WHERE id = ${original.id}
+      `)
+
+      const inserted = await db.execute<{ id: string }>(sql`
+        INSERT INTO models (
+          library_id, path, name, slug, public_id
+        )
+        VALUES (
+          ${LIBRARY_ID},
+          ${legacy},
+          'Legacy Unicode identity',
+          'legacy-unicode-identity',
+          'pb05-test-id'
+        )
+        RETURNING id
+      `)
+
+      const legacyId = inserted.rows[0]!.id
+
+      await db.execute(sql`
+        INSERT INTO model_files (
+          model_id, filename, extension, category,
+          size, mtime_ms, previewable
+        )
+        SELECT
+          ${legacyId}, filename, extension, category,
+          size, mtime_ms, previewable
+        FROM model_files
+        WHERE model_id = ${original.id}
+      `)
+
+      await scan({ repairLegacyUnicode: true })
+
+      expect((await identity(physical))?.id).toBe(original.id)
+      expect((await identity(legacy))?.id).toBe(legacyId)
+    })
+
+    it('does not replace a legacy file identity after incomplete traversal', async () => {
+      const folder = 'Dragons/Blue Dragon'
+      const legacy = `${nfc}.stl`
+      const physical = `${nfd}.stl`
+
+      await writeFile(path.join(root, folder, physical), 'unicode safety fixture')
+
+      await scan({ repairLegacyUnicode: true })
+
+      const original = await db.execute<{ id: string }>(sql`
+        SELECT f.id
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename = ${physical}
+      `)
+
+      const fileId = original.rows[0]!.id
+
+      await db.execute(sql`
+        UPDATE model_files
+        SET filename = ${legacy}
+        WHERE id = ${fileId}
+      `)
+
+      const adapter = storage()
+      const list = adapter.list.bind(adapter)
+
+      adapter.list = async (directory: string) => {
+        if (directory === 'Terrain/Tower') {
+          throw new Error('Synthetic incomplete traversal')
+        }
+
+        return list(directory)
+      }
+
+      const outcome = await scanLibrary({ db, storage: adapter, library }, { mode: 'deep' })
+
+      expect(outcome.status).toBe('aborted')
+      expect(outcome.abortReason).toBe('storage_unavailable')
+      expect(outcome.dirsWalked).toBeGreaterThan(0)
+      expect(outcome.filesSeen).toBeGreaterThan(0)
+
+      expect(outcome.errors).toContainEqual({
+        path: 'Terrain/Tower',
+        reason: 'Synthetic incomplete traversal',
+      })
+
+      const recorded = await db.execute<{
+        status: string
+        abort_reason: string
+        dirs_walked: number
+        files_seen: number
+        errors: unknown
+      }>(sql`
+        SELECT status, abort_reason,
+               dirs_walked, files_seen, errors
+        FROM scan_runs
+        WHERE id = ${outcome.scanRunId}
+      `)
+
+      expect(recorded.rows[0]).toMatchObject({
+        status: 'aborted',
+        abort_reason: 'storage_unavailable',
+        dirs_walked: outcome.dirsWalked,
+        files_seen: outcome.filesSeen,
+      })
+
+      expect(recorded.rows[0]?.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: 'Terrain/Tower',
+            reason: 'Synthetic incomplete traversal',
+          }),
+        ]),
+      )
+
+      // Forced scans must also reject an incomplete inventory.
+      const forced = await scanLibrary(
+        { db, storage: adapter, library },
+        { mode: 'deep', force: true, repairLegacyUnicode: true },
+      )
+
+      expect(forced.status).toBe('aborted')
+      expect(forced.abortReason).toBe('storage_unavailable')
+      expect(forced.modelsMissing).toBe(0)
+      expect(forced.filesMissing).toBe(0)
+      expect(forced.modelsRenamed).toBe(0)
+      expect(forced.filesCreated).toBe(0)
+
+      const records = await db.execute<{
+        id: string
+        filename: string
+        missing_at: Date | null
+      }>(sql`
+        SELECT f.id, f.filename, f.missing_at
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.filename IN (${legacy}, ${physical})
+      `)
+
+      expect(records.rows).toHaveLength(1)
+      expect(records.rows[0]?.id).toBe(fileId)
+      expect(records.rows[0]?.filename).toBe(legacy)
+      expect(records.rows[0]?.missing_at).toBeNull()
     })
   })
 
