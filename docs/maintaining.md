@@ -52,6 +52,27 @@ Do not label work `good first issue` until its scope and expected result are cle
 Close duplicates with a link; explain completed or declined requests. Avoid
 automatic stale closure of unresolved bugs. A label is not a delivery promise.
 
+Contributors can use `/assign-me` on open issues labelled `good first issue`
+and `/unassign-me` to release an assignment. The assignment workflow sends a
+reminder and expires its assignments after 30 days. Add `keep assignment` to
+exempt an issue from expiry. Set the `ISSUE_ASSIGNMENT_MAINTAINERS` Actions
+variable to a comma-separated list of GitHub usernames to enable the maintainer
+assignment commands.
+
+Apply `needs information` when asking for a reply. A PR author's conversation
+reply clears the label automatically. For issues, remove the label when the
+requested information arrives. The daily stale workflow considers items with
+this label after 90 inactive days and closes them 14 days after the reminder if
+they remain inactive. Bugs, contributor-ready issues, approved or held PRs,
+draft PRs, PRs labelled `dependencies`, and items with assignees or milestones
+are exempt. The response workflow ignores Dependabot PRs. Before a live stale
+run, the workflow restores any missing `dependencies` label on open Dependabot
+PRs labelled `needs information`. A manual stale run
+previews the results by default. Enable **Apply** to update live items.
+
+Use **List PR checks awaiting approval** to find pending CI runs. Review and
+approve fork runs in GitHub.
+
 ## Support and security
 
 Public setup questions use the question issue form and [SUPPORT.md](../SUPPORT.md).

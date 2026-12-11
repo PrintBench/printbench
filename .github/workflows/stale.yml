@@ -1,0 +1,90 @@
+name: Stale issues and PRs
+
+on:
+  schedule:
+    - cron: '30 1 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply labels, post reminders, and close eligible items
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: stale
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    if: github.repository == 'PrintBench/printbench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write # Persist progress between scheduled runs.
+      issues: write
+      pull-requests: write
+    env:
+      STALE_DAYS: 90
+      CLOSE_DAYS: 14
+    steps:
+      - name: Ensure the stale label exists
+        if: github.event_name == 'schedule' || inputs.apply
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/labels?per_page=100" --jq '.[].name')
+          if ! grep -Fixq stale <<< "$labels"; then
+            gh label create stale --repo "$GITHUB_REPOSITORY" --force \
+              --description 'Waiting for a reply after an inactivity reminder'
+          fi
+      # actions/stale supports label exemptions but has no author filter.
+      - name: Protect Dependabot PRs missing their dependencies label
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          numbers=$(gh api --paginate "$issues?state=open&labels=needs%20information&per_page=100" \
+            --jq '.[] | select(.pull_request and .user.login == "dependabot[bot]") |
+              select(all(.labels[]; (.name | ascii_downcase) != "dependencies")) | .number')
+          while read -r number; do
+            [[ -n "$number" ]] || continue
+            if [[ "$APPLY" == true ]]; then
+              gh api -X POST "$issues/$number/labels" -f 'labels[]=dependencies' --silent
+            else
+              echo "Dry run: would restore dependencies on Dependabot PR #$number before stale processing."
+            fi
+          done <<< "$numbers"
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
+        with:
+          debug-only: ${{ github.event_name == 'workflow_dispatch' && !inputs.apply }}
+          operations-per-run: 100
+          days-before-stale: ${{ env.STALE_DAYS }}
+          days-before-close: ${{ env.CLOSE_DAYS }}
+          only-labels: 'needs information'
+          exempt-issue-labels: 'bug,help wanted,good first issue'
+          exempt-pr-labels: 'approved,do not merge,dependencies'
+          exempt-all-assignees: true
+          exempt-all-milestones: true
+          exempt-draft-pr: true
+          stale-issue-label: stale
+          stale-pr-label: stale
+          remove-stale-when-updated: true
+          close-issue-reason: not_planned
+          stale-issue-message: |
+            This issue is waiting for more information and has had no activity for
+            ${{ env.STALE_DAYS }} days. Please reply with the requested details within
+            ${{ env.CLOSE_DAYS }} days to keep it open.
+          close-issue-message: |
+            This issue was closed because the requested information did not arrive
+            after the reminder. If you have those details, please leave a comment.
+          stale-pr-message: |
+            This PR is waiting for more information and has had no activity for
+            ${{ env.STALE_DAYS }} days. Please reply within ${{ env.CLOSE_DAYS }} days to keep it open.
+          close-pr-message: |
+            This PR was closed because the requested information did not arrive
+            after the reminder. If you want to continue, please leave a comment.
