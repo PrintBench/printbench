@@ -1,0 +1,72 @@
+# Labels a pull request by the parts of the repo it touches; see .github/workflows/labeler.yml.
+# A PR gets every label whose globs match at least one changed file. Labels added by hand are
+# never removed. Keep one label per app or package so reviewers can filter by area; the
+# architecture map in CLAUDE.md lists what each one is.
+
+# Apps
+web:
+  - changed-files:
+      - any-glob-to-any-file: apps/web/**
+
+clipper:
+  - changed-files:
+      - any-glob-to-any-file: apps/clipper/**
+
+worker:
+  - changed-files:
+      - any-glob-to-any-file: apps/worker/**
+
+# Packages
+api:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/api/**
+          - docs/api/**
+
+auth:
+  - changed-files:
+      - any-glob-to-any-file: packages/auth/**
+
+core:
+  - changed-files:
+      - any-glob-to-any-file: packages/core/**
+
+db:
+  - changed-files:
+      - any-glob-to-any-file: packages/db/**
+
+filament-catalog:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/filament-catalog/**
+          - scripts/filament-catalog/**
+
+jobs:
+  - changed-files:
+      - any-glob-to-any-file: packages/jobs/**
+
+mesh:
+  - changed-files:
+      - any-glob-to-any-file: packages/mesh/**
+
+# Repo-wide areas. These names match the labels Dependabot already applies.
+docker:
+  - changed-files:
+      - any-glob-to-any-file:
+          - docker/**
+          - .dockerignore
+          - docker-compose*.yml
+          - compose*.yaml
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - docs/**
+          - '**/*.md'
+
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/workflows/**
+          - .github/labeler.yml
+          - .github/dependabot.yml
