@@ -111,7 +111,8 @@ real checkpoint, not to get past the hook.
 - **Branch names are `<type>/<slug>`**: type is `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`,
   `perf` or `build`; slug is lowercase words joined by hyphens, 60 characters at most in all
   (`fix/scan-abort-on-empty-mount`, `chore/bump-drizzle`). If your session starts on a branch named
-  otherwise (`claude/...`, `codex/...`), rename it with `git branch -m` before the first push.
+  otherwise (`claude/...`, `codex/...`), rename it with `git branch -m` before the first push. The
+  `branch-name` CI check applies the same rule to every PR from this repository.
 - Releases follow `docs/releasing.md`; `npm run release:check -- v<version>` validates metadata locally.
 - Never commit secrets or `.env`. Security issues are reported privately per `SECURITY.md`, not as issues.
 

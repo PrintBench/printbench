@@ -12,6 +12,10 @@
  *    checkpoint with PB_CHECKPOINT=1 in front. Runs on named files are never
  *    blocked.
  *
+ * CI runs the branch rule on every PR from this repository with
+ * `--check-branch <name>` (.github/workflows/branch-name.yml), so the rule lives
+ * in one place.
+ *
  * Exit code 2 blocks the command and returns stderr to the agent. Anything this
  * script cannot parse is let through: it is a speed bump for agents, not a
  * security boundary, and must never wedge a session.
@@ -335,13 +339,38 @@ function check(input: HookInput): string | null {
   return null
 }
 
-try {
-  const message = check(JSON.parse(await text(process.stdin)) as HookInput)
-  if (message) {
-    process.stderr.write(message)
-    // Exit code 2 is what blocks the command and returns stderr to the agent.
-    process.exit(2)
+const ciBranchMessage = (problem: string) => `\
+Branch name refused: ${problem}.
+
+Branches are <type>/<slug>: type is one of ${BRANCH_TYPES.join(', ')}; slug is lowercase
+words joined by hyphens (dots allowed for versions), ${MAX_BRANCH_LEN} characters at most in all.
+See "Workflow" in CLAUDE.md.
+
+GitHub cannot change a pull request's branch. Push the work under a new name and open
+a new pull request from it:
+  git branch -m <type>/<slug> && git push -u origin <type>/<slug>
+`
+
+if (process.argv[2] === '--check-branch') {
+  // CI mode (.github/workflows/branch-name.yml): the same rule, applied to a PR's
+  // branch, so it also covers people and agents that do not run this hook.
+  const name = process.argv[3] ?? ''
+  const problem = branchProblem(name)
+  if (problem) {
+    process.stderr.write(ciBranchMessage(problem))
+    process.exitCode = 1
+  } else {
+    console.log(`Branch name follows <type>/<slug>: ${name}`)
   }
-} catch {
-  // Never block on a bug in the guard itself.
+} else {
+  try {
+    const message = check(JSON.parse(await text(process.stdin)) as HookInput)
+    if (message) {
+      process.stderr.write(message)
+      // Exit code 2 is what blocks the command and returns stderr to the agent.
+      process.exit(2)
+    }
+  } catch {
+    // Never block on a bug in the guard itself.
+  }
 }
