@@ -23,6 +23,7 @@ import {
 } from '@pb/core'
 import { closeDb } from '@pb/db'
 import { applyMigrations } from '@pb/db/migrations'
+import { dropScratchDatabase } from '../testing/scratch-database'
 import { writeBackup } from './export'
 import { createBackupHandler } from './http'
 import { BACKUP_FORMAT_VERSION } from './manifest'
@@ -165,7 +166,7 @@ describe('first-run restore from a bucket', { tags: ['integration'] }, () => {
     await closeDb()
     await Promise.all(pools.map((pool) => pool.end()))
     for (const name of databases) {
-      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+      await dropScratchDatabase(admin, name)
     }
     await admin.end()
     await rm(work, { recursive: true, force: true })

@@ -23,6 +23,7 @@ import {
 } from '@pb/core'
 import { schema } from '@pb/db'
 import { applyMigrations, readMigrationSteps } from '@pb/db/migrations'
+import { dropScratchDatabase } from '../testing/scratch-database'
 import { writeBackup } from './export'
 import { runBucketBackup } from './scheduled'
 import { BackupError, MANIFEST_ENTRY, tableEntry, type BackupManifest } from './manifest'
@@ -150,11 +151,14 @@ describe('backup and restore', { tags: ['integration'] }, () => {
    * FORCE terminates the stragglers instead of queueing behind them
    * (Postgres 13 and later; this project requires 18). The explicit timeout is
    * belt and braces for the honest case where fifteen drops are merely slow.
+   *
+   * dropScratchDatabase gives sessions a moment to leave on their own first,
+   * so FORCE only ever meets a genuine straggler, not a client mid-goodbye.
    */
   afterAll(async () => {
     await Promise.all(pools.map((pool) => pool.end()))
     for (const name of databases) {
-      await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+      await dropScratchDatabase(admin, name)
     }
     await admin.end()
     await rm(work, { recursive: true, force: true })
