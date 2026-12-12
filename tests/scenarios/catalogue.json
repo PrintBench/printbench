@@ -719,6 +719,24 @@
       "deployments": ["compose"],
       "source": "b16b8da",
       "bug": "b16b8da"
+    },
+    {
+      "id": "BUG-cf15ceb",
+      "title": "Rescans could stall on historical Unicode filenames or abort on ignored dangling symlinks",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "cf15ceb",
+      "bug": "cf15ceb"
+    },
+    {
+      "id": "BUG-317c7ac",
+      "title": "Explicit Unicode repair could transfer a missing file identity to a different file",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "317c7ac",
+      "bug": "317c7ac"
     }
   ]
 }

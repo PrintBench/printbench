@@ -15,7 +15,7 @@
 import type { Readable } from 'node:stream'
 
 export interface StorageEntry {
-  /** POSIX, NFC-normalised, relative to the library root. */
+  /** POSIX, Unicode-preserving, relative to the library root. */
   path: string
   isDirectory: boolean
   size: number
@@ -54,11 +54,16 @@ export interface LibraryLocation {
   s3ForcePathStyle?: boolean | null
 }
 
+export interface StorageListOptions {
+  /** Skip metadata lookup for names the caller does not need. */
+  ignoreName?: (name: string) => boolean
+}
+
 export interface StorageAdapter {
   readonly library: LibraryLocation
 
   /** Direct children of a directory. Not recursive. */
-  list(relativeDir: string): Promise<StorageEntry[]>
+  list(relativeDir: string, options?: StorageListOptions): Promise<StorageEntry[]>
 
   stat(relativePath: string): Promise<StorageEntry | null>
 

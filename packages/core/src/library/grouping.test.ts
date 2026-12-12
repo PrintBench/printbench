@@ -507,10 +507,12 @@ describe('paths', () => {
     expect(normalizePath('')).toBe('')
   })
 
-  it('normalises unicode to NFC so one file is one row', () => {
+  it('preserves distinct Unicode filesystem identities', () => {
     const nfd = 'Poke\u0301mon/a.stl' // decomposed
     const nfc = 'Pok\u00e9mon/a.stl' // composed
-    expect(normalizePath(nfd)).toBe(normalizePath(nfc))
+    expect(normalizePath(nfd)).toBe(nfd)
+    expect(normalizePath(nfc)).toBe(nfc)
+    expect(normalizePath(nfd)).not.toBe(normalizePath(nfc))
   })
 
   it('rejects traversal and absolute paths', () => {
