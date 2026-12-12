@@ -16,6 +16,7 @@ import {
   type LibraryLocation,
 } from '@pb/core'
 import { createDb, schema } from '@pb/db'
+import { dropScratchDatabase } from '../testing/scratch-database'
 import { demoNeedsReset, resetDemo, type DemoResetDeps } from './reset'
 
 /**
@@ -78,7 +79,7 @@ describe('demo reset', { tags: ['integration'] }, () => {
   afterAll(async () => {
     vi.unstubAllEnvs()
     await scratch?.pool.end()
-    await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+    await dropScratchDatabase(admin, name)
     await admin.end()
     await rm(work, { recursive: true, force: true })
   }, 60_000)
