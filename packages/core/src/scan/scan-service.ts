@@ -657,6 +657,7 @@ async function upsertFiles(
       size: schema.modelFiles.size,
       digest: schema.modelFiles.digest,
       mtimeMs: schema.modelFiles.mtimeMs,
+      missingAt: schema.modelFiles.missingAt,
     })
     .from(schema.modelFiles)
     .where(eq(schema.modelFiles.modelId, modelId))
@@ -676,6 +677,8 @@ async function upsertFiles(
    *
    * This is deliberately narrower than ordinary rename detection:
    * canonical equivalence, size and mtime must all agree.
+   * Historical missing rows remain collision candidates but must
+   * never serve as legacy repair sources.
    */
   const corrections = planUnicodeCorrections(
     existing.map((row) => ({ ...row, path: row.filename })),
@@ -685,6 +688,7 @@ async function upsertFiles(
       mtimeMs: file.mtimeMs,
     })),
     (previous, physical) =>
+      previous.missingAt === null &&
       previous.mtimeMs !== null &&
       previous.mtimeMs > 0 &&
       previous.size === physical.size &&

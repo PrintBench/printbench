@@ -1,7 +1,7 @@
 // @covers SCAN-001 SCAN-003 SCAN-004
 // @bug cf15ceb
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { lstat, mkdtemp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
@@ -978,6 +978,56 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       await scan({ repairLegacyUnicode: true })
 
       expect(await unicodeFiles()).toEqual(before)
+    })
+
+    it('keeps historical Unicode identities missing during explicit repair', async () => {
+      const composed = unicodeFixturePath(folder, nfc)
+      const decomposed = unicodeFixturePath(folder, nfd)
+      const timestamp = 1700000000
+
+      // Different content, but deliberately identical size and mtime.
+      await writeFile(composed, 'first mesh')
+      await utimes(composed, timestamp, timestamp)
+
+      expect((await scan()).status).toBe('succeeded')
+
+      const original = (await unicodeFiles())[0]!
+      expect(original.filename).toBe(nfc)
+      expect(original.missing_at).toBeNull()
+
+      await rm(composed)
+
+      expect((await scan()).status).toBe('succeeded')
+      expect((await unicodeFiles())[0]?.missing_at).not.toBeNull()
+
+      await writeFile(decomposed, 'other mesh')
+      await utimes(decomposed, timestamp, timestamp)
+
+      const repaired = await scan({ repairLegacyUnicode: true })
+
+      expect(repaired.status).toBe('succeeded')
+
+      const after = await unicodeFiles()
+
+      expect(after).toHaveLength(2)
+
+      const historical = after.find((file) => file.filename === nfc)
+      const physical = after.find((file) => file.filename === nfd)
+
+      expect(historical?.id).toBe(original.id)
+      expect(historical?.missing_at).not.toBeNull()
+
+      expect(physical?.id).toBeDefined()
+      expect(physical?.id).not.toBe(original.id)
+      expect(physical?.missing_at).toBeNull()
+
+      expect(repaired.filesCreated).toBe(1)
+
+      const repeated = await scan({ repairLegacyUnicode: true })
+
+      expect(repeated.status).toBe('succeeded')
+      expect(repeated.filesCreated).toBe(0)
+      expect(await unicodeFiles()).toEqual(after)
     })
 
     it('does not reconcile when file metadata disagrees', async () => {
