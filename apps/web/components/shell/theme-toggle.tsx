@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { useTheme } from 'next-themes'
 import { Monitor, Moon, Sun } from 'lucide-react'
 import { cn } from '@/lib/cn'
@@ -11,12 +11,17 @@ const OPTIONS = [
   { value: 'dark', label: 'Dark', Icon: Moon },
 ] as const
 
+const subscribe = () => () => {}
+
 export function ThemeToggle() {
   const { theme, setTheme } = useTheme()
-  const [mounted, setMounted] = useState(false)
 
   // Theme is unknown until hydration; rendering it server-side would mismatch.
-  useEffect(() => setMounted(true), [])
+  const mounted = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  )
 
   return (
     <div

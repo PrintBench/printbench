@@ -87,59 +87,11 @@ export function ModelViewer({
   const [error, setError] = useState<string | null>(null)
   const [triangles, setTriangles] = useState(0)
   const [dimensions, setDimensions] = useState<string | null>(null)
-  const [visible, setVisible] = useState(false)
   const [showGrid, setShowGrid] = useState(true)
   const [wireframe, setWireframe] = useState(false)
   const [showBounds, setShowBounds] = useState(false)
 
   const tooLarge = fileSize > maxBytes
-
-  /*
-   * Only start work once the viewer is on screen — with a fallback.
-   *
-   * Lazy loading is an optimisation, not a correctness requirement, so it must
-   * never be the reason nothing loads. IntersectionObserver is missing in some
-   * environments and silently never fires in others (embedded webviews, pages
-   * that are not compositing), and the failure mode is a spinner that stays
-   * forever. If no callback has arrived shortly after mount, load anyway.
-   */
-  useEffect(() => {
-    const element = containerRef.current
-    if (!element) return
-
-    if (typeof IntersectionObserver === 'undefined') {
-      setVisible(true)
-      return
-    }
-
-    let settled = false
-    const reveal = () => {
-      if (settled) return
-      settled = true
-      setVisible(true)
-    }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          reveal()
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '200px' },
-    )
-    observer.observe(element)
-
-    const fallback = setTimeout(() => {
-      observer.disconnect()
-      reveal()
-    }, 1500)
-
-    return () => {
-      clearTimeout(fallback)
-      observer.disconnect()
-    }
-  }, [])
 
   const start = useCallback(async () => {
     const canvas = canvasRef.current
@@ -317,12 +269,40 @@ export function ModelViewer({
     setTriangles(result.triangleCount)
     setDimensions(formatDimensions(maxX - minX, maxY - minY, maxZ - minZ))
     setPhase('ready')
-  }, [fileId, format, phase, showGrid, showBounds])
+  }, [fileId, format, phase, showGrid, showBounds, urlFor])
 
-  // Auto-start once visible, unless the file is large enough to need a decision.
+  // Observe only while eligible for automatic loading. Some embedded webviews
+  // never report intersections, so fall back after a short wait.
   useEffect(() => {
-    if (active && visible && phase === 'idle' && !tooLarge) void start()
-  }, [active, visible, phase, tooLarge, start])
+    const element = containerRef.current
+    if (!element || !active || tooLarge || phase !== 'idle') return
+
+    let observer: IntersectionObserver | undefined
+    let settled = false
+    const reveal = () => {
+      if (settled) return
+      settled = true
+      observer?.disconnect()
+      void start()
+    }
+
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) reveal()
+        },
+        { rootMargin: '200px' },
+      )
+      observer.observe(element)
+    }
+
+    const fallback = setTimeout(reveal, observer ? 1500 : 0)
+    return () => {
+      settled = true
+      clearTimeout(fallback)
+      observer?.disconnect()
+    }
+  }, [active, phase, tooLarge, start])
 
   useEffect(() => () => cleanupRef.current?.(), [])
 
