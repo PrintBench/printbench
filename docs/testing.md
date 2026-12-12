@@ -76,8 +76,10 @@ body itself.
 base and fails when it:
 
 - edits the rules: this file, `AGENTS.md`, the catalogue, `scripts/test-map/`,
-  the Vitest or Playwright configuration, `.claude/settings.json`, a workflow
-  (action version bumps excepted) or a test script in `package.json`
+  the Vitest or Playwright configuration, `.claude/settings.json` or a test
+  script in `package.json`
+- changes any GitHub Actions workflow, including issue triage and other automation
+  unrelated to tests (action version bumps excepted)
 - deletes tests, adds a `vi.mock`, or leaves a scenario with weaker coverage
 
 Those are not forbidden. They need a maintainer to agree, by adding the
