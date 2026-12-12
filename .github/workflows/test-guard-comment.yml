@@ -1,0 +1,56 @@
+name: Explain Test guard failures
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  comment:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never check out PR code here. Treat the report as untrusted text.
+      - name: Explain the failure on the current PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          jobs="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs"
+          link=$(gh api "$jobs" --jq '.jobs[] | select(.name == "verify") |
+            select(any(.steps[]; .name == "Test guard" and .conclusion == "failure")) | .html_url')
+          [[ -n "$link" ]] || exit 0
+
+          # workflow_run.pull_requests can be empty for forks. Ignore superseded commits.
+          pr=$(gh api -X GET "repos/$GH_REPO/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" |
+            jq -r --arg sha "$HEAD_SHA" '.[] | select(.head.sha == $sha) | .number')
+          [[ "$pr" =~ ^[0-9]+$ ]] || exit 0
+
+          report="$RUNNER_TEMP/report/test-guard.txt"
+          if gh run download "$RUN_ID" -n "test-guard-$ATTEMPT" -D "$RUNNER_TEMP/report" &&
+             [[ -f "$report" && ! -L "$report" ]] && grep -q '^Test guard: .* change(s) need' "$report"; then
+            {
+              echo '**Test guard requires maintainer review**'
+              echo
+              echo '<pre>'
+              head -c 8000 "$report" | jq -Rs -r '@html'
+              echo '</pre>'
+            } > comment.md
+          else
+            echo '**Test guard could not complete.** Check the Test guard step for the error.' > comment.md
+          fi
+          printf '\n[View the failed check](%s)\n' "$link" >> comment.md
+          gh pr comment "$pr" --body-file comment.md

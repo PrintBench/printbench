@@ -145,6 +145,7 @@ jobs:
 
       # Last, and even after a failure, so its list is there to read on any run.
       - name: Test guard
+        id: test-guard
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         shell: bash
         env:
@@ -165,7 +166,16 @@ jobs:
             guard=scripts/test-map/guard.mts
             args+=(--approved)
           fi
-          npx tsx "$guard" "${args[@]}"
+          npx tsx "$guard" "${args[@]}" | tee "$RUNNER_TEMP/test-guard.txt"
+
+      # The separate commenter can write to fork PRs without granting this job write access.
+      - name: Save Test guard findings
+        if: ${{ failure() && steps.test-guard.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-guard-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-guard.txt
+          retention-days: 7
 
   docker:
     needs: changes
