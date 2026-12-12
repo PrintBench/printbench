@@ -287,12 +287,32 @@ export async function scanLibraryUnderLock(
       repairLegacyUnicode,
     )
 
+    const deferred = await planDeferredLegacyUnicode(
+      db,
+      library.id,
+      grouped.models,
+      storedExclusions,
+      repairLegacyUnicode,
+    )
+
+    for (const physicalPath of deferred.exclusions) {
+      excluded.add(physicalPath)
+    }
+
+    if (sourceImport && deferred.paths.has(sourceImport.modelPath)) {
+      throw new Error('Source import conflicts with a potential legacy Unicode identity')
+    }
+
     // ---- Guard 3: mass disappearance --------------------------------------
     const seenPaths = new Set(grouped.models.map((m) => m.path))
 
     // Validated Unicode corrections are not genuine disappearances.
     for (const correction of unicodeCorrections) {
       seenPaths.add(correction.previousPath)
+    }
+
+    for (const previousPath of deferred.previousPaths) {
+      seenPaths.add(previousPath)
     }
 
     const wouldGoMissing = await countModelsNotIn(db, library.id, seenPaths)
@@ -313,6 +333,13 @@ export async function scanLibraryUnderLock(
 
     // ---- Reconcile ---------------------------------------------------------
     options.onProgress?.({ phase: 'reconciling', modelsSeen: grouped.models.length })
+
+    for (const deferredPath of deferred.paths) {
+      outcome.errors.push({
+        path: deferredPath,
+        reason: 'Potential legacy Unicode identity deferred until explicit repair',
+      })
+    }
 
     // Persist approved exclusions only after all scan safety guards pass.
     if (legacyExclusionCorrections.length > 0) {
@@ -363,11 +390,16 @@ export async function scanLibraryUnderLock(
      */
     outcome.modelsRenamed = await applyLegacyModelCorrections(db, library.id, unicodeCorrections)
 
-    outcome.modelsRenamed += await foldRenamedModels(db, library.id, grouped.models, excluded)
+    outcome.modelsRenamed += await foldRenamedModels(
+      db,
+      library.id,
+      grouped.models,
+      new Set([...excluded, ...deferred.paths]),
+    )
 
     const touchedModelIds: string[] = []
     for (const model of grouped.models) {
-      if (excluded.has(model.path)) continue
+      if (excluded.has(model.path) || deferred.paths.has(model.path)) continue
 
       const result = await upsertModel(
         db,
@@ -408,7 +440,7 @@ export async function scanLibraryUnderLock(
 
     // ---- Prune -------------------------------------------------------------
     options.onProgress?.({ phase: 'pruning' })
-    const pruned = await markMissing(db, library.id, startedAt)
+    const pruned = await markMissing(db, library.id, startedAt, deferred.modelIds)
     outcome.modelsMissing = pruned.models
     outcome.filesMissing = pruned.files
 
@@ -426,6 +458,12 @@ export async function scanLibraryUnderLock(
         WHERE m.library_id = ${library.id}
           AND f.missing_at IS NULL
           AND f.previewable = true
+          AND m.id NOT IN (
+            SELECT value::uuid
+            FROM jsonb_array_elements_text(
+              ${JSON.stringify([...deferred.modelIds])}::jsonb
+            )
+          )
           AND (f.analysis_state = 'pending' OR f.thumb_state = 'pending' OR f.digest IS NULL)
         LIMIT 50000
       `)
@@ -762,6 +800,134 @@ async function upsertFiles(
 function extensionFrom(filename: string): string {
   const dot = filename.lastIndexOf('.')
   return dot > 0 ? filename.slice(dot + 1).toLowerCase() : ''
+}
+
+/**
+ * A routine scan cannot distinguish a historical NFC path from a genuine
+ * Unicode-only rename. Defer unindexed equivalent paths instead of creating
+ * replacement identities that would prevent later legacy repair.
+ */
+function unindexedUnicodeCandidates(
+  stored: Iterable<string>,
+  discovered: readonly string[],
+  occupied: ReadonlySet<string>,
+): string[] {
+  const exact = new Set(discovered)
+  const legacy = new Set(
+    [...stored].filter((value) => value === value.normalize('NFC') && !exact.has(value)),
+  )
+
+  return discovered.filter((value) => !occupied.has(value) && legacy.has(value.normalize('NFC')))
+}
+
+async function planDeferredLegacyUnicode(
+  db: Database,
+  libraryId: string,
+  models: GroupedModel[],
+  storedExclusions: Set<string>,
+  repairing: boolean,
+) {
+  const paths = new Set<string>()
+  const previousPaths = new Set<string>()
+  const modelIds = new Set<string>()
+  const exclusions = new Set<string>()
+
+  const result = { paths, previousPaths, modelIds, exclusions }
+
+  if (repairing) return result
+
+  // No decomposed physical path means there is nothing to defer.
+  if (
+    !models.some(
+      (model) =>
+        model.path !== model.path.normalize('NFC') ||
+        model.files.some((file) => file.path !== file.path.normalize('NFC')),
+    )
+  ) {
+    return result
+  }
+
+  const existing = await db
+    .select({
+      id: schema.models.id,
+      path: schema.models.path,
+      missingAt: schema.models.missingAt,
+    })
+    .from(schema.models)
+    .where(eq(schema.models.libraryId, libraryId))
+
+  const byPath = new Map(existing.map((model) => [model.path, model]))
+  const occupied = new Set(byPath.keys())
+  const physical = models.map((model) => model.path)
+
+  for (const candidate of unindexedUnicodeCandidates(
+    existing.filter((model) => model.missingAt === null).map((model) => model.path),
+    physical,
+    occupied,
+  )) {
+    const previous = byPath.get(candidate.normalize('NFC'))!
+    paths.add(candidate)
+    previousPaths.add(previous.path)
+    modelIds.add(previous.id)
+  }
+
+  // Preserve legacy exclusions without changing their database paths.
+  for (const candidate of unindexedUnicodeCandidates(storedExclusions, physical, occupied)) {
+    paths.add(candidate)
+    exclusions.add(candidate)
+  }
+
+  // Check files inside models that already have an exact model path.
+  const candidates = models.filter(
+    (model) =>
+      byPath.has(model.path) &&
+      !storedExclusions.has(model.path) &&
+      !paths.has(model.path) &&
+      model.files.some((file) => file.path !== file.path.normalize('NFC')),
+  )
+
+  if (candidates.length === 0) return result
+
+  const files = await db
+    .select({
+      modelId: schema.modelFiles.modelId,
+      filename: schema.modelFiles.filename,
+    })
+    .from(schema.modelFiles)
+    .innerJoin(schema.models, eq(schema.models.id, schema.modelFiles.modelId))
+    .where(eq(schema.models.libraryId, libraryId))
+
+  const byModel = new Map<string, Set<string>>()
+
+  for (const file of files) {
+    const names = byModel.get(file.modelId) ?? new Set<string>()
+    names.add(file.filename)
+    byModel.set(file.modelId, names)
+  }
+
+  for (const model of candidates) {
+    const previous = byPath.get(model.path)!
+    const stored = byModel.get(previous.id) ?? new Set<string>()
+    const prefix = `${model.path}/`
+
+    const discovered = model.files.map((file) =>
+      model.isFileModel
+        ? basename(file.path)
+        : file.path.startsWith(prefix)
+          ? file.path.slice(prefix.length)
+          : basename(file.path),
+    )
+
+    if (unindexedUnicodeCandidates(stored, discovered, stored).length > 0) {
+      // Defer the whole affected model so rollups and existing file
+      // identities are not changed using a partial view of its files.
+      paths.add(model.path)
+      previousPaths.add(model.path)
+      modelIds.add(previous.id)
+    }
+  }
+
+  return result
 }
 
 type LegacyModelCorrection = ReturnType<typeof planUnicodeCorrections>[number]
@@ -1102,11 +1268,17 @@ async function markMissing(
   db: Database,
   libraryId: string,
   scanStartedAt: Date,
+  deferredModelIds: ReadonlySet<string>,
 ): Promise<{ models: number; files: number }> {
+  const protectedIds = JSON.stringify([...deferredModelIds])
   const files = await db.execute<{ n: number }>(sql`
     WITH updated AS (
       UPDATE model_files SET missing_at = now()
       WHERE model_id IN (SELECT id FROM models WHERE library_id = ${libraryId})
+        AND model_id NOT IN (
+          SELECT value::uuid
+          FROM jsonb_array_elements_text(${protectedIds}::jsonb)
+        )
         AND last_seen_at < ${scanStartedAt.toISOString()}
         AND missing_at IS NULL
       RETURNING 1
@@ -1118,6 +1290,10 @@ async function markMissing(
     WITH updated AS (
       UPDATE models SET missing_at = now()
       WHERE library_id = ${libraryId}
+        AND id NOT IN (
+          SELECT value::uuid
+          FROM jsonb_array_elements_text(${protectedIds}::jsonb)
+        )
         AND last_seen_at < ${scanStartedAt.toISOString()}
         AND missing_at IS NULL
       RETURNING 1

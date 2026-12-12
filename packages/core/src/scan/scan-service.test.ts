@@ -6,12 +6,63 @@ import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import { LocalAdapter } from '../storage/local-adapter'
-import type { LibraryLocation } from '../storage/types'
+import type { ByteRange, LibraryLocation } from '../storage/types'
 import { MASS_DISAPPEARANCE_THRESHOLD, scanLibrary } from './scan-service'
 
 const url = process.env.DATABASE_URL
 
 const LIBRARY_ID = '0f0f0f0f-0000-4000-8000-00000000scan'.replace('scan', 'a001')
+
+/**
+ * Store Unicode fixture names as reversible ASCII names on disk.
+ *
+ * This keeps the scanner's storage contract deterministic on Linux,
+ * macOS and Windows while retaining real filesystem metadata and
+ * real PostgreSQL integration. Canonically equivalent logical paths
+ * remain separate even on normalization-insensitive filesystems.
+ */
+const unicodeFixturePrefix = 'pb-unicode-fixture-'
+
+function encodeFixturePath(relativePath: string): string {
+  return relativePath
+    .split('/')
+    .map((part) =>
+      [...part].some((char) => char.charCodeAt(0) > 127)
+        ? `${unicodeFixturePrefix}${Buffer.from(part, 'utf8').toString('hex')}`
+        : part,
+    )
+    .join('/')
+}
+
+function decodeFixturePath(relativePath: string): string {
+  return relativePath
+    .split('/')
+    .map((part) =>
+      part.startsWith(unicodeFixturePrefix)
+        ? Buffer.from(part.slice(unicodeFixturePrefix.length), 'hex').toString('utf8')
+        : part,
+    )
+    .join('/')
+}
+
+class UnicodeFixtureAdapter extends LocalAdapter {
+  override async list(relativeDir: string) {
+    const entries = await super.list(encodeFixturePath(relativeDir))
+    return entries.map((entry) => ({
+      ...entry,
+      path: decodeFixturePath(entry.path),
+    }))
+  }
+
+  override async stat(relativePath: string) {
+    const entry = await super.stat(encodeFixturePath(relativePath))
+    return entry ? { ...entry, path: decodeFixturePath(entry.path) } : null
+  }
+
+  override async createReadStream(relativePath: string, range?: ByteRange) {
+    return super.createReadStream(encodeFixturePath(relativePath), range)
+  }
+}
 
 describe('scanLibrary', { tags: ['integration'] }, () => {
   let pool: ReturnType<typeof createDb>['pool']
@@ -19,7 +70,13 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   let root: string
   let library: LibraryLocation
 
-  const storage = () => new LocalAdapter(library)
+  let useUnicodeFixture = false
+
+  const storage = () =>
+    useUnicodeFixture ? new UnicodeFixtureAdapter(library) : new LocalAdapter(library)
+
+  const unicodeFixturePath = (...parts: string[]) =>
+    path.join(root, encodeFixturePath(parts.join('/')))
   const scan = (options = {}) =>
     scanLibrary({ db, storage: storage(), library }, { mode: 'deep', ...options })
 
@@ -64,6 +121,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   beforeEach(async () => {
+    useUnicodeFixture = false
     const base = await mkdtemp(path.join(tmpdir(), 'pb-scan-'))
     root = path.join(base, 'library')
     library = {
@@ -593,75 +651,32 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   describe('legacy Unicode filename reconciliation', () => {
-    it('ordinary scans do not reinterpret a newly indexed Unicode filename', async () => {
+    beforeEach(() => {
+      useUnicodeFixture = true
+    })
+
+    it('ordinary scans defer a Unicode-only rename without replacing its identity', async () => {
       const folder = 'Dragons/Blue Dragon'
       const composed = 'Osterb\u00e4r.stl'
       const decomposed = 'Osterba\u0308r.stl'
 
-      await writeFile(path.join(root, folder, composed), 'ordinary Unicode filename fixture')
-
+      await writeFile(unicodeFixturePath(folder, composed), 'ordinary Unicode filename fixture')
       await scan()
 
-      const original = await db.execute<{ id: string }>(sql`
-        SELECT f.id
-        FROM model_files f
-        JOIN models m ON m.id = f.model_id
-        WHERE m.library_id = ${LIBRARY_ID}
-          AND m.path = ${folder}
-          AND f.filename = ${composed}
-      `)
+      const before = (await unicodeFiles())[0]!
+      expect(before.filename).toBe(composed)
 
-      const originalId = original.rows[0]?.id
+      await rename(unicodeFixturePath(folder, composed), unicodeFixturePath(folder, decomposed))
 
-      expect(originalId).toBeTruthy()
+      for (const mode of ['deep', 'fast'] as const) {
+        const outcome = await scan({ mode })
 
-      // A physical rename normally preserves size and modification
-      // time. Those values do not prove a historical NFC defect.
-      await rename(path.join(root, folder, composed), path.join(root, folder, decomposed))
-
-      const outcome = await scan()
-
-      expect(outcome.status).toBe('succeeded')
-
-      const records = await db.execute<{
-        id: string
-        filename: string
-        missing_at: Date | null
-      }>(sql`
-        SELECT f.id, f.filename, f.missing_at
-        FROM model_files f
-        JOIN models m ON m.id = f.model_id
-        WHERE m.library_id = ${LIBRARY_ID}
-          AND m.path = ${folder}
-          AND f.filename IN (${composed}, ${decomposed})
-      `)
-
-      expect(records.rows).toHaveLength(2)
-
-      const previous = records.rows.find((row) => row.filename === composed)
-
-      const physical = records.rows.find((row) => row.filename === decomposed)
-
-      expect(previous?.id).toBe(originalId)
-      expect(previous?.missing_at).toBeTruthy()
-
-      expect(physical?.id).toBeTruthy()
-      expect(physical?.id).not.toBe(originalId)
-      expect(physical?.missing_at).toBeNull()
-
-      // Subsequent scans must retain the same separate identities.
-      await scan({ mode: 'fast' })
-
-      const repeated = await db.execute<{ id: string }>(sql`
-        SELECT f.id
-        FROM model_files f
-        JOIN models m ON m.id = f.model_id
-        WHERE m.library_id = ${LIBRARY_ID}
-          AND m.path = ${folder}
-          AND f.filename = ${decomposed}
-      `)
-
-      expect(repeated.rows[0]?.id).toBe(physical?.id)
+        expect(outcome.status).toBe('succeeded')
+        expect(outcome.filesCreated).toBe(0)
+        expect(outcome.filesMissing).toBe(0)
+        expect(await unicodeFiles()).toEqual([before])
+        expect(outcome.errors.some((error) => error.path === folder)).toBe(true)
+      }
     })
 
     const nfc = 'Osterb\u00e4r.stl'
@@ -693,7 +708,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     }
 
     it('preserves file identity while recovering a legacy NFC filename', async () => {
-      await writeFile(path.join(root, folder, nfd), 'unicode mesh')
+      await writeFile(unicodeFixturePath(folder, nfd), 'unicode mesh')
       await scan({ repairLegacyUnicode: true })
 
       const before = (await unicodeFiles())[0]!
@@ -710,6 +725,26 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
           thumb_error = 'ENOENT'
         WHERE id = ${before.id}
       `)
+
+      const scheduledQueue: string[] = []
+
+      const scheduled = await scan({
+        mode: 'fast',
+        onDerivedWork: (ids: string[]) => {
+          scheduledQueue.push(...ids)
+        },
+      })
+
+      expect(scheduled.status).toBe('succeeded')
+      expect(scheduled.filesCreated).toBe(0)
+      expect(scheduled.filesMissing).toBe(0)
+      expect(scheduledQueue).not.toContain(before.id)
+
+      const deferred = await unicodeFiles()
+      expect(deferred).toHaveLength(1)
+      expect(deferred[0]?.id).toBe(before.id)
+      expect(deferred[0]?.filename).toBe(nfc)
+      expect(deferred[0]?.missing_at).toBeNull()
 
       const queued: string[] = []
 
@@ -744,10 +779,10 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     })
 
     it('preserves distinct composed and decomposed files', async () => {
-      await writeFile(path.join(root, folder, nfc), 'first mesh', {
+      await writeFile(unicodeFixturePath(folder, nfc), 'first mesh', {
         flag: 'wx',
       })
-      await writeFile(path.join(root, folder, nfd), 'second mesh', {
+      await writeFile(unicodeFixturePath(folder, nfd), 'second mesh', {
         flag: 'wx',
       })
 
@@ -765,7 +800,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     })
 
     it('does not reconcile when file metadata disagrees', async () => {
-      await writeFile(path.join(root, folder, nfd), 'original mesh')
+      await writeFile(unicodeFixturePath(folder, nfd), 'original mesh')
       await scan({ repairLegacyUnicode: true })
 
       const before = (await unicodeFiles())[0]!
@@ -790,7 +825,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     })
 
     it('does not overwrite an existing physical destination record', async () => {
-      await writeFile(path.join(root, folder, nfd), 'original mesh')
+      await writeFile(unicodeFixturePath(folder, nfd), 'original mesh')
       await scan({ repairLegacyUnicode: true })
 
       const original = (await unicodeFiles())[0]!
@@ -817,6 +852,10 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   describe('legacy Unicode model reconciliation', () => {
+    beforeEach(() => {
+      useUnicodeFixture = true
+    })
+
     const nfc = 'Osterb\u00e4r'
     const nfd = 'Osterba\u0308r'
 
@@ -838,8 +877,8 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     }
 
     async function addModel(modelPath: string) {
-      await mkdir(path.join(root, modelPath), { recursive: true })
-      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode model content')
+      await mkdir(unicodeFixturePath(modelPath), { recursive: true })
+      await writeFile(unicodeFixturePath(modelPath, 'body.stl'), 'unicode model content')
     }
 
     it('preserves model identity, public ID, notes and file identity', async () => {
@@ -861,6 +900,23 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
         SET path = ${legacy}, notes = 'Preserve this metadata'
         WHERE id = ${before.id}
       `)
+
+      await addModel('Unicode/Unrelated')
+
+      const scheduled = await scan({ mode: 'fast' })
+
+      expect(scheduled.status).toBe('succeeded')
+      expect(scheduled.modelsCreated).toBe(1)
+      expect(scheduled.modelsMissing).toBe(0)
+      expect(scheduled.modelsRenamed).toBe(0)
+      expect(await modelIdentity(physical)).toBeUndefined()
+      expect(await modelIdentity('Unicode/Unrelated')).toBeDefined()
+
+      const retained = await modelIdentity(legacy)
+      expect(retained?.id).toBe(before.id)
+      expect(retained?.public_id).toBe(before.public_id)
+      expect(retained?.notes).toBe('Preserve this metadata')
+      expect(retained?.missing_at).toBeNull()
 
       const outcome = await scan({ repairLegacyUnicode: true })
       const after = await modelIdentity(physical)
@@ -962,12 +1018,12 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
         WHERE id = ${before.id}
       `)
 
-      await rm(path.join(root, 'Dragons'), {
+      await rm(unicodeFixturePath('Dragons'), {
         recursive: true,
         force: true,
       })
 
-      await rm(path.join(root, 'Terrain'), {
+      await rm(unicodeFixturePath('Terrain'), {
         recursive: true,
         force: true,
       })
@@ -984,7 +1040,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       const physical = `${nfd}.stl`
       const legacy = `${nfc}.stl`
 
-      await writeFile(path.join(root, physical), 'unicode mesh')
+      await writeFile(unicodeFixturePath(physical), 'unicode mesh')
       await scan({ repairLegacyUnicode: true })
 
       const before = (await modelIdentity(physical))!
@@ -1010,7 +1066,11 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   describe('legacy Unicode exclusion protection', () => {
-    it('ordinary scans do not reinterpret newly created Unicode exclusions', async () => {
+    beforeEach(() => {
+      useUnicodeFixture = true
+    })
+
+    it('ordinary scans defer potential legacy exclusions without rewriting them', async () => {
       const composed = `Dragons/${nfc}`
       const decomposed = `Dragons/${nfd}`
 
@@ -1021,9 +1081,9 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
         const outcome = await scan()
 
         expect(outcome.status).toBe('succeeded')
-        expect(outcome.modelsExcluded).toBe(0)
+        expect(outcome.modelsExcluded).toBe(1)
 
-        expect((await liveModels()).map((model) => model.path)).toContain(decomposed)
+        expect((await liveModels()).map((model) => model.path)).not.toContain(decomposed)
 
         const stored = await db.execute<{ path: string }>(sql`
           SELECT path FROM model_exclusions
@@ -1034,7 +1094,7 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
 
         const repeated = await scan({ mode: 'fast' })
 
-        expect(repeated.modelsExcluded).toBe(0)
+        expect(repeated.modelsExcluded).toBe(1)
         expect(repeated.modelsCreated).toBe(0)
       } finally {
         await db.execute(sql`
@@ -1124,12 +1184,12 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       await addExcludedPath(legacy)
 
       try {
-        await rm(path.join(root, 'Terrain'), {
+        await rm(unicodeFixturePath('Terrain'), {
           recursive: true,
           force: true,
         })
 
-        await rm(path.join(root, 'Boxes'), {
+        await rm(unicodeFixturePath('Boxes'), {
           recursive: true,
           force: true,
         })
@@ -1173,8 +1233,8 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
     }
 
     async function addPhysicalModel(modelPath: string) {
-      await mkdir(path.join(root, modelPath), { recursive: true })
-      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode mesh')
+      await mkdir(unicodeFixturePath(modelPath), { recursive: true })
+      await writeFile(unicodeFixturePath(modelPath, 'body.stl'), 'unicode mesh')
     }
 
     it('does not recreate a model excluded under its legacy NFC path', async () => {
@@ -1185,6 +1245,19 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       await addExcludedPath(legacy)
 
       try {
+        const scheduled = await scan({ mode: 'fast' })
+
+        expect(scheduled.status).toBe('succeeded')
+        expect(scheduled.modelsExcluded).toBe(1)
+        expect((await liveModels()).map((model) => model.path)).not.toContain(physical)
+
+        const beforeRepair = await db.execute<{ path: string }>(sql`
+          SELECT path FROM model_exclusions
+          WHERE library_id = ${LIBRARY_ID}
+        `)
+
+        expect(beforeRepair.rows.map((row) => row.path)).toEqual([legacy])
+
         const outcome = await scan({ repairLegacyUnicode: true })
 
         expect(outcome.status).toBe('succeeded')
@@ -1311,15 +1384,19 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
   })
 
   describe('Unicode reconciliation safety', () => {
+    beforeEach(() => {
+      useUnicodeFixture = true
+    })
+
     const nfc = 'Osterb\u00e4r'
     const nfd = 'Osterba\u0308r'
 
     async function addModel(modelPath: string) {
-      await mkdir(path.join(root, modelPath), {
+      await mkdir(unicodeFixturePath(modelPath), {
         recursive: true,
       })
 
-      await writeFile(path.join(root, modelPath, 'body.stl'), 'unicode safety fixture')
+      await writeFile(unicodeFixturePath(modelPath, 'body.stl'), 'unicode safety fixture')
     }
 
     async function identity(modelPath: string) {
@@ -1419,12 +1496,116 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       expect((await identity(legacy))?.id).toBe(legacyId)
     })
 
+    it('preserves legacy identities and exclusions when an enumerated entry cannot be statted', async () => {
+      const physical = `Dragons/${nfd}`
+      const legacy = `Dragons/${nfc}`
+      const excludedPhysical = `Unicode/Excluded-${nfd}`
+      const excludedLegacy = `Unicode/Excluded-${nfc}`
+
+      await addModel(physical)
+      await scan()
+
+      const before = (await identity(physical))!
+
+      await db.execute(sql`
+        UPDATE models SET path = ${legacy}
+        WHERE id = ${before.id}
+      `)
+
+      await addModel(excludedPhysical)
+
+      await db.execute(sql`
+        INSERT INTO model_exclusions (library_id, path, name)
+        VALUES (${LIBRARY_ID}, ${excludedLegacy}, 'Legacy exclusion')
+      `)
+
+      const filesBefore = await db.execute(sql`
+        SELECT id, filename, missing_at
+        FROM model_files
+        WHERE model_id = ${before.id}
+        ORDER BY id
+      `)
+
+      // Inject a deterministic stat failure after real directory enumeration.
+      // No permission changes or platform-specific symlinks are required.
+      class FailingStatAdapter extends UnicodeFixtureAdapter {
+        protected override async statEntry(absolutePath: string) {
+          if (
+            path.basename(absolutePath) === 'tower.stl' &&
+            path.basename(path.dirname(absolutePath)) === 'Tower'
+          ) {
+            throw Object.assign(new Error('Injected entry stat failure'), {
+              code: 'EIO',
+            })
+          }
+
+          return super.statEntry(absolutePath)
+        }
+      }
+
+      const adapter = new FailingStatAdapter(library)
+
+      const outcome = await scanLibrary(
+        { db, storage: adapter, library },
+        { mode: 'deep', repairLegacyUnicode: true, force: true },
+      )
+
+      expect(outcome.status).toBe('aborted')
+      expect(outcome.abortReason).toBe('storage_unavailable')
+
+      expect(outcome.errors).toContainEqual({
+        path: 'Terrain/Tower',
+        reason: expect.stringContaining('Terrain/Tower/tower.stl'),
+      })
+
+      expect(outcome.modelsCreated).toBe(0)
+      expect(outcome.modelsMissing).toBe(0)
+      expect(outcome.modelsRenamed).toBe(0)
+      expect(outcome.filesCreated).toBe(0)
+      expect(outcome.filesMissing).toBe(0)
+
+      expect((await identity(legacy))?.id).toBe(before.id)
+      expect((await identity(legacy))?.missing_at).toBeNull()
+      expect(await identity(physical)).toBeUndefined()
+      expect(await identity(excludedPhysical)).toBeUndefined()
+
+      const filesAfter = await db.execute(sql`
+        SELECT id, filename, missing_at
+        FROM model_files
+        WHERE model_id = ${before.id}
+        ORDER BY id
+      `)
+
+      expect(filesAfter.rows).toEqual(filesBefore.rows)
+
+      const exclusions = await db.execute<{ path: string }>(sql`
+        SELECT path FROM model_exclusions
+        WHERE library_id = ${LIBRARY_ID}
+      `)
+
+      expect(exclusions.rows.map((row) => row.path)).toEqual([excludedLegacy])
+
+      const recorded = await db.execute<{ errors: unknown }>(sql`
+        SELECT errors FROM scan_runs
+        WHERE id = ${outcome.scanRunId}
+      `)
+
+      expect(recorded.rows[0]?.errors).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            path: 'Terrain/Tower',
+            reason: expect.stringContaining('Terrain/Tower/tower.stl'),
+          }),
+        ]),
+      )
+    })
+
     it('does not replace a legacy file identity after incomplete traversal', async () => {
       const folder = 'Dragons/Blue Dragon'
       const legacy = `${nfc}.stl`
       const physical = `${nfd}.stl`
 
-      await writeFile(path.join(root, folder, physical), 'unicode safety fixture')
+      await writeFile(unicodeFixturePath(folder, physical), 'unicode safety fixture')
 
       await scan({ repairLegacyUnicode: true })
 

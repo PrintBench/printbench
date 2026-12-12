@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { LocalAdapter } from '../storage/local-adapter'
+import type { StorageEntry } from './types'
 
 import { walkLibrary } from '../library/walker'
 
@@ -48,23 +49,28 @@ async function read(adapter: LocalAdapter, relative: string): Promise<string> {
 
 test('local adapter preserves mixed Unicode paths', async () => {
   await fixture(async (root, adapter) => {
-    const relative = `${NFC}/${NFD}.stl`
-
     await fs.mkdir(path.join(root, NFC))
-    await fs.writeFile(path.join(root, relative), 'original mesh')
+    await fs.writeFile(path.join(root, NFC, `${NFD}.stl`), 'original mesh')
 
-    const entries = await adapter.list(NFC)
+    // Filesystems may change the spelling during creation. The adapter
+    // must preserve the spelling actually returned by enumeration.
+    const directory = (await fs.readdir(root))[0]!
+    const filename = (await fs.readdir(path.join(root, directory)))[0]!
+    const relative = `${directory}/${filename}`
 
+    assert.equal(relative.normalize('NFC'), `${NFC}/${NFC}.stl`)
+
+    const directories = await adapter.list('')
+    assert.equal(directories.length, 1)
+    assert.equal(directories[0]?.path, directory)
+
+    const entries = await adapter.list(directory)
     assert.equal(entries.length, 1)
-    const listed = entries[0]
-    assert.ok(listed)
-    assert.equal(listed.path, relative)
+    assert.equal(entries[0]?.path, relative)
 
     const entry = await adapter.stat(relative)
-
     assert.ok(entry)
     assert.equal(entry.path, relative)
-
     assert.equal(await read(adapter, relative), 'original mesh')
   })
 })
@@ -74,14 +80,14 @@ test('local adapter preserves decomposed directory names', async () => {
     await fs.mkdir(path.join(root, NFD))
     await fs.writeFile(path.join(root, NFD, 'model.stl'), 'mesh data')
 
+    const physical = (await fs.readdir(root))[0]!
+    assert.equal(physical.normalize('NFC'), NFC)
+
     const entries = await adapter.list('')
-
     assert.equal(entries.length, 1)
-    const listed = entries[0]
-    assert.ok(listed)
-    assert.equal(listed.path, NFD)
+    assert.equal(entries[0]?.path, physical)
 
-    assert.equal(await read(adapter, `${NFD}/model.stl`), 'mesh data')
+    assert.equal(await read(adapter, `${physical}/model.stl`), 'mesh data')
   })
 })
 
@@ -94,46 +100,100 @@ test('distinct Unicode filenames retain distinct content', async () => {
 
     await fs.writeFile(path.join(root, first), 'first mesh', { flag: 'wx' })
 
-    await fs.writeFile(path.join(root, second), 'second mesh', { flag: 'wx' })
+    let supportsDistinctNames = true
+
+    try {
+      await fs.writeFile(path.join(root, second), 'second mesh', { flag: 'wx' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      supportsDistinctNames = false
+    }
+
+    const physical = (await fs.readdir(path.join(root, 'Models'))).map(
+      (filename) => `Models/${filename}`,
+    )
 
     const entries = await adapter.list('Models')
 
-    assert.equal(entries.length, 2)
+    assert.deepEqual(new Set(entries.map((entry) => entry.path)), new Set(physical))
 
-    assert.deepEqual(new Set(entries.map((entry) => entry.path)), new Set([first, second]))
+    if (supportsDistinctNames) {
+      // Normalization-sensitive volumes must retain both names and contents.
+      assert.equal(entries.length, 2)
+      assert.deepEqual(new Set(physical), new Set([first, second]))
 
-    assert.equal(await read(adapter, first), 'first mesh')
+      assert.equal(await read(adapter, first), 'first mesh')
+      assert.equal(await read(adapter, second), 'second mesh')
+    } else {
+      // Normalization-insensitive volumes can represent only one spelling
+      // at a time. Test both requested spellings independently.
+      assert.equal(entries.length, 1)
 
-    assert.equal(await read(adapter, second), 'second mesh')
+      const existing = entries[0]!.path
+      assert.equal(existing.normalize('NFC'), first)
+      assert.equal(await read(adapter, existing), 'first mesh')
+
+      await fs.rm(path.join(root, existing))
+      await fs.writeFile(path.join(root, second), 'second mesh', { flag: 'wx' })
+
+      const remaining = await adapter.list('Models')
+      const actual = await fs.readdir(path.join(root, 'Models'))
+
+      assert.equal(remaining.length, 1)
+      assert.equal(remaining[0]?.path, `Models/${actual[0]}`)
+      assert.equal(remaining[0]!.path.normalize('NFC'), first)
+      assert.equal(await read(adapter, remaining[0]!.path), 'second mesh')
+    }
   })
 })
 
 test('walker and grouping preserve physical identity', async () => {
-  await fixture(async (root, adapter) => {
+  await fixture(async (_root, adapter) => {
     const directory = `${NFC}/${NFD}`
-
-    await fs.mkdir(path.join(root, directory), { recursive: true })
-
     const first = `${directory}/${NFC}.stl`
     const second = `${directory}/${NFD}.stl`
 
-    await fs.writeFile(path.join(root, first), 'first mesh', { flag: 'wx' })
-
-    await fs.writeFile(path.join(root, second), 'second mesh', { flag: 'wx' })
-
-    const walk = await walkLibrary(adapter, {
-      mode: 'deep',
+    // The storage contract can represent distinct canonical equivalents,
+    // even when the host filesystem cannot.
+    const dir = (value: string): StorageEntry => ({
+      path: value,
+      isDirectory: true,
+      size: 0,
+      mtimeMs: 1,
     })
+
+    const file = (value: string, size: number): StorageEntry => ({
+      path: value,
+      isDirectory: false,
+      size,
+      mtimeMs: 1,
+    })
+
+    const listings = new Map<string, StorageEntry[]>([
+      ['', [dir(NFC)]],
+      [NFC, [dir(directory)]],
+      [directory, [file(first, 10), file(second, 11)]],
+    ])
+
+    class UnicodeListingAdapter extends LocalAdapter {
+      override async list(relativeDir: string): Promise<StorageEntry[]> {
+        return listings.get(relativeDir) ?? []
+      }
+
+      override async stat(relativePath: string): Promise<StorageEntry | null> {
+        return listings.has(relativePath) ? dir(relativePath) : null
+      }
+    }
+
+    const walk = await walkLibrary(new UnicodeListingAdapter(adapter.library), { mode: 'deep' })
 
     assert.deepEqual(walk.stats.errors, [])
     assert.equal(walk.stats.filesSeen, 2)
 
     const grouped = groupModels(walk.tree)
-
     const files = grouped.models.flatMap((model) => model.files.map((file) => file.path))
 
     assert.equal(files.length, 2)
-
     assert.deepEqual(new Set(files), new Set([first, second]))
   })
 })

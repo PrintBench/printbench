@@ -97,6 +97,10 @@ export class LocalAdapter implements StorageAdapter {
     }
   }
 
+  protected async statEntry(absolutePath: string): Promise<Stats> {
+    return stat(absolutePath)
+  }
+
   async list(relativeDir: string): Promise<StorageEntry[]> {
     const root = await this.getResolvedRoot()
     const absolute = relativeDir === '' ? root : await this.resolve(relativeDir, true)
@@ -114,16 +118,18 @@ export class LocalAdapter implements StorageAdapter {
       try {
         // lstat semantics: a symlink to outside the root must not be followed
         // blindly, so stat the entry and let resolve() vet it on access.
-        const info: Stats = await stat(path.join(absolute, item.name))
+        const info = await this.statEntry(path.join(absolute, item.name))
         entries.push({
           path: childRelative,
           isDirectory: info.isDirectory(),
           size: info.isDirectory() ? 0 : info.size,
           mtimeMs: Math.floor(info.mtimeMs),
         })
-      } catch {
-        // Vanished or unreadable between readdir and stat. Skip it: a scan must
-        // not fail wholesale because one file disappeared mid-walk.
+      } catch (error) {
+        // A partial listing is not a reliable filesystem inventory.
+        // Report the failed entry so reconciliation cannot mistake an
+        // unreadable file for a genuinely missing physical identity.
+        throw new StorageUnavailableError(describe(error, childRelative))
       }
     }
 
