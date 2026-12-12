@@ -104,7 +104,7 @@ export async function walkLibrary(
 
     let entries
     try {
-      entries = await storage.list(relativeDir)
+      entries = await storage.list(relativeDir, { ignoreName: isIgnoredName })
     } catch (error) {
       stats.errors.push({
         path: relativeDir,
@@ -115,12 +115,13 @@ export async function walkLibrary(
 
     stats.dirsWalked++
 
-    // Fingerprint reflects what the OS sees, not what survived our filtering,
-    // so it stays comparable across runs.
+    // Some adapters can apply the name filter before metadata lookup.
+    // Keep fingerprints consistent by counting visible entries for every backend.
+    const visible = entries.filter((entry) => !isIgnoredName(baseName(entry.path)))
     const self = await storage.stat(normalized).catch(() => null)
     const fingerprint: DirFingerprint = {
       mtimeMs: self?.mtimeMs ?? null,
-      entryCount: entries.length,
+      entryCount: visible.length,
     }
     fingerprints.set(normalized, fingerprint)
 
@@ -137,8 +138,6 @@ export async function walkLibrary(
       stats.dirsUnchanged++
       unchangedDirs.add(normalized)
     }
-
-    const visible = entries.filter((entry) => !isIgnoredName(baseName(entry.path)))
 
     for (const entry of visible) {
       if (entry.isDirectory) continue

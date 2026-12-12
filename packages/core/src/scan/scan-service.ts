@@ -892,22 +892,32 @@ async function planDeferredLegacyUnicode(
     .select({
       modelId: schema.modelFiles.modelId,
       filename: schema.modelFiles.filename,
+      missingAt: schema.modelFiles.missingAt,
     })
     .from(schema.modelFiles)
     .innerJoin(schema.models, eq(schema.models.id, schema.modelFiles.modelId))
     .where(eq(schema.models.libraryId, libraryId))
 
-  const byModel = new Map<string, Set<string>>()
+  const byModel = new Map<string, { live: Set<string>; occupied: Set<string> }>()
 
   for (const file of files) {
-    const names = byModel.get(file.modelId) ?? new Set<string>()
-    names.add(file.filename)
+    const names = byModel.get(file.modelId) ?? {
+      live: new Set<string>(),
+      occupied: new Set<string>(),
+    }
+
+    // Historical rows still occupy their exact names, but only live
+    // rows can be legacy identities that require deferral.
+    names.occupied.add(file.filename)
+    if (file.missingAt === null) names.live.add(file.filename)
     byModel.set(file.modelId, names)
   }
 
   for (const model of candidates) {
     const previous = byPath.get(model.path)!
-    const stored = byModel.get(previous.id) ?? new Set<string>()
+    const stored = byModel.get(previous.id)
+    if (!stored) continue
+
     const prefix = `${model.path}/`
 
     const discovered = model.files.map((file) =>
@@ -918,7 +928,7 @@ async function planDeferredLegacyUnicode(
           : basename(file.path),
     )
 
-    if (unindexedUnicodeCandidates(stored, discovered, stored).length > 0) {
+    if (unindexedUnicodeCandidates(stored.live, discovered, stored.occupied).length > 0) {
       // Defer the whole affected model so rollups and existing file
       // identities are not changed using a partial view of its files.
       paths.add(model.path)

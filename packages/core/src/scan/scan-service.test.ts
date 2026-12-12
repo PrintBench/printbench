@@ -1,12 +1,12 @@
 // @covers SCAN-001 SCAN-003 SCAN-004
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtemp, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import { LocalAdapter } from '../storage/local-adapter'
-import type { ByteRange, LibraryLocation } from '../storage/types'
+import type { ByteRange, LibraryLocation, StorageListOptions } from '../storage/types'
 import { MASS_DISAPPEARANCE_THRESHOLD, scanLibrary } from './scan-service'
 
 const url = process.env.DATABASE_URL
@@ -46,8 +46,8 @@ function decodeFixturePath(relativePath: string): string {
 }
 
 class UnicodeFixtureAdapter extends LocalAdapter {
-  override async list(relativeDir: string) {
-    const entries = await super.list(encodeFixturePath(relativeDir))
+  override async list(relativeDir: string, options?: StorageListOptions) {
+    const entries = await super.list(encodeFixturePath(relativeDir), options)
     return entries.map((entry) => ({
       ...entry,
       path: decodeFixturePath(entry.path),
@@ -147,6 +147,86 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
 
   afterAll(async () => {
     await pool.end()
+  })
+
+  describe('ignored directory entries', () => {
+    it('indexes models beside an ignored dangling symlink', async () => {
+      const folder = path.join(root, 'Dragons', 'Blue Dragon')
+      const ignored = path.join(folder, '.ignored')
+
+      // General-purpose storage listings must still expose ordinary
+      // hidden files when no scanner filtering is requested.
+      await writeFile(path.join(folder, '.hidden'), 'hidden content')
+
+      const entries = await storage().list('Dragons/Blue Dragon')
+      expect(entries).toContainEqual(
+        expect.objectContaining({
+          path: 'Dragons/Blue Dragon/.hidden',
+          size: Buffer.byteLength('hidden content'),
+        }),
+      )
+
+      await symlink(path.join(folder, 'absent-target'), ignored, 'file')
+
+      await writeFile(path.join(folder, 'new.stl'), 'new mesh')
+
+      const outcome = await scan()
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.errors).toEqual([])
+
+      const indexed = await db.execute<{ filename: string }>(sql`
+        SELECT f.filename
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = 'Dragons/Blue Dragon'
+          AND f.missing_at IS NULL
+        ORDER BY f.filename
+      `)
+
+      expect(indexed.rows.map((file) => file.filename)).toEqual(['blue.stl', 'new.stl'])
+
+      expect((await lstat(ignored)).isSymbolicLink()).toBe(true)
+
+      const repeated = await scan({ mode: 'fast' })
+      expect(repeated.status).toBe('succeeded')
+      expect(repeated.errors).toEqual([])
+      expect(repeated.filesCreated).toBe(0)
+      expect(repeated.filesMissing).toBe(0)
+    })
+
+    it('still aborts for unreadable PrintBench metadata sidecars', async () => {
+      expect((await scan()).status).toBe('succeeded')
+
+      const before = await liveModels()
+      const folder = path.join(root, 'Dragons', 'Blue Dragon')
+
+      for (const name of ['.printbench.json', '.printbench-package.json']) {
+        const sidecar = path.join(folder, name)
+
+        await symlink(path.join(folder, 'absent-target'), sidecar, 'file')
+
+        const outcome = await scan()
+
+        expect(outcome.status).toBe('aborted')
+        expect(outcome.abortReason).toBe('storage_unavailable')
+
+        expect(outcome.errors).toContainEqual({
+          path: 'Dragons/Blue Dragon',
+          reason: expect.stringContaining(name),
+        })
+
+        expect(outcome.modelsCreated).toBe(0)
+        expect(outcome.modelsMissing).toBe(0)
+        expect(outcome.filesCreated).toBe(0)
+        expect(outcome.filesMissing).toBe(0)
+
+        expect(await liveModels()).toEqual(before)
+
+        await rm(sidecar)
+      }
+    })
   })
 
   describe('first scan', () => {
@@ -706,6 +786,106 @@ describe('scanLibrary', { tags: ['integration'] }, () => {
       `)
       return result.rows
     }
+
+    it('indexes unrelated additions beside a historical Unicode filename', async () => {
+      await writeFile(unicodeFixturePath(folder, nfc), 'original composed mesh')
+      expect((await scan()).status).toBe('succeeded')
+
+      const original = (await unicodeFiles())[0]!
+      expect(original.filename).toBe(nfc)
+      expect(original.missing_at).toBeNull()
+
+      await rm(unicodeFixturePath(folder, nfc))
+
+      expect((await scan()).status).toBe('succeeded')
+
+      const historical = (await unicodeFiles())[0]!
+      expect(historical.id).toBe(original.id)
+      expect(historical.missing_at).not.toBeNull()
+
+      await writeFile(unicodeFixturePath(folder, nfd), 'different decomposed mesh content')
+      await writeFile(unicodeFixturePath(folder, 'unrelated.stl'), 'unrelated new mesh')
+
+      const outcome = await scan()
+
+      expect(outcome.status).toBe('succeeded')
+
+      const indexed = await db.execute<{ filename: string }>(sql`
+        SELECT f.filename
+        FROM model_files f
+        JOIN models m ON m.id = f.model_id
+        WHERE m.library_id = ${LIBRARY_ID}
+          AND m.path = ${folder}
+          AND f.missing_at IS NULL
+        ORDER BY f.filename
+      `)
+
+      expect(indexed.rows.map((file) => file.filename)).toContain('unrelated.stl')
+      expect(indexed.rows.map((file) => file.filename)).toContain(nfd)
+      expect(indexed.rows.map((file) => file.filename)).toContain('blue.stl')
+
+      const after = await unicodeFiles()
+
+      expect(after).toHaveLength(2)
+
+      const retained = after.find((file) => file.filename === nfc)
+      const added = after.find((file) => file.filename === nfd)
+
+      expect(retained?.id).toBe(original.id)
+      expect(retained?.missing_at).not.toBeNull()
+      expect(added?.id).toBeDefined()
+      expect(added?.id).not.toBe(original.id)
+      expect(added?.missing_at).toBeNull()
+
+      expect(outcome.filesCreated).toBe(2)
+      expect(outcome.filesMissing).toBe(0)
+      expect(outcome.errors).toEqual([])
+
+      const repeated = await scan({ mode: 'fast' })
+
+      expect(repeated.status).toBe('succeeded')
+      expect(repeated.filesCreated).toBe(0)
+      expect(repeated.filesMissing).toBe(0)
+      expect(await unicodeFiles()).toEqual(after)
+    })
+
+    it('revives an occupied historical Unicode filename without deferring the model', async () => {
+      await writeFile(unicodeFixturePath(folder, nfd), 'original decomposed mesh')
+      expect((await scan()).status).toBe('succeeded')
+
+      const original = (await unicodeFiles())[0]!
+      expect(original.filename).toBe(nfd)
+
+      await rm(unicodeFixturePath(folder, nfd))
+      expect((await scan()).status).toBe('succeeded')
+      expect((await unicodeFiles())[0]?.missing_at).not.toBeNull()
+
+      await writeFile(unicodeFixturePath(folder, nfc), 'different composed mesh')
+      expect((await scan()).status).toBe('succeeded')
+
+      const composed = (await unicodeFiles()).find((file) => file.filename === nfc)!
+      expect(composed.id).not.toBe(original.id)
+      expect(composed.missing_at).toBeNull()
+
+      await rm(unicodeFixturePath(folder, nfc))
+      await writeFile(unicodeFixturePath(folder, nfd), 'original decomposed mesh')
+
+      const outcome = await scan()
+
+      expect(outcome.status).toBe('succeeded')
+      expect(outcome.filesCreated).toBe(0)
+      expect(outcome.errors).toEqual([])
+
+      const after = await unicodeFiles()
+      const revived = after.find((file) => file.filename === nfd)
+      const historical = after.find((file) => file.filename === nfc)
+
+      expect(after).toHaveLength(2)
+      expect(revived?.id).toBe(original.id)
+      expect(revived?.missing_at).toBeNull()
+      expect(historical?.id).toBe(composed.id)
+      expect(historical?.missing_at).not.toBeNull()
+    })
 
     it('preserves file identity while recovering a legacy NFC filename', async () => {
       await writeFile(unicodeFixturePath(folder, nfd), 'unicode mesh')
