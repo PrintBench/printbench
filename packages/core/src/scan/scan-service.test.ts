@@ -1,5 +1,6 @@
 // @covers SCAN-001 SCAN-003 SCAN-004
 // @bug cf15ceb
+// @bug 317c7ac
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { lstat, mkdtemp, mkdir, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
