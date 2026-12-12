@@ -1,4 +1,4 @@
-// Exploratory PB-06 regression; register the bug after witnessing failure.
+// @bug be319aa
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'

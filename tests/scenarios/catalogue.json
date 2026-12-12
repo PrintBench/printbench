@@ -719,6 +719,15 @@
       "deployments": ["compose"],
       "source": "b16b8da",
       "bug": "b16b8da"
+    },
+    {
+      "id": "BUG-be319aa",
+      "title": "Interrupted library scans remained marked as running",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose", "nas"],
+      "source": "be319aa",
+      "bug": "be319aa"
     }
   ]
 }
