@@ -8,6 +8,12 @@ These requirements apply to administrators too; force pushes and branch deletion
 are blocked. Keep the check names stable, or update branch protection when
 renaming jobs. Release publication is not a required PR check.
 
+The `branch-name` check (`.github/workflows/branch-name.yml`) fails a pull request
+whose branch is not `<type>/<slug>` (see "Workflow" in `CLAUDE.md`). It skips
+forks and Dependabot. It is not required yet: branches opened before the rule,
+such as `codex/...`, fail it. Add it to the required checks once those are merged
+or closed.
+
 CI checks the changed paths on pull requests and pushes to `main`. When only
 repository documentation, screenshots, local tooling, or GitHub templates and
 Dependabot configuration change, GitHub reports `verify` and `docker` as

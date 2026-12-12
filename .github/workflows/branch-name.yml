@@ -1,0 +1,36 @@
+# Pull request branches are <type>/<slug>; see "Workflow" in CLAUDE.md.
+# The rule itself lives in scripts/agent-guards/bash-guard.mts, which also
+# enforces it for Claude Code before a branch is created or pushed.
+name: Branch name
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  branch-name:
+    name: branch-name
+    # Contributors' forks name their branches however they like, and Dependabot
+    # picks its own names.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.head_ref, 'dependabot/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/agent-guards
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check the branch name
+        # Passed through the environment: a branch name is untrusted text and must
+        # never be expanded into the script itself.
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: node scripts/agent-guards/bash-guard.mts --check-branch "$BRANCH"
