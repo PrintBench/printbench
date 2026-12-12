@@ -1,0 +1,49 @@
+name: PR Response Status
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  clear-waiting-label:
+    # A maintainer applies the label when requesting information.
+    if: >-
+      github.repository == 'PrintBench/printbench' &&
+      github.event.issue.pull_request != null &&
+      github.event.issue.user.login != 'dependabot[bot]' &&
+      github.event.issue.state == 'open' &&
+      github.event.comment.user.id == github.event.issue.user.id &&
+      contains(github.event.issue.labels.*.name, 'needs information')
+    concurrency:
+      group: pr-response-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Clear the response and stale labels after the author replies
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_CREATED_AT: ${{ github.event.comment.created_at }}
+        run: |
+          issue="repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER"
+          # A queued reply must not clear a label reapplied for a later request.
+          last_request=$(gh api --paginate "$issue/events?per_page=100" \
+            --jq '.[] | select(.event == "labeled" and .label.name == "needs information") | .created_at' |
+            sort | tail -n 1)
+          if [[ -z "$last_request" || "$COMMENT_CREATED_AT" < "$last_request" ]]; then
+            exit 0
+          fi
+
+          labels=$(gh api "$issue" --jq 'select(.state == "open") | .labels[].name')
+          if grep -Fxq 'needs information' <<< "$labels"; then
+            gh api -X DELETE "$issue/labels/needs%20information" --silent
+            if grep -Fxq 'stale' <<< "$labels"; then
+              gh api -X DELETE "$issue/labels/stale" --silent
+            fi
+          fi
