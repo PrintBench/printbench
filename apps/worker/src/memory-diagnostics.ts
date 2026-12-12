@@ -38,8 +38,9 @@ export function withMemoryDiagnostics<N extends JobName>(
     timer.unref()
     let succeeded = false
     try {
-      await handler(payload)
+      const output = await handler(payload)
       succeeded = true
+      return output
     } finally {
       clearInterval(timer)
       report(succeeded ? 'end' : 'error')

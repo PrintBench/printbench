@@ -3,6 +3,7 @@
 // @contract jobs/queue
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import pg from 'pg'
+import { randomUUID } from 'node:crypto'
 import { JOB } from './names'
 import { JobQueue, getQueue, getStartedQueue } from './queue'
 
@@ -110,6 +111,76 @@ describe('JobQueue', { tags: ['integration'] }, () => {
     )
     // Dedupe is per key, not global: two libraries must scan independently.
     expect(id).toBeTruthy()
+  })
+
+  it('admits one of two concurrent moves to a path and keeps the model reserved too', async () => {
+    const destinationLibraryId = randomUUID()
+    const first = { modelId: randomUUID(), destinationLibraryId, destinationPath: 'Dragons/Red' }
+    await expect(
+      queue.sendModelMove({ ...first, destinationPath: 'x'.repeat(1001) }, async () => {}),
+    ).rejects.toThrow()
+    const second = { ...first, modelId: randomUUID() }
+    const send = (move: typeof first) => queue.sendModelMove(move, async () => {})
+    const results = await Promise.all([
+      send(first),
+      queue.sendModelMove(
+        { modelId: second.modelId, destinationLibraryId, indexedPath: second.destinationPath },
+        async () => {},
+      ),
+    ])
+    expect([...results].sort()).toEqual(['path_busy', 'queued'])
+    const winner = results[0] === 'queued' ? first : second
+    expect(await send({ ...winner, destinationPath: 'Elsewhere' })).toBe('model_busy')
+    expect(await send({ ...second, modelId: randomUUID(), destinationPath: 'Towers' })).toBe(
+      'queued',
+    )
+  })
+
+  it('names the libraries a queued move still needs, so a batch is scanned once', async () => {
+    const [source, destination, untouched] = [randomUUID(), randomUUID(), randomUUID()]
+    const move = {
+      modelId: randomUUID(),
+      sourceLibraryId: source,
+      destinationLibraryId: destination,
+      destinationPath: 'Bulk/Tower',
+    }
+    expect(await queue.librariesWithQueuedMoves([source, destination])).toEqual(new Set())
+    expect(await queue.sendModelMove(move, async () => {})).toBe('queued')
+    expect(await queue.librariesWithQueuedMoves([source, destination, untouched])).toEqual(
+      new Set([source, destination]),
+    )
+  })
+
+  it('owes a scan only to libraries a finished move changed', async () => {
+    const [source, destination, refusedInto] = [randomUUID(), randomUUID(), randomUUID()]
+    const moved = randomUUID()
+    const refused = randomUUID()
+    const settled = new Set<string>()
+    // Earlier tests leave moves queued; they settle here too, owing nothing.
+    await queue.work(JOB.modelMove, async ({ modelId }) => {
+      settled.add(modelId)
+      if (modelId === moved) return { moved: true }
+      if (modelId === refused) return { refusal: 'There are already files there.' }
+    })
+    const owed = () => queue.librariesOwedMoveScans([source, destination, refusedInto])
+    expect(await owed()).toEqual(new Set())
+
+    for (const [modelId, destinationLibraryId] of [
+      [moved, destination],
+      [refused, refusedInto],
+    ] as const) {
+      const move = { modelId, sourceLibraryId: source, destinationLibraryId }
+      await queue.sendModelMove({ ...move, destinationPath: modelId }, async () => {})
+    }
+    await waitFor(() => settled.has(moved) && settled.has(refused))
+    // The job row is completed just after its handler returns.
+    for (let tries = 0; (await owed()).size === 0 && tries < 50; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    expect(await owed()).toEqual(new Set([source, destination]))
+
+    await queue.send(JOB.libraryScan, { libraryId: source, mode: 'fast', force: false })
+    expect(await owed()).toEqual(new Set([destination]))
   })
 
   it('inserts a batch in one round trip', async () => {

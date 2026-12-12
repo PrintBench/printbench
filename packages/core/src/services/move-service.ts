@@ -34,6 +34,14 @@ export interface MoveModelOptions {
    * structure came from the user in the first place.
    */
   destinationPath?: string
+  /** Path reserved when a queued move keeps the model’s original path. */
+  indexedPath?: string
+  /**
+   * Users cannot move a package on its own, but removing a library moves every
+   * model in it, and a package owns real files (instructions, archives, previews)
+   * that must go with the rest.
+   */
+  allowPackage?: boolean
 }
 
 export interface MoveModelResult {
@@ -56,7 +64,10 @@ export interface MoveModelResult {
 }
 
 export class MoveError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly publicMessage = message,
+  ) {
     super(message)
     this.name = 'MoveError'
   }
@@ -68,6 +79,7 @@ interface ModelRow {
   path: string
   name: string
   isFileModel: boolean
+  isPackage: boolean
 }
 
 /**
@@ -85,6 +97,8 @@ export async function moveModelToLibrary(
   modelId: string,
   options: MoveModelOptions = {},
 ): Promise<MoveModelResult> {
+  // Direct callers (including library removal) may already hold only the source lock.
+  await assertNoRunningScan(db, [source.library.id, destination.library.id])
   const { model, destinationPath } = await assertMoveAllowed(
     db,
     source,
@@ -144,6 +158,9 @@ export async function moveModelToLibrary(
             ? ` ${stranded.length} file(s) could not be put back and are now in the ` +
               `destination library: ${stranded.join(', ')}.`
             : ' Nothing was moved.'),
+        stranded.length
+          ? 'The transfer failed. Some files could not be returned to the source library.'
+          : 'The transfer failed. Nothing was moved.',
       )
     }
   }
@@ -202,18 +219,7 @@ export async function moveModelToLibrary(
   }
 }
 
-/**
- * Every reason a move would be refused, checked without moving anything.
- *
- * Split out because the refusals and the work belong in different places. The
- * work is a worker job — a cross-backend move of a multi-gigabyte pack has no
- * business in the process rendering pages — but a job that has been queued can
- * only report "started", and "that library is read-only" arriving as a
- * notification some seconds later is a worse answer than a disabled button.
- *
- * So the action calls this and tells the user immediately; the job calls it
- * again, because everything it checks can change in between.
- */
+/** Check the index and storage before moving any files. */
 export async function assertMoveAllowed(
   db: Database,
   source: StorageAdapter,
@@ -223,27 +229,62 @@ export async function assertMoveAllowed(
 ): Promise<{ model: ModelRow; destinationPath: string }> {
   const model = await loadModel(db, modelId)
 
-  if (model.libraryId !== source.library.id) {
+  const destinationPath = moveDestinationPath(source.library, destination.library, model, options)
+  await assertIndexedPathFree(db, destination.library.id, destinationPath)
+  if (await destination.stat(destinationPath)) {
+    throw new MoveError(
+      `There are already files at ${destinationPath} in that library, ` +
+        'even though no model has been built from them yet.',
+    )
+  }
+  return { model, destinationPath }
+}
+
+type MoveLibrary = Pick<
+  typeof schema.libraries.$inferSelect,
+  'backend' | 'path' | 's3ConnectionId' | 'removalMode'
+>
+
+/** Check a user-requested move before opening either storage adapter. */
+export function assertMoveLibraries(source: MoveLibrary, destination: MoveLibrary) {
+  if (source.removalMode || destination.removalMode)
+    throw new MoveError('One of those libraries is being removed.')
+  if (
+    [source, destination].some(
+      (library) => !(library.backend === 's3' ? library.s3ConnectionId : library.path),
+    )
+  )
+    throw new MoveError('One of those libraries has no storage configured.')
+}
+
+/** Bulk preflight uses indexed metadata. The worker checks storage under both library locks. */
+export function moveDestinationPath(
+  source: Pick<StorageAdapter['library'], 'kind' | 'id' | 'allowWrites'>,
+  destination: Pick<StorageAdapter['library'], 'kind' | 'id' | 'allowWrites'>,
+  model: Pick<ModelRow, 'libraryId' | 'path' | 'isPackage'>,
+  options: MoveModelOptions = {},
+): string {
+  if (model.isPackage && !options.allowPackage) throw new MoveError('Packages cannot be moved.')
+  if (model.libraryId !== source.id) {
     // A caller that built the adapter from the wrong library would otherwise
     // read files from one place and record the move against another.
     throw new MoveError('That model is not in the library it was loaded from.')
   }
-  if (source.library.id === destination.library.id) {
+  if (source.id === destination.id) {
     throw new MoveError('That model is already in that library.')
   }
 
   assertWritable(source, 'moved out of')
   assertWritable(destination, 'moved into')
 
+  if (options.indexedPath !== undefined && options.indexedPath !== normalizePath(model.path))
+    throw new MoveError('The model’s path changed after the move was queued.')
   const destinationPath = normalizePath(options.destinationPath ?? model.path)
   if (!isSafeRelativePath(destinationPath)) {
     throw new MoveError('That destination path is not valid.')
   }
 
-  await assertNoRunningScan(db, [source.library.id, destination.library.id])
-  await assertDestinationFree(db, destination, destinationPath)
-
-  return { model, destinationPath }
+  return destinationPath
 }
 
 async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
@@ -254,6 +295,7 @@ async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
       path: schema.models.path,
       name: schema.models.name,
       isFileModel: schema.models.isFileModel,
+      isPackage: schema.models.isPackage,
     })
     .from(schema.models)
     .where(eq(schema.models.id, modelId))
@@ -270,8 +312,10 @@ async function loadModel(db: Database, modelId: string): Promise<ModelRow> {
  * either way — this exists so the refusal arrives as an explanation instead of
  * an exception from two layers down.
  */
-function assertWritable(adapter: StorageAdapter, verb: string): void {
-  const { kind, allowWrites } = adapter.library
+function assertWritable(
+  { kind, allowWrites }: Pick<StorageAdapter['library'], 'kind' | 'allowWrites'>,
+  verb: string,
+): void {
   if (kind === 'managed' || allowWrites) return
   throw new MoveError(
     `That library is read-only, so its files are never ${verb}. ` +
@@ -279,18 +323,6 @@ function assertWritable(adapter: StorageAdapter, verb: string): void {
   )
 }
 
-/**
- * Refuses to start while either library is being scanned.
- *
- * A scan of the destination that runs half way through a move finds a folder
- * with some of its files in it, decides that is a new model, and inserts a row
- * at the very path this move is about to claim — so the move then fails on the
- * unique index with the files already carried across.
- *
- * A check rather than a lock, so there is still a window between this and the
- * first file. Closing it properly means both operations taking the same
- * Postgres advisory lock, which is a change to the scanner and not to this.
- */
 async function assertNoRunningScan(db: Database, libraryIds: string[]): Promise<void> {
   const running = await db
     .select({ libraryId: schema.scanRuns.libraryId })
@@ -305,18 +337,9 @@ async function assertNoRunningScan(db: Database, libraryIds: string[]): Promise<
   }
 }
 
-/**
- * Nothing may already be at the destination, in the index or on disk.
- *
- * Two checks because they catch different things. The index catches another
- * model already claiming the path — the unique index on (library_id, path)
- * would reject the update anyway, but only after every byte had been moved.
- * Storage catches files sitting there that no model has been built from yet,
- * which a move would otherwise mix into.
- */
-async function assertDestinationFree(
+export async function assertIndexedPathFree(
   db: Database,
-  destination: StorageAdapter,
+  destinationLibraryId: string,
   destinationPath: string,
 ): Promise<void> {
   const claimed = await db
@@ -324,7 +347,7 @@ async function assertDestinationFree(
     .from(schema.models)
     .where(
       and(
-        eq(schema.models.libraryId, destination.library.id),
+        eq(schema.models.libraryId, destinationLibraryId),
         eq(schema.models.path, destinationPath),
       ),
     )
@@ -334,13 +357,6 @@ async function assertDestinationFree(
     throw new MoveError(
       `"${claimed[0].name}" is already at ${destinationPath} in that library. ` +
         'Rename one of them, or move it somewhere else.',
-    )
-  }
-
-  if (await destination.stat(destinationPath)) {
-    throw new MoveError(
-      `There are already files at ${destinationPath} in that library, ` +
-        'even though no model has been built from them yet.',
     )
   }
 }

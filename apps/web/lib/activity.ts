@@ -6,7 +6,7 @@ import type { Db as IDatabase } from 'pg-boss'
 
 export interface Activity {
   id: string
-  kind: 'processing' | 'scan' | 'health' | 'update'
+  kind: 'processing' | 'scan' | 'health' | 'update' | 'move'
   /** `available` is a standing notice, not work: it has no end of its own. */
   state: 'queued' | 'running' | 'completed' | 'failed' | 'available'
   label: string
@@ -47,8 +47,9 @@ export async function readActivity(
   queueDb: IDatabase,
   includeOperations: boolean,
   trackedIds: string[] = [],
+  moveOwner?: string,
 ): Promise<Activity[]> {
-  const [models, jobs] = await Promise.all([
+  const [models, allJobs] = await Promise.all([
     db.execute<{ pending: number; failed: number }>(sql`
       SELECT count(*) FILTER (WHERE pending)::int AS pending,
              count(*) FILTER (WHERE failed AND NOT pending)::int AS failed
@@ -63,7 +64,9 @@ export async function readActivity(
         GROUP BY m.id
       ) processing
     `),
-    includeOperations ? activityJobs(queueDb, 'pgboss', trackedIds) : Promise.resolve([]),
+    includeOperations || moveOwner
+      ? activityJobs(queueDb, 'pgboss', trackedIds, moveOwner, includeOperations)
+      : Promise.resolve([]),
   ])
   const { pending = 0, failed = 0 } = models.rows[0] ?? {}
   const activities: Activity[] = [
@@ -79,19 +82,49 @@ export async function readActivity(
       failures: failed,
     },
   ]
-  if (includeOperations) {
-    const returnedIds = new Set(jobs.map((job) => job.id))
+  for (const job of allJobs) {
+    if (job.name !== JOB.modelMove) continue
+    const model = job.modelName ?? 'model'
+    let state: Activity['state']
+    let label: string
+    if (job.state === 'completed' && !job.refusal) {
+      state = 'completed'
+      label = `Moved “${model}”`
+    } else if (job.state === 'created' || job.state === 'retry') {
+      state = 'queued'
+      label = job.waiting
+        ? `Waiting to move “${model}” until the libraries are free`
+        : `Move queued for “${model}”`
+    } else if (job.state === 'active') {
+      state = 'running'
+      label = `Moving “${model}”…`
+    } else {
+      state = 'failed'
+      label = `Could not move “${model}”. ${job.refusal ?? 'Check the worker log for details.'}`
+    }
+    activities.push({
+      id: job.id,
+      kind: 'move',
+      state,
+      label,
+      href: '/models',
+      createdAt: new Date(job.createdOn).toISOString(),
+    })
+  }
+  if (includeOperations || moveOwner) {
+    const returnedIds = new Set(allJobs.map((job) => job.id))
     for (const id of trackedIds) {
       if (!returnedIds.has(id))
         activities.push({
           id,
-          kind: 'scan',
+          kind: includeOperations ? 'scan' : 'move',
           state: 'failed',
           label: 'Background task status is no longer available',
-          href: '/admin/libraries',
+          href: includeOperations ? '/admin/libraries' : '/models',
         })
     }
   }
+  const jobs = allJobs.filter((job) => job.name !== JOB.modelMove)
   if (!jobs.length) return activities
 
   const libraries = await db.execute<{ id: string; name: string }>(

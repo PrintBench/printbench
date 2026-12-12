@@ -201,6 +201,20 @@ describe('removing a library', { tags: ['integration'] }, () => {
     expect(await exists(path.join(otherRoot, 'Red Dragon', 'stl', 'wing.stl'))).toBe(true)
   })
 
+  it('moves a package along with the rest, though a user cannot move one on its own', async () => {
+    // A package owns real files; emptying its library must carry them across too.
+    await db.execute(
+      sql`UPDATE models SET is_package = true WHERE library_id = ${UPLOADS} AND name = 'Red Dragon'`,
+    )
+
+    await requestLibraryRemoval(db, UPLOADS, { mode: 'move', destinationLibraryId: OTHER_UPLOADS })
+    const outcome = await carryOutLibraryRemoval(db, UPLOADS)
+
+    expect(outcome).toMatchObject({ status: 'removed', failures: [] })
+    expect(await libraryRow(UPLOADS)).toBeNull()
+    expect(await exists(path.join(otherRoot, 'Red Dragon', 'body.stl'))).toBe(true)
+  })
+
   it('keeps the library, with the reason, when a model cannot be moved', async () => {
     // A model already at the same path in the destination blocks that one move.
     await mkdir(path.join(otherRoot, 'Red Dragon'), { recursive: true })

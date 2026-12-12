@@ -16,8 +16,8 @@ vi.mock('@/lib/audit', () => ({ audit: vi.fn(async () => {}) }))
 vi.mock('@pb/auth', () => ({
   requireUser: vi.fn().mockResolvedValue({ id: 'user', role: 'admin' }),
 }))
-vi.mock('@pb/core', () => ({
-  MoveError: class MoveError extends Error {},
+vi.mock('@pb/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pb/core')>()),
   PolicyError: class PolicyError extends Error {},
   assertCan: vi.fn(),
   assertMoveAllowed: mocks.assertMoveAllowed,
@@ -35,8 +35,8 @@ vi.mock('@pb/db', async (importOriginal) => {
   }
   return { ...actual, getDb: () => query }
 })
-vi.mock('@pb/jobs', () => ({
-  JOB: { modelMove: 'model.move' },
+vi.mock('@pb/jobs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@pb/jobs')>()),
   getStartedQueue: mocks.getStartedQueue,
   // A cold web process must not send through the unstarted singleton.
   getQueue: () => ({
@@ -53,14 +53,17 @@ describe('moveToLibrary', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.limit.mockReset()
-    mocks.assertMoveAllowed.mockReset()
+    mocks.assertMoveAllowed.mockReset().mockResolvedValue({ destinationPath: 'Dragons/Dragon' })
     mocks.limit
       .mockResolvedValueOnce([
-        { model: { id: 'model', name: 'Dragon' }, library: { id: 'source' } },
+        {
+          model: { id: 'model', publicId: 'public-id', name: 'Dragon' },
+          library: { id: 'source', path: '/source' },
+        },
       ])
-      .mockResolvedValueOnce([{ id: 'destination', name: 'Prints' }])
-    mocks.getStartedQueue.mockResolvedValue({ send: mocks.send })
-    mocks.send.mockResolvedValue('job')
+      .mockResolvedValueOnce([{ id: 'destination', name: 'Prints', path: '/prints' }])
+    mocks.getStartedQueue.mockResolvedValue({ sendModelMove: mocks.send })
+    mocks.send.mockResolvedValue('queued')
   })
 
   it('starts the web queue and enqueues a validated move', async () => {
@@ -69,16 +72,22 @@ describe('moveToLibrary', () => {
     expect(result.ok).toBe(true)
     expect(mocks.assertMoveAllowed).toHaveBeenCalledWith(
       expect.anything(),
-      { id: 'source' },
-      { id: 'destination', name: 'Prints' },
+      { id: 'source', path: '/source' },
+      { id: 'destination', name: 'Prints', path: '/prints' },
       'model',
       { destinationPath: 'Dragons/Dragon' },
     )
     expect(mocks.getStartedQueue).toHaveBeenCalledOnce()
     expect(mocks.send).toHaveBeenCalledWith(
-      'model.move',
-      { modelId: 'model', destinationLibraryId: 'destination', destinationPath: 'Dragons/Dragon' },
-      { singletonKey: 'move:model' },
+      {
+        modelId: 'model',
+        modelName: 'Dragon',
+        requestedBy: 'user',
+        sourceLibraryId: 'source',
+        destinationLibraryId: 'destination',
+        destinationPath: 'Dragons/Dragon',
+      },
+      expect.any(Function),
     )
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/models/public-id')
   })

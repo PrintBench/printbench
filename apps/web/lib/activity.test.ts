@@ -93,6 +93,22 @@ describe('activity database snapshot', { tags: ['integration'] }, () => {
     expect(await activityJobs(queueDb, 'activity_uninitialized_fixture')).toEqual([])
   })
 
+  it('only shows the submitter a move, even when another person tracks its ID', async () => {
+    const id = (await queue.send(JOB.modelMove, {
+      modelId: MODEL,
+      destinationLibraryId: LIBRARY,
+      moveId: MODEL,
+      requestedBy: 'organiser',
+      modelName: 'Dragon',
+    }))!
+    jobIds.push(id)
+    const read = (owner: string) => activityJobs(queueDb, 'pgboss', [MODEL], owner, false)
+    expect(await read('organiser')).toContainEqual(
+      expect.objectContaining({ id: MODEL, modelName: 'Dragon' }),
+    )
+    expect(await read('other member')).toEqual([])
+  })
+
   it('reports queued/running health checks and their real terminal states', async () => {
     const id = (await queue.send(JOB.healthDetect, { libraryId: LIBRARY, skipCosmetic: false }))!
     jobIds.push(id)

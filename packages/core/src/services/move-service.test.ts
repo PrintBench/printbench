@@ -146,6 +146,16 @@ describe('moving a model between libraries', { tags: ['integration'] }, () => {
       () => false,
     )
 
+  it('rechecks package status before transferring any files', async () => {
+    const id = await modelId(SOURCE, 'Red Dragon')
+    await db.execute(sql`UPDATE models SET is_package = true WHERE id = ${id}`)
+    await expect(moveModelToLibrary(db, sourceAdapter(), destinationAdapter(), id)).rejects.toThrow(
+      'Packages cannot be moved.',
+    )
+    expect(await exists(path.join(sourceRoot, 'Red Dragon', 'body.stl'))).toBe(true)
+    expect(await exists(path.join(destinationRoot, 'Red Dragon'))).toBe(false)
+  })
+
   describe('a folder model', () => {
     it('lands in the destination library, files and all', async () => {
       const id = await modelId(SOURCE, 'Red Dragon')

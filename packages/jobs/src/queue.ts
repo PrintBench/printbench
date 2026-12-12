@@ -1,5 +1,6 @@
-import { PgBoss } from 'pg-boss'
-import { JOB, JOB_OPTIONS, payloads, type JobName, type JobPayload } from './names'
+import { randomUUID } from 'node:crypto'
+import { PgBoss, type Db } from 'pg-boss'
+import { JOB, MOVE_PATH_LIMIT, JOB_OPTIONS, payloads, type JobName, type JobPayload } from './names'
 
 /**
  * Job queue, backed by Postgres via pg-boss.
@@ -17,7 +18,9 @@ export interface QueueOptions {
   schema?: string
 }
 
-export type JobHandler<N extends JobName> = (payload: JobPayload<N>) => Promise<void>
+export type JobHandler<N extends JobName> = (
+  payload: JobPayload<N>,
+) => Promise<void | Record<string, unknown>>
 
 export class JobQueue {
   private boss: PgBoss
@@ -147,7 +150,16 @@ export class JobQueue {
   ): Promise<string | null> {
     this.assertStarted(`send ${name}`)
     const parsed = payloads[name].parse(payload)
-    return this.boss.send(name, parsed as object, {
+    return this.sendParsed(name, parsed, options)
+  }
+
+  private sendParsed(
+    name: JobName,
+    data: object,
+    options: { singletonKey?: string; startAfterSeconds?: number; db?: Db },
+  ) {
+    return this.boss.send(name, data, {
+      db: options.db,
       priority: JOB_OPTIONS[name].priority ?? 0,
       ...(options.singletonKey ? { singletonKey: options.singletonKey } : {}),
       ...(options.startAfterSeconds ? { startAfter: options.startAfterSeconds } : {}),
@@ -156,6 +168,101 @@ export class JobQueue {
       retryBackoff: true,
       expireInSeconds: 60 * 60 * 6,
     })
+  }
+
+  /** Reserve the model and destination path across simultaneous web requests. */
+  async sendModelMove(
+    input: JobPayload<typeof JOB.modelMove> &
+      ({ destinationPath: string } | { indexedPath: string }),
+    checkIndexedPath: () => Promise<void>,
+  ) {
+    this.assertStarted('send a model move')
+    const move = payloads[JOB.modelMove].parse({ ...input, moveId: randomUUID() })
+    const path = move.destinationPath ?? move.indexedPath
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const tx = await this.boss.getDb().beginTransaction!()
+    try {
+      // All submissions take the model lock first and then the path lock. Workers
+      // keep the reservation visible while handing an active move to a delayed job.
+      const key = `move:${move.modelId}`
+      for (const lock of [key, `move-path:${move.destinationLibraryId}:${path}`]) {
+        await tx.db.executeSql('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock])
+      }
+      const { rows } = await tx.db.executeSql(
+        `SELECT singleton_key FROM "${schema}".job
+         WHERE name = $1 AND state IN ('created', 'retry', 'active')
+           AND (singleton_key = $2 OR (data->>'destinationLibraryId' = $3 AND coalesce(data->>'destinationPath', data->>'indexedPath') = $4))
+         LIMIT 1`,
+        [JOB.modelMove, key, move.destinationLibraryId, path],
+      )
+      let result: 'queued' | 'model_busy' | 'path_busy'
+      if (rows.length) {
+        result = rows[0].singleton_key === key ? 'model_busy' : 'path_busy'
+      } else {
+        // A prior move can finish between the original selection and admission.
+        // Check its committed model row after looking for its outstanding job.
+        await checkIndexedPath()
+        const job = await this.sendParsed(JOB.modelMove, move, { singletonKey: key, db: tx.db })
+        result = job ? 'queued' : 'model_busy'
+      }
+      await tx.commit()
+      return result
+    } catch (error) {
+      await tx.rollback()
+      throw error
+    }
+  }
+
+  /**
+   * Which of these libraries a model move still waiting to run involves.
+   *
+   * A finished move scans both libraries for bookkeeping, but a scan holds the
+   * library's lock, so scanning mid-batch makes the next move wait and retry.
+   * The worker scans only libraries no queued move still needs.
+   */
+  async librariesWithQueuedMoves(libraryIds: string[]): Promise<Set<string>> {
+    this.assertStarted('look up queued model moves')
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const { rows } = await this.boss.getDb().executeSql(
+      `SELECT library.id FROM unnest($2::text[]) AS library(id)
+       WHERE EXISTS (
+         SELECT 1 FROM "${schema}".job
+         WHERE name = $1 AND state IN ('created', 'retry')
+           AND library.id IN (data->>'sourceLibraryId', data->>'destinationLibraryId'))`,
+      [JOB.modelMove, libraryIds],
+    )
+    return new Set(rows.map((row: { id: string }) => row.id))
+  }
+
+  /**
+   * Which of these libraries had files moved in or out since a scan of them
+   * was last queued.
+   *
+   * A move that skipped its scans leaves them to whichever move finishes last.
+   * If that last move is declined it changed nothing itself, so it scans only
+   * libraries an earlier move left owed: scanning after every refusal would
+   * hold the lock against the user's next move for no reason.
+   */
+  async librariesOwedMoveScans(libraryIds: string[]): Promise<Set<string>> {
+    this.assertStarted('look up owed move scans')
+    const schema = this.options.schema ?? 'pgboss'
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(schema)) throw new Error('Invalid queue schema')
+    const { rows } = await this.boss.getDb().executeSql(
+      `SELECT library.id FROM unnest($2::text[]) AS library(id)
+       WHERE EXISTS (
+         SELECT 1 FROM "${schema}".job moved
+         WHERE moved.name = $1 AND moved.state = 'completed' AND moved.output->>'moved' = 'true'
+           AND library.id IN (moved.data->>'sourceLibraryId', moved.data->>'destinationLibraryId')
+           -- Started, not completed: a move that queued its own scans finishes after them.
+           AND moved.started_on > coalesce(
+             (SELECT max(scan.created_on) FROM "${schema}".job scan
+              WHERE scan.name = $3 AND scan.data->>'libraryId' = library.id),
+             '-infinity'))`,
+      [JOB.modelMove, libraryIds, JOB.libraryScan],
+    )
+    return new Set(rows.map((row: { id: string }) => row.id))
   }
 
   /** Batched insert. A 50k-file library sends ~100 statements, not 50k. */
@@ -178,12 +285,21 @@ export class JobQueue {
       name,
       { batchSize: 1, pollingIntervalSeconds: 2 },
       async (jobs) => {
-        for (const job of jobs) {
-          // Validate on the way in: a payload written by an older version of
-          // the app must fail loudly here rather than midway through a handler.
-          const payload = payloads[name].parse(job.data) as JobPayload<N>
-          await handler(payload)
-        }
+        const { data } = jobs[0]!
+        // Older bulk jobs pinned the model's own path as destinationPath. Preserve
+        // those jobs while verifying the inherited path again before moving files.
+        const legacyMove =
+          name === JOB.modelMove &&
+          !('moveId' in data) &&
+          'destinationPath' in data &&
+          typeof data.destinationPath === 'string' &&
+          data.destinationPath.length > MOVE_PATH_LIMIT
+        const payload = payloads[name].parse(
+          legacyMove
+            ? { ...data, indexedPath: data.destinationPath, destinationPath: undefined }
+            : data,
+        ) as JobPayload<N>
+        return handler(payload)
       },
     )
   }

@@ -47,6 +47,8 @@ export async function removeFromLibrary(publicId: string): Promise<Result> {
     const found = await locate(publicId)
     if (!found) return { ok: false, error: 'That model no longer exists.' }
 
+    if (found.model.isPackage) return { ok: false, error: 'Packages cannot be removed.' }
+
     const result = await removeModel(getDb(), found.model.id, user.id)
     await audit(
       user,

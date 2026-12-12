@@ -1,6 +1,6 @@
-import { sql, type SQL } from 'drizzle-orm'
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
-import type { Database } from '@pb/db'
+import { schema, type Database } from '@pb/db'
 import { slugify } from '../library/paths'
 import { refreshModelSearchVectors } from '../search/refresh'
 
@@ -434,6 +434,47 @@ export async function removeModelFromCollection(
   await db.execute(sql`
     DELETE FROM collection_models
     WHERE collection_id = ${collectionId} AND model_id = ${modelId}`)
+}
+
+/** Keep the collection and its selected models alive until the membership edit commits. */
+export async function setCollectionMembershipForModels(
+  db: Database,
+  collectionId: string,
+  publicIds: string[],
+  member: boolean,
+) {
+  return db.transaction(async (tx) => {
+    const [collection] = await tx
+      .select({ id: schema.collections.id })
+      .from(schema.collections)
+      .where(eq(schema.collections.id, collectionId))
+      .for('key share')
+    if (!collection) return { error: 'That collection no longer exists.' } as const
+
+    const models = await tx
+      .select({ id: schema.models.id, publicId: schema.models.publicId })
+      .from(schema.models)
+      .where(inArray(schema.models.publicId, publicIds))
+      .for('key share')
+    if (models.length && member) {
+      await tx
+        .insert(schema.collectionModels)
+        .values(models.map(({ id }) => ({ collectionId, modelId: id })))
+        .onConflictDoNothing()
+    } else if (models.length) {
+      await tx.delete(schema.collectionModels).where(
+        and(
+          eq(schema.collectionModels.collectionId, collectionId),
+          inArray(
+            schema.collectionModels.modelId,
+            models.map(({ id }) => id),
+          ),
+        ),
+      )
+    }
+    const found = new Set(models.map(({ publicId }) => publicId))
+    return { missing: publicIds.filter((id) => !found.has(id)) }
+  })
 }
 
 /** Which collections a model belongs to, for its detail page. */

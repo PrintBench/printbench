@@ -521,7 +521,9 @@ export async function carryOutLibraryRemoval(
             continue
           }
           try {
-            const moved = await moveModelToLibrary(db, source, destination, model.id)
+            const moved = await moveModelToLibrary(db, source, destination, model.id, {
+              allowPackage: true,
+            })
             outcome.modelsMoved++
             if (moved.sourceFolderKept) outcome.foldersKept++
           } catch (error) {

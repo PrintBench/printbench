@@ -26,6 +26,7 @@ export async function GET(request: Request): Promise<Response> {
       { executeSql: (query, values) => getPool().query(query, values) },
       can(policyUser, 'library:manage'),
       trackedIds,
+      can(policyUser, 'model:edit') ? policyUser.id : undefined,
     )
     // Only the people who can act on an upgrade are told about one, and only
     // when the instance is configured to look. `peek` never waits on the

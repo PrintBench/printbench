@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { ArrowUpCircle, Check, CircleAlert, LoaderCircle, X } from 'lucide-react'
 import type { Activity } from '@/lib/activity'
 import { reconcileActivity, SUCCESS_HOLD_MS, type ActivityRow } from './activity-state'
@@ -36,6 +36,8 @@ function rememberDismissedUpdate(version: string): void {
 
 export function ActivityPanel() {
   const pathname = usePathname()
+  const router = useRouter()
+  const finishedMoves = useRef(new Set<string>())
   const [rows, setRows] = useState<ActivityRow[]>([])
   const [stale, setStale] = useState(false)
   const [now, setNow] = useState(0)
@@ -77,6 +79,20 @@ export function ActivityPanel() {
         if (!response.ok) throw new Error('Activity unavailable')
         const { activities: reported } = (await response.json()) as { activities: Activity[] }
         if (stopped) return
+        const moved = reported.filter(
+          (activity) => activity.kind === 'move' && activity.state === 'completed',
+        )
+        if (
+          (pathname === '/models' || pathname.startsWith('/models/')) &&
+          moved.some(
+            (activity) =>
+              !finishedMoves.current.has(activity.id) &&
+              (trackedIds.current.includes(activity.id) ||
+                Date.parse(activity.createdAt ?? '') >= startedAt.current),
+          )
+        )
+          router.refresh()
+        finishedMoves.current = new Set(moved.map((activity) => activity.id))
         const hiddenUpdate = readDismissedUpdate()
         const activities = reported.filter(
           (activity) => activity.kind !== 'update' || activity.version !== hiddenUpdate,
@@ -112,14 +128,16 @@ export function ActivityPanel() {
     wake()
     document.addEventListener('visibilitychange', wake)
     window.addEventListener('focus', wake)
+    window.addEventListener('model-move-queued', wake)
     return () => {
       stopped = true
       controller.abort()
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('focus', wake)
+      window.removeEventListener('model-move-queued', wake)
     }
-  }, [pathname])
+  }, [pathname, router])
 
   const hasCompleted = rows.some((row) => row.finishedAt !== undefined)
   useEffect(() => {

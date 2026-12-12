@@ -28,6 +28,8 @@ export const JOB = {
 
 export type JobName = (typeof JOB)[keyof typeof JOB]
 
+export const MOVE_PATH_LIMIT = 1000
+
 export const payloads = {
   [JOB.makerWorldImport]: z.object({ importId: z.string().uuid() }),
   [JOB.libraryScan]: z.object({
@@ -45,10 +47,17 @@ export const payloads = {
   [JOB.libraryRemove]: z.object({ libraryId: z.string().uuid() }),
   [JOB.modelIndex]: z.object({ modelId: z.string().uuid() }),
   [JOB.modelMove]: z.object({
+    sourceLibraryId: z.string().uuid().optional(),
     modelId: z.string().uuid(),
     destinationLibraryId: z.string().uuid(),
     /** Absent means keep the path it already had. */
-    destinationPath: z.string().max(1000).optional(),
+    destinationPath: z.string().max(MOVE_PATH_LIMIT).optional(),
+    /** Reservation for an inherited path. The worker verifies it against the model. */
+    indexedPath: z.string().optional(),
+    moveId: z.uuid().optional(),
+    requestedBy: z.string().optional(),
+    modelName: z.string().optional(),
+    waitingSince: z.number().int().nonnegative().optional(),
   }),
   [JOB.fileDigest]: z.object({ fileId: z.string().uuid() }),
   [JOB.fileAnalyze]: z.object({ fileId: z.string().uuid() }),
