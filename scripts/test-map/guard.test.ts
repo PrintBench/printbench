@@ -52,12 +52,20 @@ describe('weakenings', () => {
     'docs/testing.md',
     'AGENTS.md',
     '.claude/settings.json',
-    '.github/workflows/ci.yml',
     'vitest.config.ts',
     'playwright.config.ts',
   ])('stops an edit to %s', (path) => {
     expect(weakenings(base, base, [{ path }])).toEqual([`${path}: changes the test rules`])
   })
+
+  it.each(['.github/workflows/ci.yml', '.github/workflows/stale.yml'])(
+    'identifies %s as a protected workflow',
+    (path) => {
+      expect(weakenings(base, base, [{ path }])).toEqual([
+        `${path}: changes a protected GitHub Actions workflow`,
+      ])
+    },
+  )
 
   it('stops a rule file being moved out of the way', () => {
     expect(weakenings(base, base, [{ from: 'docs/testing.md', path: 'docs/old.md' }])).toEqual([

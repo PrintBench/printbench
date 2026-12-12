@@ -1,0 +1,33 @@
+name: List PR checks awaiting approval
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+jobs:
+  pending-checks:
+    if: github.repository == 'PrintBench/printbench'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: List pending PrintBench CI runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # PrintBench CI builds and runs PR code. Maintainers approve each run in GitHub.
+          runs=$(gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=action_required&per_page=100" \
+            --jq '.workflow_runs[] | "- [CI run \(.id)](\(.html_url))"')
+
+          {
+            echo '### PrintBench CI awaiting maintainer approval'
+            echo
+            if [[ -n "$runs" ]]; then
+              printf '%s\n' "$runs"
+            else
+              echo 'No CI runs are waiting for approval.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
