@@ -9,6 +9,7 @@ import {
   pruneWebhookHistory,
   pruneLogs,
   recordAudit,
+  recoverInterruptedScans,
 } from '@pb/core'
 import { JOB, getQueue } from '@pb/jobs'
 
@@ -29,6 +30,12 @@ const RECONCILE_BATCH = 500
 
 export async function handleMaintReconcile(): Promise<void> {
   const db = getDb()
+
+  const recovered = await recoverInterruptedScans(db)
+  if (recovered > 0) {
+    console.warn(`[maint] recovered ${recovered} interrupted scan(s)`)
+  }
+
   const queue = getQueue()
 
   /*
