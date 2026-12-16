@@ -69,6 +69,10 @@ jobs:
             echo ": ${links:-not on any docs page}"
           }
 
+          # Where a docs draft should start from. Left out if it cannot be looked up.
+          version=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=''
+
           {
             echo "$marker"
             if [[ -n "$changes" ]]; then
@@ -80,6 +84,16 @@ jobs:
               echo
               echo "[Download the before and after images](https://github.com/$GH_REPO/actions/runs/$RUN_ID#artifacts)."
               echo 'If a change is intended, check whether the text on the linked pages still matches. If not, it may be a regression.'
+              if [[ -n "$version" ]]; then
+                echo
+                echo '**Need the docs updating?** Paste this to your AI agent:'
+                echo
+                echo '```text'
+                echo "Draft the PrintBench docs changes since $version, including PR #$pr. Compare the app"
+                echo 'changes with the written pages and screenshots in printbench-docs, edit what is'
+                echo 'missing or out of date, and list anything you could not check against the code.'
+                echo '```'
+              fi
             else
               echo 'No documentation screenshots differ from the base branch any more.'
             fi
