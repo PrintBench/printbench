@@ -50,17 +50,36 @@ jobs:
           # Stay quiet unless there is something to say, or something said to correct.
           [[ -n "$changes" || -n "$existing" ]] || exit 0
 
+          # The published docs, to name the pages whose text sits beside each image. Public
+          # and only read; if it cannot be fetched the comment just leaves the pages out.
+          docs="$RUNNER_TEMP/docs"
+          git clone -q --depth 1 https://github.com/PrintBench/printbench-docs "$docs" || true
+
+          pages() {
+            [[ -d "$docs/docs" ]] || return 0
+            local found links=''
+            found=$(grep -rlF --include='*.md' "/images/$1" "$docs/docs" | sort || true)
+            while read -r page; do
+              page=${page#"$docs/docs/"}
+              # Release notes describe the app as it was.
+              [[ -z "$page" || "$page" == releases/* ]] && continue
+              page=${page%.md}
+              links+="${links:+, }[$page](https://docs.printbench.app/${page%index})"
+            done <<<"$found"
+            echo ": ${links:-not on any docs page}"
+          }
+
           {
             echo "$marker"
             if [[ -n "$changes" ]]; then
               echo '**This pull request changes documentation screenshots**'
               echo
               while read -r status file; do
-                echo "- \`$file\` ($status)"
+                echo "- \`$file\` ($status)$(pages "$file")"
               done <<<"$changes"
               echo
               echo "[Download the before and after images](https://github.com/$GH_REPO/actions/runs/$RUN_ID#artifacts)."
-              echo 'If a change is intended, check whether the docs text still matches. If not, it may be a regression.'
+              echo 'If a change is intended, check whether the text on the linked pages still matches. If not, it may be a regression.'
             else
               echo 'No documentation screenshots differ from the base branch any more.'
             fi
