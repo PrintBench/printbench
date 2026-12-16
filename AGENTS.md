@@ -11,6 +11,11 @@ only Claude. Next.js work also needs `apps/web/AGENTS.md`, if it is present.
 - Never skip, delete or weaken a test, or edit the test rules, to get your change
   through. Never add the `test-policy` label.
 
+**User-facing changes include their docs.** Add new screens to
+`scripts/screenshots/shots.ts`, update the written pages in `printbench-docs`,
+and fill in "Documentation impact" on the PR. See "Documentation and
+screenshots" in CLAUDE.md.
+
 **Branch names are `<type>/<slug>`** (`fix/...`, `feat/...`, `chore/...`, `docs/...`,
 `refactor/...`, `test/...`, `ci/...`, `perf/...`, `build/...`), lowercase and
 hyphenated. Rename a branch you were started on before pushing it.

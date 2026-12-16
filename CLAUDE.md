@@ -84,6 +84,21 @@ npm run api:openapi                # refresh docs/api/openapi.json after changin
 - Search has two known traps (single-token filenames, trigram operator direction): read
   `docs/search-notes.md` before changing search.
 
+## Documentation and screenshots
+
+Part of any change to what a user sees or does, not a follow-up:
+
+- **A new screen, dialog or state the docs will show needs an entry in `scripts/screenshots/shots.ts`**,
+  with its sample data in `seed.ts` or `fixtures.ts`. A screen that is not listed is never captured, so
+  nothing notices when its screenshot is missing or out of date.
+- If you rename or move something a shot clicks or waits for, update the shot in the same change.
+- **Written docs live in the `printbench-docs` repository** and nothing checks them against the app. Find
+  the pages that describe what you changed, including new settings and environment variables, and update
+  them in a companion PR. Name it, or say why none is needed, under "Documentation impact" in the PR.
+- Changing `CONTRIBUTING.md` or another file the docs site copies means running `npm run docs:sync` there.
+
+How to run the capture is in `CONTRIBUTING.md`.
+
 ## Test cadence - implement in batches, then test in a loop
 
 Running tests after every small edit turns a multi-hour change into a much longer one. For any change
