@@ -1,5 +1,5 @@
 // @covers SEARCH-001 SEARCH-002 SEARCH-003 SEARCH-004
-// @bug 94387c2
+// @bug 94387c2 da9fef7
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createDb, WORD_SIMILARITY_THRESHOLD } from '@pb/db'
