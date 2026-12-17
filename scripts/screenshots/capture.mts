@@ -140,12 +140,6 @@ try {
   await mkdir(env.MANAGED_LIBRARY_ROOT, { recursive: true })
   await addFixtures(library)
 
-  // Search sets its typo tolerance on one pooled connection, and counts its filters
-  // on whichever are free, so a misspelled search can lose some of them. Setting it
-  // for the whole database, before anything connects, keeps the screenshot stable.
-  await db.execute(sql`DO $$ BEGIN EXECUTE format(
-    'ALTER DATABASE %I SET pg_trgm.word_similarity_threshold = 0.5', current_database()); END $$`)
-
   start(['node', 'node_modules/next/dist/bin/next', 'start', 'apps/web', '--port', '3000'])
   start(['npm', 'run', 'start', '-w', '@pb/worker'])
   await healthy(`${origin}/api/health`)

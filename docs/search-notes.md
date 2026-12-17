@@ -37,7 +37,8 @@ so a short query against a long model name scores far too low
 
 ## Threshold
 
-`SET pg_trgm.word_similarity_threshold = 0.5` per session. Measured against
+`pg_trgm.word_similarity_threshold = 0.5`, set on every pooled connection when it
+opens (`packages/db/src/client.ts`). Measured against
 "Red Dragon Miniature":
 
 | query      | typo kind      | word_similarity | matches at 0.5 |

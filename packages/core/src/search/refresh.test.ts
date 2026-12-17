@@ -66,7 +66,6 @@ describe('refreshModelSearchVectors', { tags: ['integration'] }, () => {
   beforeAll(async () => {
     ;({ pool, db } = createDb(url))
     await cleanup()
-    await db.execute(sql`SET pg_trgm.word_similarity_threshold = 0.5`)
     await db.execute(sql`
       INSERT INTO libraries (id, name, backend, path)
       VALUES (${LIB}, 'Search Fixture', 'local', '/libraries/search-fixture')

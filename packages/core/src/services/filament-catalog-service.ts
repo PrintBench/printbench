@@ -1,6 +1,6 @@
 import { eq, sql, type SQL } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
-import { applyTrigramThreshold, escapeLike, hasSearchOperators } from '../search/search-service'
+import { escapeLike, hasSearchOperators } from '../search/search-service'
 import { FilamentValidationError, prefillFromCatalog, type CatalogPick } from './filament-fields'
 import { editFilament } from './filament-service'
 
@@ -214,7 +214,6 @@ export async function searchCatalog(
     filamentWhere.push(sql`NOT f.discontinued`)
   }
   if (query) {
-    await applyTrigramThreshold(db)
     variantWhere.push(queryClause(query))
   }
   if (params.brandUuid) filamentWhere.push(sql`f.brand_uuid = ${params.brandUuid}`)
@@ -449,7 +448,6 @@ export async function pickerSearch(
 ): Promise<CatalogPick[]> {
   const query = rawQuery.trim().slice(0, MAX_QUERY_LENGTH)
   if (!query) return []
-  await applyTrigramThreshold(db)
   const rows = await db.execute<{ uuid: string }>(sql`
     SELECT v.uuid FROM filament_catalog_variants v
     WHERE v.removed_at IS NULL AND ${queryClause(query)}
