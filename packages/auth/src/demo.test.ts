@@ -29,6 +29,31 @@ describe('demo auth guard', () => {
   })
 })
 
+describe('demo API token gate', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const review = `pb_pat_${'r'.repeat(43)}`
+  const other = `pb_pat_${'o'.repeat(43)}`
+
+  it('lets through only the configured App Review token', async () => {
+    const { demoAcceptsApiToken } = await import('./api-tokens')
+    const cases: [configured: string, header: string | null, accepted: boolean][] = [
+      ['', `Bearer ${review}`, false],
+      [review, `Bearer ${review}`, true],
+      [review, `bearer ${review}`, true],
+      [review, `Bearer ${other}`, false],
+      [review, review, false],
+      [review, null, false],
+    ]
+    for (const [configured, header, accepted] of cases) {
+      vi.stubEnv('DEMO_REVIEW_TOKEN', configured)
+      expect(demoAcceptsApiToken(header), `${configured} / ${header}`).toBe(accepted)
+    }
+  })
+})
+
 /**
  * The demo reset writes the shared account's rows itself, inside the
  * transaction that rebuilds the schema, rather than calling sign-up. This

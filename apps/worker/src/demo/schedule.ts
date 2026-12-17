@@ -1,5 +1,5 @@
 import { nextDemoReset } from '@pb/core'
-import { demoNeedsReset, resetDemo, type DemoResetDeps } from './reset'
+import { demoNeedsReset, ensureDemoReviewer, resetDemo, type DemoResetDeps } from './reset'
 
 /**
  * Runs the nightly demo reset.
@@ -59,7 +59,13 @@ export function createDemoScheduler(
 
   return {
     async catchUp() {
-      if (!(await demoNeedsReset(deps.db))) return false
+      if (!(await demoNeedsReset(deps.db))) {
+        // A reviewer token set or changed since the last reset takes effect now.
+        await ensureDemoReviewer(deps.pool).catch((error) =>
+          console.error('[demo] could not write the App Review account:', error),
+        )
+        return false
+      }
       // Called before work starts, so there is nothing to pause.
       await run({ paused: true })
       return true

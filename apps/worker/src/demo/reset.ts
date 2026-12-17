@@ -3,6 +3,12 @@ import { mkdir, readdir, rm } from 'node:fs/promises'
 import path from 'node:path'
 import type pg from 'pg'
 import { sql } from 'drizzle-orm'
+import {
+  DEMO_REVIEW_CREATED_VIA,
+  DEMO_REVIEW_SCOPES,
+  hashToken,
+  isWellFormedApiToken,
+} from '@pb/auth/api-tokens'
 import { hashAccountPassword } from '@pb/auth/password-hash'
 import { demoConfig, demoLibraryPath, demoResetOverdue, demoUploadsPath } from '@pb/core'
 import { readMigrationSteps } from '@pb/db/migrations'
@@ -27,6 +33,9 @@ import { seedDemo } from './seed'
  * 4. Work resumes before the scan, not after: resuming discards pending jobs,
  *    which would otherwise throw away the thumbnails the scan queues.
  * 5. The scan reads the library's sidecars; the seed adds the rest.
+ *
+ * When DEMO_REVIEW_TOKEN is set, step 3 also writes App Review's account and
+ * that same token, so the reviewer's sign-in outlives every reset.
  */
 
 export interface DemoResetDeps {
@@ -151,6 +160,8 @@ async function rebuildDatabase(
       [demoUploadsPath()],
     )
 
+    await writeReviewer(client, config)
+
     await client.query('COMMIT')
     return { userId, libraryId: library.rows[0]!.id }
   } catch (error) {
@@ -159,4 +170,72 @@ async function rebuildDatabase(
   } finally {
     client.release()
   }
+}
+
+/**
+ * Writes App Review's account and token, if a token is configured.
+ *
+ * Run at boot as well as in the reset, so a token set or rotated in the
+ * deployment works once the worker restarts, not after the next midnight.
+ */
+export async function ensureDemoReviewer(pool: pg.Pool): Promise<void> {
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    await writeReviewer(client, demoConfig())
+    await client.query('COMMIT')
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
+/**
+ * A member with no password: the token is the only way in, so nobody can use
+ * this account in the browser, and a member cannot reach the admin pages.
+ * Visitors may rename or ban it until midnight like any other account; the
+ * next reset, or a worker restart, puts it back.
+ */
+async function writeReviewer(
+  client: pg.PoolClient,
+  config: ReturnType<typeof demoConfig>,
+): Promise<void> {
+  const token = config.reviewToken
+  if (!token) return
+  if (!isWellFormedApiToken(token)) {
+    console.error(
+      '[demo] DEMO_REVIEW_TOKEN is not a PrintBench API token; App Review cannot sign in',
+    )
+    return
+  }
+  if (config.reviewEmail.toLowerCase() === config.email.toLowerCase()) {
+    // The upsert below would demote the shared account every visitor signs in with.
+    console.error('[demo] DEMO_REVIEW_EMAIL must differ from DEMO_EMAIL; App Review cannot sign in')
+    return
+  }
+
+  const reviewer = await client.query<{ id: string }>(
+    `INSERT INTO "user" (id, name, email, email_verified, role) VALUES ($1, $2, $3, true, 'member')
+     ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, role = 'member', banned = false
+     RETURNING id`,
+    [randomUUID(), config.reviewName, config.reviewEmail.toLowerCase()],
+  )
+  const reviewerId = reviewer.rows[0]!.id
+  await client.query(`DELETE FROM api_tokens WHERE token_hash = $1 OR created_via = $2`, [
+    hashToken(token),
+    DEMO_REVIEW_CREATED_VIA,
+  ])
+  await client.query(
+    `INSERT INTO api_tokens (user_id, name, display_prefix, token_hash, scopes, created_via)
+     VALUES ($1, 'App Review', $2, $3, $4, $5)`,
+    [
+      reviewerId,
+      token.slice(0, 12),
+      hashToken(token),
+      [...DEMO_REVIEW_SCOPES],
+      DEMO_REVIEW_CREATED_VIA,
+    ],
+  )
 }

@@ -16,8 +16,9 @@ import {
   type LibraryLocation,
 } from '@pb/core'
 import { createDb, schema } from '@pb/db'
+import { resolveApiToken } from '@pb/auth/api-tokens'
 import { dropScratchDatabase } from '../testing/scratch-database'
-import { demoNeedsReset, resetDemo, type DemoResetDeps } from './reset'
+import { demoNeedsReset, ensureDemoReviewer, resetDemo, type DemoResetDeps } from './reset'
 
 /**
  * The nightly reset, end to end, against the committed demo-library.
@@ -147,4 +148,37 @@ describe('demo reset', { tags: ['integration'] }, () => {
     expect(await readdir(path.join(work, 'previews'))).toEqual([])
     expect(await count(schema.models)).toBe(22)
   }, 120_000)
+
+  it("keeps App Review's token working through resets, and visitors' tokens out", async () => {
+    const { db } = scratch
+    const token = `pb_pat_${'r'.repeat(43)}`
+    vi.stubEnv('DEMO_REVIEW_TOKEN', token)
+    const bearer = `Bearer ${token}`
+
+    await resetDemo(deps)
+    const first = await resolveApiToken(db, bearer)
+    expect(first).toMatchObject({ status: 'ok', user: { role: 'member' } })
+
+    // A visitor with the admin pages bans the reviewer and revokes the token.
+    await db.execute(sql`UPDATE "user" SET banned = true WHERE role = 'member'`)
+    await db.execute(sql`UPDATE api_tokens SET revoked_at = now()`)
+    expect((await resolveApiToken(db, bearer)).status).not.toBe('ok')
+
+    await resetDemo(deps)
+    const second = await resolveApiToken(db, bearer)
+    expect(second).toMatchObject({ status: 'ok', user: { role: 'member' } })
+    expect(await count(schema.apiTokens)).toBe(1)
+    // The token is the only way in: no password for the browser.
+    const reviewer = second.status === 'ok' ? second.user.id : ''
+    const credentials = await db.execute(sql`SELECT 1 FROM account WHERE user_id = ${reviewer}`)
+    expect(credentials.rows).toHaveLength(0)
+
+    // Rotated in the deployment: the restarted worker swaps it without a reset.
+    const rotated = `pb_pat_${'n'.repeat(43)}`
+    vi.stubEnv('DEMO_REVIEW_TOKEN', rotated)
+    await ensureDemoReviewer(scratch.pool)
+    expect((await resolveApiToken(db, `Bearer ${rotated}`)).status).toBe('ok')
+    expect((await resolveApiToken(db, bearer)).status).toBe('invalid')
+    vi.stubEnv('DEMO_REVIEW_TOKEN', '')
+  }, 240_000)
 })

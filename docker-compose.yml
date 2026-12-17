@@ -43,6 +43,7 @@ services:
       DEMO_EMAIL: ${DEMO_EMAIL:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
       DEMO_RESET_CRON: ${DEMO_RESET_CRON:-}
+      DEMO_REVIEW_TOKEN: ${DEMO_REVIEW_TOKEN:-}
     volumes:
       - previews:/data
       # Existing collections are read-only by default. Set LIBRARY_READ_ONLY=false
@@ -83,6 +84,8 @@ services:
       DEMO_RESET_CRON: ${DEMO_RESET_CRON:-}
       DEMO_MAX_UPLOAD_BYTES: ${DEMO_MAX_UPLOAD_BYTES:-}
       DEMO_MAX_STORAGE_BYTES: ${DEMO_MAX_STORAGE_BYTES:-}
+      DEMO_REVIEW_TOKEN: ${DEMO_REVIEW_TOKEN:-}
+      DEMO_REVIEW_EMAIL: ${DEMO_REVIEW_EMAIL:-}
     volumes:
       - previews:/data
       - type: bind

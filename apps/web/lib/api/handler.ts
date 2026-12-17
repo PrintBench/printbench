@@ -12,6 +12,7 @@ import {
 } from '@pb/api'
 import {
   ApiTokenError,
+  demoAcceptsApiToken,
   resolveApiToken,
   touchApiToken,
   type ResolvedToken,
@@ -139,8 +140,11 @@ export function apiRoute<C extends RouteContract>(
       let token: Authenticated['token'] | null = null
 
       if (contract.access !== 'public') {
-        // Tokens cannot be issued on a demo; refuse here too in case one predates the switch.
-        if (isDemoMode()) throw new ApiError('demo_unavailable')
+        // Visitors cannot mint tokens on a demo, and one that predates the switch stays
+        // refused. The one exception is the token the reset writes for App Review.
+        if (isDemoMode() && !demoAcceptsApiToken(request.headers.get('Authorization'))) {
+          throw new ApiError('demo_unavailable')
+        }
 
         const resolved = await resolveApiToken(db, request.headers.get('Authorization'))
         if (resolved.status !== 'ok') {

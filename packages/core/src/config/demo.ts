@@ -31,6 +31,19 @@ export interface DemoConfig {
   maxStorageBytes: number
   /** Where the read-only shop-window library is mounted. */
   libraryPath: string
+  /**
+   * The API token App Review signs Pocket in with, or undefined for none.
+   *
+   * Visitors share one account and cannot mint tokens, so the reset writes
+   * this one onto a second account of its own. Set from outside because the
+   * reset forgets every row: a token minted in the UI would be gone by
+   * morning, under a reviewer who may come back days later. Secret, unlike
+   * the password: anyone holding it can write to the demo through the API.
+   */
+  reviewToken: string | undefined
+  /** The account that holds the review token. It has no password. */
+  reviewEmail: string
+  reviewName: string
 }
 
 const MB = 1024 * 1024
@@ -44,6 +57,9 @@ export function demoConfig(): DemoConfig {
     maxUploadBytes: bytes('DEMO_MAX_UPLOAD_BYTES', 50 * MB),
     maxStorageBytes: bytes('DEMO_MAX_STORAGE_BYTES', 1024 * MB),
     libraryPath: env('DEMO_LIBRARY_PATH') ?? '/libraries',
+    reviewToken: env('DEMO_REVIEW_TOKEN'),
+    reviewEmail: env('DEMO_REVIEW_EMAIL') ?? 'app-review@printbench.app',
+    reviewName: env('DEMO_REVIEW_NAME') ?? 'App Review',
   }
 }
 

@@ -12,10 +12,10 @@
  * the package root's Next request APIs.
  */
 
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
 import { scopesForRole, isScope, type Scope } from '@pb/api/scopes'
-import type { Settings } from '@pb/core'
+import { demoConfig, type Settings } from '@pb/core'
 import { schema, type Database } from '@pb/db'
 
 const { apiTokens, user } = schema
@@ -43,6 +43,51 @@ export class ApiTokenError extends Error {
 
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex')
+}
+
+/** Whether a string has the shape of a token PrintBench mints. */
+export function isWellFormedApiToken(token: string): boolean {
+  return TOKEN_PATTERN.test(`Bearer ${token}`)
+}
+
+/** Marks the token the demo reset writes, so it can find and replace its own. */
+export const DEMO_REVIEW_CREATED_VIA = 'demo-review'
+
+/**
+ * What App Review's token may do on the demo: everything Pocket offers a
+ * member, except sending to a printer, which a demo refuses anyway.
+ */
+export const DEMO_REVIEW_SCOPES: readonly Scope[] = [
+  'library:read',
+  'model:read',
+  'model:write',
+  'model:delete',
+  'model:upload',
+  'like:write',
+  'queue:read',
+  'queue:write',
+  'print:read',
+  'print:write',
+  'filament:read',
+  'filament:write',
+  'printer:read',
+]
+
+/**
+ * Whether a demo lets this request's token through.
+ *
+ * Only the configured review token: visitors cannot mint tokens, and one
+ * minted before the instance became a demo must stay refused. Compared by
+ * hash in constant time, as the token is a secret the login page does not show.
+ */
+export function demoAcceptsApiToken(authorization: string | null): boolean {
+  const expected = demoConfig().reviewToken
+  const presented = authorization?.match(TOKEN_PATTERN)?.[1]
+  if (!expected || !presented) return false
+  return timingSafeEqual(
+    Buffer.from(hashToken(presented), 'hex'),
+    Buffer.from(hashToken(expected), 'hex'),
+  )
 }
 
 const summary = {
