@@ -247,7 +247,7 @@ and setup question. Maintainers can follow [the triage guide](docs/maintaining.m
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in issues, pull requests and
 other project spaces. Report unacceptable behaviour privately to
-[support@owl-media.co.uk](mailto:support@owl-media.co.uk).
+[support@printbench.app](mailto:support@printbench.app).
 
 ## Releasing
 
