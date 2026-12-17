@@ -19,7 +19,7 @@ someone is representing the project.
 ## Reporting
 
 Report unacceptable behaviour privately to
-[support@owl-media.co.uk](mailto:support@owl-media.co.uk).
+[support@printbench.app](mailto:support@printbench.app).
 Reports are handled confidentially, and the maintainers will
 respond as promptly as they reasonably can.
 
