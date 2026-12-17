@@ -755,6 +755,15 @@
       "deployments": ["nas", "compose"],
       "source": "317c7ac",
       "bug": "317c7ac"
+    },
+    {
+      "id": "BUG-da9fef7",
+      "title": "A misspelled search could hide the Creator and Tag filters",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "da9fef7",
+      "bug": "da9fef7"
     }
   ]
 }

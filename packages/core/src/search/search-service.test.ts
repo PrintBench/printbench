@@ -1,8 +1,8 @@
 // @covers SEARCH-001 SEARCH-002 SEARCH-003 SEARCH-004
-// @bug 94387c2
+// @bug 94387c2 da9fef7
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { sql } from 'drizzle-orm'
-import { createDb } from '@pb/db'
+import { createDb, WORD_SIMILARITY_THRESHOLD } from '@pb/db'
 import { refreshModelSearchVectors } from './refresh'
 import { quickSearch, searchModels } from './search-service'
 
@@ -415,6 +415,56 @@ describe('searchModels', { tags: ['integration'] }, () => {
       const { facets } = await search({ query: 'dragon' })
       expect(facets.tags.find((f) => f.label === 'dragon')?.count).toBe(2)
       expect(facets.tags.find((f) => f.label === 'terrain')).toBeUndefined()
+    })
+
+    /*
+     * Facet counts run on whichever pooled connections are free. The typo
+     * threshold used to be SET on just one of them, so after a misspelled
+     * search the Creator and Tag facets could come back empty.
+     */
+    it('keeps a misspelled query’s facets', async () => {
+      // A fresh pool, so the facet counts open connections of their own
+      // rather than reusing ones an earlier test happened to prepare. The typo
+      // must score between 0.5 and Postgres's default of 0.6 ("minature" is
+      // 0.583 against "Red Dragon Miniature"), or it matches either way.
+      const fresh = createDb(url)
+      try {
+        const { hits, facets } = await searchModels(fresh.db, {
+          query: 'minature',
+          libraryIds: [LIB_A, LIB_B],
+        })
+        expect(hits.map((hit) => hit.name)).toEqual(['Red Dragon Miniature'])
+        expect(facets.creators.find((f) => f.label === 'Loot Studios')?.count).toBe(1)
+        expect(facets.tags.find((f) => f.label === 'dragon')?.count).toBe(1)
+      } finally {
+        await fresh.pool.end()
+      }
+    })
+
+    it('sets the typo threshold on every pooled connection', async () => {
+      const fresh = createDb(url)
+      try {
+        const clients = await Promise.all([1, 2, 3].map(() => fresh.pool.connect()))
+        try {
+          const values = await Promise.all(
+            clients.map(async (client) => {
+              const res = await client.query<{ value: string | null }>(
+                `SELECT current_setting('pg_trgm.word_similarity_threshold', true) AS value`,
+              )
+              return res.rows[0]?.value
+            }),
+          )
+          expect(values).toEqual([
+            String(WORD_SIMILARITY_THRESHOLD),
+            String(WORD_SIMILARITY_THRESHOLD),
+            String(WORD_SIMILARITY_THRESHOLD),
+          ])
+        } finally {
+          clients.forEach((client) => client.release())
+        }
+      } finally {
+        await fresh.pool.end()
+      }
     })
   })
 

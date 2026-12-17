@@ -100,36 +100,6 @@ export interface SearchResult {
 const MAX_QUERY_LENGTH = 200
 const DEFAULT_LIMIT = 48
 
-/**
- * Trigram threshold for typo tolerance.
- *
- * 0.5 catches dropped, doubled and wrong letters. It does NOT catch
- * transpositions ("dargon" for "dragon"), which share too few trigrams —
- * measured at 0.286. Lowering the threshold to catch those admits noise, so
- * transpositions are handled by the trigram-on-words path below instead.
- */
-const WORD_SIMILARITY_THRESHOLD = 0.5
-
-/**
- * Applies the trigram threshold for the `<%` operator.
- *
- * The value is interpolated rather than bound: SET does not accept bind
- * parameters ("syntax error at or near $1"). That is safe here because the
- * threshold is a module constant, never user input — the guard below makes
- * that explicit rather than merely true by inspection.
- *
- * Session-scoped rather than SET LOCAL, because LOCAL only has effect inside a
- * transaction and these queries do not run in one. It applies to the pooled
- * connection, which is exactly the scope wanted.
- */
-export async function applyTrigramThreshold(db: Pick<Database, 'execute'>): Promise<void> {
-  const value = WORD_SIMILARITY_THRESHOLD
-  if (!Number.isFinite(value) || value < 0 || value > 1) {
-    throw new Error(`Invalid trigram threshold: ${value}`)
-  }
-  await db.execute(sql.raw(`SET pg_trgm.word_similarity_threshold = ${value}`))
-}
-
 export async function searchModels(
   db: Database,
   options: SearchOptions = {},
@@ -138,8 +108,6 @@ export async function searchModels(
   const limit = Math.min(Math.max(options.limit ?? DEFAULT_LIMIT, 1), 200)
   const offset = Math.max(options.offset ?? 0, 0)
   const sort = options.sort ?? (query ? 'relevance' : 'name')
-
-  await applyTrigramThreshold(db)
 
   const where = buildWhere(query, options)
   const order = buildOrder(sort, query)
@@ -465,7 +433,6 @@ export async function quickSearch(db: Database, query: string, limit = 12): Prom
   const trimmed = query.trim().slice(0, MAX_QUERY_LENGTH)
   if (trimmed.length === 0) return []
 
-  await applyTrigramThreshold(db)
   const like = '%' + escapeLike(trimmed) + '%'
 
   const rows = await db.execute<{

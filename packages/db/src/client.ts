@@ -12,6 +12,35 @@ export type Database = ReturnType<typeof createDb>['db']
  */
 pg.types.setTypeParser(pg.types.builtins.INT8, (v) => Number(v))
 
+/**
+ * Trigram threshold for the `<%` typo-tolerant match used by search.
+ *
+ * 0.5 catches dropped, doubled and wrong letters. It does NOT catch
+ * transpositions ("dargon" for "dragon"), which share too few trigrams —
+ * measured at 0.286. Lowering the threshold to catch those admits noise, so
+ * search handles transpositions another way.
+ */
+export const WORD_SIMILARITY_THRESHOLD = 0.5
+
+/**
+ * Settings every pooled connection starts with.
+ *
+ * These must be set per connection, not per query: a plain `SET` before a
+ * query only reaches whichever pooled connection that statement happened to
+ * run on, so the next query — a facet count, say — can land on a connection
+ * still at Postgres's default and quietly match nothing.
+ *
+ * Values are interpolated because SET does not accept bind parameters; they
+ * are module constants, and the guard makes that explicit.
+ */
+function sessionSettingsSql(): string {
+  const value = WORD_SIMILARITY_THRESHOLD
+  if (!Number.isFinite(value) || value < 0 || value > 1) {
+    throw new Error(`Invalid trigram threshold: ${value}`)
+  }
+  return `SET pg_trgm.word_similarity_threshold = ${value}`
+}
+
 let cached: { pool: pg.Pool; db: ReturnType<typeof drizzle<typeof schema>> } | undefined
 
 export function createDb(connectionString = process.env.DATABASE_URL) {
@@ -23,6 +52,15 @@ export function createDb(connectionString = process.env.DATABASE_URL) {
     connectionString,
     max: Number(process.env.DATABASE_POOL_MAX ?? 10),
     idleTimeoutMillis: 30_000,
+  })
+
+  // pg queues a client's queries in order, and the pool emits `connect` before
+  // handing a new client out, so this runs ahead of the first real query.
+  const settings = sessionSettingsSql()
+  pool.on('connect', (client) => {
+    client.query(settings).catch((err: unknown) => {
+      console.error('Failed to apply database session settings', err)
+    })
   })
 
   return { pool, db: drizzle(pool, { schema }) }
