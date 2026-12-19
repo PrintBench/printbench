@@ -21,6 +21,10 @@
 </p>
 
 <p align="center">
+<a href="https://www.producthunt.com/products/printbench?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-printbench" target="_blank" rel="noopener noreferrer"><img alt="PrintBench - Turn your 3D print folders into a searchable library | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1370182&amp;theme=neutral&amp;t=1797623341582"></a>
+</p>
+
+<p align="center">
   <img src="screenshots/models.png" alt="The PrintBench model library" width="860">
 </p>
 
