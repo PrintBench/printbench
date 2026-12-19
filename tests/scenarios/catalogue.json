@@ -781,6 +781,15 @@
       "deployments": ["nas", "compose"],
       "source": "da9fef7",
       "bug": "da9fef7"
+    },
+    {
+      "id": "BUG-189",
+      "title": "An admin could not create a reset link unless APP_URL was set",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "#189",
+      "bug": "#189"
     }
   ]
 }

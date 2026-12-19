@@ -1,4 +1,5 @@
 // @covers ACCOUNT-003
+// @bug #189
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PolicyError } from '@pb/core'
 
@@ -12,6 +13,7 @@ vi.mock('@pb/db', () => ({ getDb: () => 'test-db' }))
 // The audit trail has its own tests; here it would only write to a real database.
 vi.mock('@/lib/audit', () => ({ audit: vi.fn(async () => {}) }))
 import { createPasswordResetLink } from './password-reset-actions'
+import { createResetLink } from '@/lib/password-reset-link'
 
 describe('admin password reset action', () => {
   beforeEach(() => {
@@ -47,6 +49,15 @@ describe('admin password reset action', () => {
       expiresAt: '2026-10-02T12:00:00.000Z',
     })
     expect(mocks.issue).toHaveBeenCalledWith('test-db', 'target')
+  })
+  it('uses the address the admin reached the page on when no app address is set', async () => {
+    vi.stubEnv('APP_URL', '')
+    const result = await createResetLink('target', async () => 'http://192.168.1.20:8080')
+    expect(result).toEqual({
+      ok: true,
+      url: 'http://192.168.1.20:8080/reset-password?token=private-reset-token',
+      expiresAt: '2026-10-02T12:00:00.000Z',
+    })
   })
   it('does not issue a token when the app address is invalid', async () => {
     vi.stubEnv('APP_URL', 'javascript:bad')
