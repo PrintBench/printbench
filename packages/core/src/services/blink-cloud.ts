@@ -208,6 +208,16 @@ function statusError(status: number, what: string): BlinkCloudError {
   return new BlinkCloudError('unsupported', `Blink returned HTTP ${status} (${what}).`)
 }
 
+function signInPageError(status: number, step: string): BlinkCloudError {
+  if (status === 406) {
+    return new BlinkCloudError(
+      'unsupported',
+      `Blink refused the request (HTTP 406, ${step}) before PrintBench sent your email or password. Check the server’s outbound connection to api.oauth.blink.com.`,
+    )
+  }
+  return statusError(status, step)
+}
+
 /** The sign-in pages are a cookie session spread over several requests and redirects. */
 class CookieJar {
   constructor(readonly values: Record<string, string> = {}) {}
@@ -376,12 +386,19 @@ export async function beginBlinkSignIn(
     { headers: pageHeaders },
     true,
   )
-  await authorize.body?.cancel().catch(() => {})
-  if (authorize.status !== 200) throw statusError(authorize.status, 'starting sign-in')
+  if (authorize.status !== 200) {
+    await authorize.body?.cancel().catch(() => {})
+    throw signInPageError(authorize.status, 'starting sign-in')
+  }
 
-  const page = await oauthRequest(fetchImpl, jar, SIGNIN_URL, { headers: pageHeaders })
-  if (page.status !== 200) throw statusError(page.status, 'opening the sign-in page')
-  const csrf = readSignInCsrf((await readBody(page, MAX_JSON_BYTES)).toString('utf8'))
+  // The redirect normally already delivered the form. Keep its token paired
+  // with the cookies from that response instead of requesting a second form.
+  let csrf = readSignInCsrf((await readBody(authorize, MAX_JSON_BYTES)).toString('utf8'))
+  if (!csrf) {
+    const page = await oauthRequest(fetchImpl, jar, SIGNIN_URL, { headers: pageHeaders })
+    if (page.status !== 200) throw signInPageError(page.status, 'opening the sign-in page')
+    csrf = readSignInCsrf((await readBody(page, MAX_JSON_BYTES)).toString('utf8'))
+  }
   if (!csrf) throw new BlinkCloudError('unsupported', 'Blink’s sign-in page has changed.')
 
   const signIn = await oauthRequest(fetchImpl, jar, SIGNIN_URL, {
@@ -402,7 +419,7 @@ export async function beginBlinkSignIn(
     if (signIn.status === 412)
       return { state: 'verification', channel: 'unknown', destination: null, pending }
   }
-  if (signIn.status === 429) throw statusError(429, 'signing in')
+  if (signIn.status === 406 || signIn.status === 429) throw statusError(signIn.status, 'signing in')
   if (signIn.status >= 500) throw statusError(signIn.status, 'signing in')
   throw new BlinkCloudError('rejected', 'Blink did not accept the email or password.')
 }

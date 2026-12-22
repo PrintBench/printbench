@@ -1,4 +1,5 @@
 // @contract core/blink-cloud
+// @bug e605eef
 import { describe, expect, it } from 'vitest'
 import {
   beginBlinkSignIn,
@@ -105,6 +106,48 @@ const smsChallenge = {
 }
 
 describe('Blink sign-in', () => {
+  it('explains an authorization refusal before sending credentials', async () => {
+    const { fetchImpl, seen } = blink([
+      [
+        'GET https://api.oauth.blink.com/oauth/v2/authorize?',
+        () => ({ status: 406, body: 'private response' }),
+      ],
+    ])
+    await expect(
+      beginBlinkSignIn('a@example.com', 'secret', newBlinkHardwareId(), fetchImpl),
+    ).rejects.toMatchObject({
+      code: 'unsupported',
+      message: expect.stringMatching(/406.*before.*email or password/),
+    })
+    expect(seen.map((request) => request.method)).toEqual(['GET'])
+  })
+
+  it('can request a code when Blink serves its sign-in form only once', async () => {
+    const routes = signInRoutes(smsChallenge)
+    let served = false
+    routes.unshift([
+      'GET https://api.oauth.blink.com/oauth/v2/signin',
+      () => {
+        if (served) return { status: 406 }
+        served = true
+        return { status: 200, body: signInPage }
+      },
+    ])
+    const { fetchImpl } = blink(routes)
+    await expect(
+      beginBlinkSignIn('a@example.com', 'secret', newBlinkHardwareId(), fetchImpl),
+    ).resolves.toMatchObject({ state: 'verification', channel: 'sms' })
+  })
+
+  it('loads the form separately when authorization returns no form', async () => {
+    const routes = signInRoutes(smsChallenge)
+    routes.unshift(['GET https://api.oauth.blink.com/oauth/v2/authorize?', () => ({ status: 200 })])
+    const { fetchImpl } = blink(routes)
+    await expect(
+      beginBlinkSignIn('a@example.com', 'secret', newBlinkHardwareId(), fetchImpl),
+    ).resolves.toMatchObject({ state: 'verification' })
+  })
+
   it('asks for the code by the channel Blink chose, then completes with it', async () => {
     const { fetchImpl, seen } = blink(signInRoutes(smsChallenge))
     const started = await beginBlinkSignIn(
@@ -146,6 +189,7 @@ describe('Blink sign-in', () => {
   it.each([
     [{ status: 401, body: '{"message":"Invalid credentials"}' }, 'rejected'],
     [{ status: 200, body: signInPage }, 'rejected'],
+    [{ status: 406, body: '' }, 'unsupported'],
     [{ status: 429, body: '{}' }, 'blocked'],
     [{ status: 503, body: '' }, 'unavailable'],
   ])('reports a failed sign-in (%o) as %s', async (reply, code) => {
