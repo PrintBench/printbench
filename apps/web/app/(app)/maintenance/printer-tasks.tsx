@@ -4,6 +4,7 @@ import { useId, useState, useTransition } from 'react'
 import { Check, ChevronRight, ExternalLink, TriangleAlert } from 'lucide-react'
 import type { PrinterMaintenance, PrinterTask } from '@pb/core'
 import { cn } from '@/lib/cn'
+import { spellItem } from '@/lib/maintenance-items'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -226,12 +227,7 @@ const POWER = {
   both: 'Turn the printer off to work on it, and on for the steps that move or heat it.',
 }
 
-/** "lint-free-cloth" is the schedule's id for a lint-free cloth. */
-const spell = (ids: string[]) =>
-  ids
-    .map((id) => id.replace(/-/g, ' ').replace(/^(lint free|heat resistant)/, hyphenated))
-    .join(', ')
-const hyphenated = (words: string) => words.replace(' ', '-')
+const spell = (ids: string[]) => ids.map(spellItem).join(', ')
 
 const day = (date: Date) =>
   date.toLocaleDateString('en-GB', {
