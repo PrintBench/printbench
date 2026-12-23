@@ -446,6 +446,14 @@ export async function seedPrinter(db: Database) {
     .returning()
   // As choosing it on the Printers screen would.
   await db.transaction((tx) => ensureBambuPrinter(tx, printer!))
+  /*
+   * Listed long enough for some of its maintenance to have come due. Counted
+   * from today, not NOW: the server works out what is due by its own clock.
+   */
+  await db
+    .update(schema.printHosts)
+    .set({ maintenanceSince: new Date(Date.now() - 33 * 86_400_000) })
+    .where(eq(schema.printHosts.bambuSerial, printer!.serial))
   await db.insert(schema.bambuCloudStatus).values({
     printerId: printer!.id,
     connectionGeneration: connection!.generation,
