@@ -20,6 +20,8 @@
     "./blink-monitor": "./src/services/blink-monitor.ts",
     "./blink-monitor-sign-in": "./src/services/blink-monitor-sign-in.ts",
     "./blink-schedule": "./src/services/blink-schedule.ts",
+    "./shopify-api": "./src/services/shopify-api.ts",
+    "./shopify-orders": "./src/services/shopify-orders.ts",
     "./camera-pictures": "./src/services/camera-pictures.ts",
     "./printers": "./src/services/printer-fields.ts",
     "./filaments": "./src/services/filament-fields.ts",

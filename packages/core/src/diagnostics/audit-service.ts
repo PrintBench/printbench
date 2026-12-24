@@ -82,6 +82,8 @@ export const AUDIT_ACTIONS = {
   'request.status_changed': 'Moved a print request',
   'request.completed': 'Print request completed',
   'request.deleted': 'Removed a print request',
+  'request.shopify_decided': 'Decided about a Shopify product',
+  'request.shopify_forgotten': 'Forgot a choice about a Shopify product',
   'request.person_added': 'Added someone who asks for prints',
   'request.person_renamed': 'Renamed someone who asks for prints',
   'request.person_removed': 'Removed someone who asks for prints',
@@ -106,6 +108,9 @@ export const AUDIT_ACTIONS = {
   'settings.reset': 'Reset a setting',
 
   'integration.connected': 'Saved import credentials',
+  'integration.shopify_connected': 'Connected a Shopify shop',
+  'integration.shopify_updated': 'Changed Shopify settings',
+  'integration.shopify_disconnected': 'Disconnected a Shopify shop',
   'token.created': 'Created an API token',
   'token.revoked': 'Revoked an API token',
 

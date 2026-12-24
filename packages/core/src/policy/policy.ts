@@ -61,6 +61,7 @@ export type Action =
   | 'diagnostics:view'
   | 'instance:backup'
   | 'webhook:manage'
+  | 'shopify:manage'
 
 /** Minimum role for each action. Absent = admin only, by deliberate default. */
 const MINIMUM: Record<Action, Role> = {
@@ -125,6 +126,8 @@ const MINIMUM: Record<Action, Role> = {
   'instance:backup': ROLES.admin,
   // Webhooks send instance-wide events to any address an admin types.
   'webhook:manage': ROLES.admin,
+  // The shop's credentials, and whether its customers are named to everyone here.
+  'shopify:manage': ROLES.admin,
 }
 
 export interface PolicyUser {
@@ -158,6 +161,8 @@ const DEMO_DENIED: ReadonlySet<Action> = new Set([
   // Same reason as print hosts: the server would connect wherever a visitor says.
   'webhook:manage',
   'printhost:view-status',
+  // A visitor's shop would fill a queue every other visitor reads.
+  'shopify:manage',
 ])
 
 /** Ownership-scoped resources: a viewer may edit their own list, not others'. */

@@ -15,6 +15,12 @@ export type PrintRequestStatus =
   'requested' | 'printing' | 'done' | 'cancelled' | 'failed' | 'reprint'
 export type PrintRequestPriority = 'low' | 'normal' | 'high'
 
+/**
+ * What a request no longer agrees with its Shopify order about: nothing is
+ * wanted any more, it has already been sent, or a different number is wanted.
+ */
+export type ShopifyChange = 'cancelled' | 'fulfilled' | 'quantity'
+
 export const REQUEST_STATUSES: readonly PrintRequestStatus[] = [
   'requested',
   'printing',

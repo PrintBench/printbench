@@ -373,3 +373,13 @@ export function cameraShots(models: Record<string, string>): Shot[] {
     },
   ]
 }
+
+/** The Shopify page, once seedShopify has run. */
+export const SHOPIFY_SHOTS: Shot[] = [
+  {
+    file: 'admin/shopify.png',
+    url: '/admin/shopify',
+    height: 1150,
+    act: (page) => see(page, 'Pet tag'),
+  },
+]

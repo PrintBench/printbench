@@ -33,6 +33,7 @@ import { startWebhookSender } from './webhooks/sender'
 import { createDemoScheduler } from './demo/schedule'
 import { startBambuMonitor } from './bambu/monitor'
 import { startBlinkMonitor } from './blink/monitor'
+import { startShopifyMonitor } from './shopify/monitor'
 
 // Must run before anything reads DATABASE_URL.
 loadRootEnv()
@@ -224,6 +225,7 @@ async function startWork(): Promise<void> {
   if (!isDemoMode() && process.env.DATABASE_URL) {
     stopBambu = startBambuMonitor(db, process.env.DATABASE_URL)
     stopBlink = startBlinkMonitor(db, process.env.DATABASE_URL)
+    stopShopify = startShopifyMonitor(db, process.env.DATABASE_URL)
   }
   console.log('[worker] watch reconciler started, sweeping every 60s')
 
@@ -246,6 +248,8 @@ async function pauseWork(): Promise<void> {
   stopBambu = undefined
   await stopBlink?.()
   stopBlink = undefined
+  await stopShopify?.()
+  stopShopify = undefined
   await stopWatching?.()
   stopWatching = undefined
   await stopWebhooks?.()
@@ -308,6 +312,7 @@ let stopWatching: (() => Promise<void>) | undefined
 let stopWebhooks: (() => Promise<void>) | undefined
 let stopBambu: (() => Promise<void>) | undefined
 let stopBlink: (() => Promise<void>) | undefined
+let stopShopify: (() => Promise<void>) | undefined
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
@@ -323,6 +328,7 @@ async function shutdown(signal: string): Promise<void> {
     console.log(`[worker] closing ${activeWatchCount()} filesystem watcher(s)`)
     await stopBambu?.()
     await stopBlink?.()
+    await stopShopify?.()
     await stopWebhooks?.()
     await logs.retire()
     await stopWatching?.()
