@@ -12,6 +12,7 @@ import { createStorageAdapter } from '../storage/factory'
 import type { GcodeMetadata } from '../slicer/gcode-metadata'
 import { resolveLibraryLocation } from './s3-connection-service'
 import { isParsableSlicerFile, readGcodeMetadata } from './slicer-metadata-service'
+import { getPreferredSlicers } from './slicer-preference-service'
 import { slicersFor, slicerUrl } from './slicers'
 
 export type SlicerSettingsResult =
@@ -97,11 +98,14 @@ export type SlicerLinksResult =
  * slicer runs on: the slicer fetches the file itself, and a relative path means
  * nothing outside the browser. It is only asked once a link is actually needed.
  * Links are built on demand because the signature expires.
+ *
+ * Only the slicers `userId` picked in their account settings are offered, or
+ * every one when they have not picked any.
  */
 export async function buildSlicerLinks(
   db: Database,
   fileId: string,
-  options: { secret: string; resolveOrigin: () => Promise<string | null> },
+  options: { userId: string; secret: string; resolveOrigin: () => Promise<string | null> },
 ): Promise<SlicerLinksResult> {
   const rows = await db
     .select({ extension: schema.modelFiles.extension, filename: schema.modelFiles.filename })
@@ -112,8 +116,11 @@ export async function buildSlicerLinks(
   const file = rows[0]
   if (!file) return { ok: false, error: 'That file no longer exists.' }
 
-  const slicers = slicersFor(file.extension)
-  if (slicers.length === 0) return { ok: true, links: [] }
+  const supported = slicersFor(file.extension)
+  if (supported.length === 0) return { ok: true, links: [] }
+
+  const preferred = await getPreferredSlicers(db, options.userId)
+  const slicers = supported.filter((s) => preferred.length === 0 || preferred.includes(s.id))
 
   const origin = await options.resolveOrigin()
   if (!origin) return { ok: false, error: 'Set APP_URL so slicer links can be built.' }

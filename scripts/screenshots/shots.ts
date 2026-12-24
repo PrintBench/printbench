@@ -247,6 +247,16 @@ export function shots(models: Record<string, string>): Shot[] {
     { file: 'guide/upload.png', url: '/upload', height: 1000 },
     { file: 'guide/account.png', url: '/settings' },
     {
+      file: 'guide/choose-slicers.png',
+      url: '/settings',
+      // Ticked but not saved, so the Open in slicer shot still lists them all.
+      act: async (page) => {
+        await page.getByRole('checkbox', { name: 'Bambu Studio' }).check()
+        await page.getByRole('checkbox', { name: 'PrusaSlicer' }).check()
+      },
+      element: (page) => page.locator('#slicers'),
+    },
+    {
       file: 'guide/api-token-new.png',
       url: '/admin/api',
       height: 1000,

@@ -441,6 +441,14 @@
       "source": "guide/slicers-and-printers.md"
     },
     {
+      "id": "SLICER-002",
+      "title": "I choose the slicers I use and Open in slicer offers only those",
+      "persona": "viewer",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/slicers-and-printers.md"
+    },
+    {
       "id": "PRINTER-001",
       "title": "I add a printer and send it a sliced file",
       "persona": "member",
