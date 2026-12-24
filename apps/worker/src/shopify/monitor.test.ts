@@ -164,6 +164,7 @@ describe('Shopify orders', { tags: ['integration'] }, () => {
   }
 
   beforeAll(async () => {
+    vi.stubEnv('BETTER_AUTH_SECRET', 'shopify-worker-only-test-secret')
     ;({ db, pool } = createDb())
     await clear()
     await db.insert(schema.libraries).values({ id: library, name: 'Shopify', path: `/${library}` })
@@ -196,6 +197,7 @@ describe('Shopify orders', { tags: ['integration'] }, () => {
     await db.delete(schema.models).where(eq(schema.models.id, dragon))
     await db.delete(schema.libraries).where(eq(schema.libraries.id, library))
     await pool.end()
+    vi.unstubAllEnvs()
   })
 
   it('asks about a product once, then queues it by itself and never twice', async () => {
