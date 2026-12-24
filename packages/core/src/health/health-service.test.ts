@@ -16,7 +16,7 @@ import {
 } from './health-service'
 
 /**
- * Library health, against a fixture library built to be broken in nine ways.
+ * Library health, against a fixture library built to be broken in several ways.
  *
  * The behaviour that matters is not raising a problem — it is clearing one.
  * A dashboard that keeps reporting things you have already fixed stops being
@@ -229,6 +229,105 @@ describe('library health', { tags: ['integration'] }, () => {
       await detectProblems(db, { libraryId: LIB })
       expect(PROBLEM_META.missing.severity).toBe('danger')
       expect(PROBLEM_META.no_license.severity).toBe('info')
+    })
+  })
+
+  describe('duplicate models', () => {
+    const duplicates = async () =>
+      (await listProblems(db, { kind: 'duplicate_model', libraryId: LIB })).map((problem) => ({
+        model: problem.modelName,
+        ...(problem.detail as { reason: string; originalName: string; originalPublicId: string }),
+      }))
+
+    const link = (suffix: string, url: string) =>
+      db.execute(sql`INSERT INTO model_links (model_id, url) VALUES (${id(suffix)}, ${url})`)
+
+    it('reports the newer copy and names the original', async () => {
+      // Older than A, so which one is reported follows age and not the path.
+      await db.execute(
+        sql`UPDATE models SET created_at = now() - interval '1 day' WHERE id = ${id('09')}`,
+      )
+      await detectProblems(db, { libraryId: LIB })
+      expect(await duplicates()).toEqual([
+        {
+          model: 'Dupe A',
+          reason: 'files',
+          originalName: 'Dupe B',
+          originalPublicId: 'mdhx0000000' + '09',
+        },
+      ])
+    })
+
+    it('needs every 3D file to match, and waits for unfinished digests', async () => {
+      const add = (digest: string | null) =>
+        db.execute(sql`
+          INSERT INTO model_files (model_id, filename, extension, category, digest)
+          VALUES (${id('09')}, 'extra.stl', 'stl', 'model', ${digest})`)
+
+      await add(null)
+      await detectProblems(db, { libraryId: LIB })
+      expect(await duplicates()).toEqual([])
+
+      await db.execute(sql`UPDATE model_files SET digest = 'digest-extra' WHERE filename = 'extra.stl'
+        AND model_id = ${id('09')}`)
+      await detectProblems(db, { libraryId: LIB })
+      expect(await duplicates()).toEqual([])
+    })
+
+    it('matches the same source page however its address was written', async () => {
+      await link('01', 'https://www.printables.com/model/123-healthy-thing')
+      await link('04', 'https://printables.com/model/123')
+      // Another page whose number merely starts the same, and a shared shop link.
+      await link('07', 'https://www.printables.com/model/1234')
+      await link('07', 'https://example.com/shop')
+      await link('01', 'https://example.com/shop')
+      await db.execute(
+        sql`UPDATE models SET created_at = now() - interval '1 day' WHERE id = ${id('01')}`,
+      )
+
+      await detectProblems(db, { libraryId: LIB })
+      const bySource = (await duplicates()).filter((row) => row.reason === 'source')
+      expect(bySource.map((row) => [row.model, row.originalName])).toEqual([
+        ['Bare Model', 'Healthy Model'],
+      ])
+    })
+
+    it('accepts one page split into the parts of a package', async () => {
+      await db.execute(sql`UPDATE models SET is_package = true WHERE id = ${id('05')}`)
+      await link('05', 'https://www.thingiverse.com/thing:42')
+      await link('06', 'https://www.thingiverse.com/thing:42')
+      await detectProblems(db, { libraryId: LIB })
+      expect(await kindsFor('06')).not.toContain('duplicate_model')
+    })
+
+    it('finds an original in another library', async () => {
+      await db.execute(sql`
+        UPDATE models SET library_id = ${OTHER_LIB}, created_at = now() - interval '1 day'
+        WHERE id = ${id('08')}`)
+      await detectProblems(db, { libraryId: LIB })
+      expect((await duplicates()).map((row) => row.originalName)).toEqual(['Dupe A'])
+    })
+
+    it('names a surviving copy when the original goes, then clears with the last', async () => {
+      await db.execute(sql`
+        INSERT INTO models (id, library_id, path, name, slug, public_id, file_count, created_at)
+        VALUES (${id('10')}, ${LIB}, 'dupe-c', 'Dupe C', 'hx-10', 'mdhx00000010', 1,
+                now() + interval '1 day')`)
+      await db.execute(sql`
+        INSERT INTO model_files (model_id, filename, extension, category, digest)
+        VALUES (${id('10')}, 'same.stl', 'stl', 'model', 'digest-shared')`)
+      await detectProblems(db, { libraryId: LIB })
+      expect(await duplicates()).toHaveLength(2)
+
+      await db.execute(sql`DELETE FROM models WHERE id = ${id('08')}`)
+      await detectProblems(db, { libraryId: LIB })
+      expect((await duplicates()).map((row) => [row.model, row.originalName])).toEqual([
+        ['Dupe C', 'Dupe B'],
+      ])
+
+      await db.execute(sql`DELETE FROM models WHERE id = ${id('09')}`)
+      await detectProblems(db, { libraryId: LIB })
+      expect(await duplicates()).toEqual([])
     })
   })
 
