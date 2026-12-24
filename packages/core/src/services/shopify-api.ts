@@ -42,6 +42,8 @@ export type ShopifyErrorCode =
   | 'not-installed'
   /** The app lacks a permission PrintBench cannot work without. */
   | 'scope'
+  /** The app has its permissions, but was not granted protected customer data. */
+  | 'protected-data'
   /** The access token stopped working. */
   | 'signed-out'
   /** Shopify could not be reached, is busy, or had a fault. */
@@ -55,6 +57,8 @@ const MESSAGES: Record<ShopifyErrorCode, string> = {
   'not-installed':
     'Shopify will not let this app read this shop. Install the app on the shop, and check that both belong to the same Shopify organisation.',
   scope: `The Shopify app needs the ${SHOPIFY_SCOPES.join(' and ')} permissions. Add them in a new version of the app, then approve it in the shop.`,
+  'protected-data':
+    'Shopify counts orders as protected customer data, and this app has not been given access. In the Shopify Dev Dashboard, open the app and request it under Settings → Access requests → Protected customer data access.',
   'signed-out': 'Shopify no longer accepts this sign-in.',
   unavailable: 'Shopify could not be reached, or is busy.',
   unsupported: 'Shopify answered in a way PrintBench does not understand.',
@@ -293,6 +297,10 @@ async function query<T>(
      */
     const serious = errors.find((error) => !error.path?.includes('customer'))
     if (serious) {
+      // Orders need this on top of read_orders, whether or not names are wanted.
+      if (serious.message.includes('protected-customer-data')) {
+        throw new ShopifyError('protected-data')
+      }
       throw new ShopifyError(
         serious.extensions?.code === 'ACCESS_DENIED' ? 'scope' : 'unsupported',
         serious.message,

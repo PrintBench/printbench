@@ -256,6 +256,22 @@ describe('reading orders', () => {
         },
       },
     ],
+    [
+      'protected-data',
+      {
+        body: {
+          data: null,
+          errors: [
+            {
+              message:
+                'This app is not approved to access the Order object. See https://shopify.dev/docs/apps/launch/protected-customer-data for more details.',
+              path: ['orders'],
+              extensions: { code: 'ACCESS_DENIED' },
+            },
+          ],
+        },
+      },
+    ],
     ['unsupported', { body: { data: { orders: 'surprise' } } }],
   ])('reports %s', async (expected, reply) => {
     expect(await code(read(shopify(reply).fetchImpl))).toBe(expected)
