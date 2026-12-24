@@ -373,3 +373,29 @@ export function cameraShots(models: Record<string, string>): Shot[] {
     },
   ]
 }
+
+/** Taken once the sample library accepts changes: see allowChanges. */
+export function combineShots(models: Record<string, string>): Shot[] {
+  const url = models['Phone Stand'] ?? '/models/missing-Phone Stand'
+  return [
+    {
+      file: 'guide/add-files.png',
+      url,
+      height: 600,
+      act: async (page) => {
+        await page.getByRole('link', { name: 'Add files' }).click()
+        await see(page, 'Add files to Phone Stand')
+      },
+    },
+    {
+      file: 'guide/merge-models.png',
+      url,
+      act: async (page) => {
+        await click(page, 'Merge')
+        await page.getByLabel('Find a model to merge').fill('cable')
+        await page.getByRole('checkbox', { name: 'Cable Clips' }).check()
+        await see(page, 'Merge 1 model into this one')
+      },
+    },
+  ]
+}

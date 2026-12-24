@@ -639,3 +639,12 @@ export async function seedCameras(db: Database) {
     pictures: await pictures(await thumbnailOf('Cable Clips'), clipsStart, [5, 50, 100]),
   })
 }
+
+/**
+ * Turns on writes for the sample library, which is read-only like most real
+ * ones. The controls that change a model's files are hidden until it is, and
+ * the other screens show what most people see.
+ */
+export async function allowChanges(db: Database) {
+  await db.update(schema.libraries).set({ allowWrites: true })
+}

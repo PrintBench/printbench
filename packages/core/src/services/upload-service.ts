@@ -26,16 +26,20 @@ export const UPLOAD_TTL_MS = 6 * 60 * 60 * 1000
  * worker files the upload where the record says, attributes it to the record's
  * user, and reports how it went. The record id is part of what is signed, so
  * it cannot be swapped for another.
+ *
+ * A ticket for adding files to a model names the model (`modelId`), signed for
+ * the same reason.
  */
 export function signUploadToken(
   libraryId: string,
   expiresAt: number,
   secret: string,
   apiUploadId?: string,
+  modelId?: string,
 ): string {
-  const subject = apiUploadId
-    ? `upload:${libraryId}:${apiUploadId}:${expiresAt}`
-    : `upload:${libraryId}:${expiresAt}`
+  // Labelled, so a model's id can never pass for an upload record's.
+  const parts = ['upload', libraryId, apiUploadId, modelId && `model:${modelId}`, expiresAt]
+  const subject = parts.filter((part) => part !== undefined).join(':')
   return createHmac('sha256', secret).update(subject).digest('hex')
 }
 
@@ -45,9 +49,10 @@ export function verifyUploadToken(
   token: string,
   secret: string,
   apiUploadId?: string,
+  modelId?: string,
 ): boolean {
   if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false
-  const expected = signUploadToken(libraryId, expiresAt, secret, apiUploadId)
+  const expected = signUploadToken(libraryId, expiresAt, secret, apiUploadId, modelId)
   const a = Buffer.from(expected, 'utf8')
   const b = Buffer.from(token, 'utf8')
   return a.length === b.length && timingSafeEqual(a, b)
@@ -123,6 +128,35 @@ export async function issueUploadTicket(
     // Relative: nginx routes /api/upload to the worker in production, and the
     // dev server proxies it, so a browser never needs to know the port.
     endpoint: `/api/upload?library=${libraryId}&expires=${expiresAt}&token=${token}`,
+  }
+}
+
+/** Mints a ticket for adding files to a model that already exists. Same authority rule as above. */
+export async function issueModelUploadTicket(
+  db: Database,
+  publicId: string,
+  secret: string,
+  now = Date.now(),
+): Promise<
+  | { ok: true; endpoint: string }
+  | { ok: false; reason: 'model_not_found' | 'library_not_found' | 'read_only' }
+> {
+  const [model] = await db
+    .select({ id: schema.models.id, libraryId: schema.models.libraryId })
+    .from(schema.models)
+    .where(eq(schema.models.publicId, publicId))
+    .limit(1)
+  if (!model) return { ok: false, reason: 'model_not_found' }
+  const refusal = await uploadRefusal(db, model.libraryId)
+  if (refusal) return { ok: false, reason: refusal }
+
+  const expiresAt = now + UPLOAD_TTL_MS
+  const token = signUploadToken(model.libraryId, expiresAt, secret, undefined, model.id)
+  return {
+    ok: true,
+    endpoint:
+      `/api/upload?library=${model.libraryId}&model=${model.id}` +
+      `&expires=${expiresAt}&token=${token}`,
   }
 }
 

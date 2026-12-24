@@ -6,7 +6,7 @@ import * as tus from 'tus-js-client'
 import { CheckCircle2, FolderUp, TriangleAlert, Upload, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/cn'
-import { createUploadTicket } from './actions'
+import { createModelUploadTicket, createUploadTicket } from './actions'
 
 /**
  * Resumable uploads, via tus.
@@ -44,10 +44,15 @@ function formatSize(bytes: number): string {
 
 export function UploadDropzone({
   libraryId,
+  modelPublicId,
   onBusyChange,
+  onUploaded,
 }: {
   libraryId: string
-  onBusyChange: (busy: boolean) => void
+  /** Set to add the files to this model instead of creating new ones. */
+  modelPublicId?: string
+  onBusyChange?: (busy: boolean) => void
+  onUploaded?: () => void
 }) {
   const router = useRouter()
   const [starting, setStarting] = useState(false)
@@ -59,7 +64,7 @@ export function UploadDropzone({
 
   const busy = starting || items.some((item) => item.status === 'uploading')
   useEffect(() => {
-    onBusyChange(busy)
+    onBusyChange?.(busy)
   }, [busy, onBusyChange])
 
   const add = useCallback((files: { file: File; relativePath: string }[]) => {
@@ -88,7 +93,9 @@ export function UploadDropzone({
 
     setStarting(true)
     try {
-      const ticket = await createUploadTicket(libraryId)
+      const ticket = modelPublicId
+        ? await createModelUploadTicket(modelPublicId)
+        : await createUploadTicket(libraryId)
       if (!ticket.ok) {
         setError(ticket.error)
         return
@@ -117,6 +124,8 @@ export function UploadDropzone({
               window.location.protocol,
               window.location.host,
               libraryId,
+              // A resumed upload keeps the ticket it began with, and so its model.
+              ...(modelPublicId ? [`model:${modelPublicId}`] : []),
               file.name,
               file.type,
               file.size,
@@ -124,7 +133,13 @@ export function UploadDropzone({
               item.relativePath,
             ].join('|'),
           onError: (uploadError) => {
-            update(item.id, { status: 'failed', error: uploadError.message })
+            // A refusal is worded for the person; tus wraps it in request details.
+            const refusal =
+              uploadError instanceof tus.DetailedError &&
+              uploadError.originalResponse?.getStatus() === 422
+                ? uploadError.originalResponse.getBody()
+                : null
+            update(item.id, { status: 'failed', error: refusal || uploadError.message })
           },
           onProgress: (sent, total) => {
             update(item.id, { status: 'uploading', progress: total > 0 ? sent / total : 0 })
@@ -134,6 +149,7 @@ export function UploadDropzone({
             // The worker queues a scan on completion, so the model appears on its
             // own; refresh so the library counts catch up.
             router.refresh()
+            onUploaded?.()
           },
         })
 
@@ -198,7 +214,9 @@ export function UploadDropzone({
         <Upload className="mx-auto mb-3 size-7 text-[var(--color-ink-faint)]" />
         <p className="text-sm font-medium">Drop files or folders here</p>
         <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-          Folder structure is kept and ZIP files are unpacked automatically.
+          {modelPublicId
+            ? 'They join this model. Unpack ZIP files first.'
+            : 'Folder structure is kept and ZIP files are unpacked automatically.'}
         </p>
 
         <div className="mt-4 flex flex-wrap justify-center gap-2">
