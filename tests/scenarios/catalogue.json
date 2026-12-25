@@ -876,6 +876,15 @@
       "bug": "da9fef7"
     },
     {
+      "id": "BUG-cba4c88",
+      "title": "Turning off a failing webhook wrote its whole URL, credentials included, to the log and audit trail",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "cba4c88",
+      "bug": "cba4c88"
+    },
+    {
       "id": "BUG-2cb3789",
       "title": "Every web and worker start logged a pg deprecation warning as an error",
       "persona": "admin",

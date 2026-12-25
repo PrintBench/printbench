@@ -57,21 +57,24 @@ export async function deliver(
     { allowPrivate },
   )
   const outcome = await recordDeliveryAttempt(db, delivery, result)
+  // Only the host is logged or audited: the path is often the credential, as
+  // in a Discord or Home Assistant webhook URL.
+  const { host } = new URL(delivery.url)
   if (outcome.status !== 'succeeded') {
     console.warn(
-      `[webhooks] ${delivery.event.type} to ${new URL(delivery.url).host} failed ` +
+      `[webhooks] ${delivery.event.type} to ${host} failed ` +
         `(attempt ${delivery.attempts + 1}): ${result.error ?? `HTTP ${result.status}`}`,
     )
   }
   if (outcome.disabledWebhook) {
-    console.warn(`[webhooks] turned off ${outcome.disabledWebhook.url}: failing for three days`)
+    console.warn(`[webhooks] turned off the webhook to ${host}: failing for three days`)
     await recordAudit(db, {
       action: 'webhook.disabled',
       actor: SYSTEM_ACTOR,
       target: {
         type: 'webhook',
         id: outcome.disabledWebhook.id,
-        label: outcome.disabledWebhook.url,
+        label: host,
       },
       detail: { reason: 'Every delivery failed for three days.' },
       outcome: 'failure',
