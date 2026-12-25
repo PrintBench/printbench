@@ -385,6 +385,14 @@
       "source": "guide/imports.md"
     },
     {
+      "id": "IMPORT-004",
+      "title": "I clip several models in a row and the clipper shows what became of each",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/imports.md"
+    },
+    {
       "id": "DOWNLOAD-001",
       "title": "I download one file and it is identical to the original",
       "persona": "viewer",
