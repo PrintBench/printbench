@@ -188,7 +188,10 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
     const { id } = await logPrint(db, { modelId: model, status: 'success' })
     const { updatePrint } = await import('@pb/core')
     await updatePrint(db, id, { rating: 3 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await pumpWebhooks(db, 'PrintBench/test')
+    const logged = warn.mock.calls.flat().join('\n')
+    warn.mockRestore()
     received.splice(0)
     answer = 200
 
@@ -200,6 +203,10 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
       .from(schema.auditEvents)
       .where(eq(schema.auditEvents.targetId, webhook.id))
     expect(event).toMatchObject({ action: 'webhook.disabled', actorType: 'system' })
+    // The path of a webhook URL can be its password, so only the host is kept.
+    expect(event!.targetLabel).toBe(new URL(base).host)
+    expect(logged).toContain('turned off')
+    expect(logged).not.toContain('/gone')
   })
 
   it('never connects to a private address once the admin has ruled them out', async () => {
