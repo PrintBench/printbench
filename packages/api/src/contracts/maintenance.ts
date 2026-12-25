@@ -105,6 +105,10 @@ export const recordMaintenance = defineContract({
     'Takes several tasks at once, for a printer serviced in one sitting, and records all of them ' +
     'or none. Answers with the printer as it now stands.',
   access: { scope: 'print:write', action: 'maintenance:log' },
+  bodyExample: {
+    printerId: '00000000-0000-4000-8000-000000000001',
+    taskIds: ['x-axis-rods-clean'],
+  },
   body: z.object({
     printerId: z.uuid(),
     taskIds: z.array(z.string().min(1).max(200)).min(1).max(100),

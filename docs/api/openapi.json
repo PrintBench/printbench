@@ -6618,6 +6618,10 @@
                   "doneAt": { "type": "string", "format": "date-time" }
                 },
                 "required": ["printerId", "taskIds"]
+              },
+              "example": {
+                "printerId": "00000000-0000-4000-8000-000000000001",
+                "taskIds": ["x-axis-rods-clean"]
               }
             }
           }
