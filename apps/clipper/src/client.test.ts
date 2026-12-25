@@ -2,6 +2,7 @@
 // @contract clipper/client
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  clipTitle,
   fetchImport,
   fetchLibraries,
   hostPermission,
@@ -44,6 +45,16 @@ describe('clipper request boundaries', () => {
       'https://www.thingiverse.com/thing:9',
     )
     expect(modelSource('https://makerworld.com/en/search')).toBeNull()
+  })
+
+  it.each([
+    ['Benchy - Free 3D Print Model - MakerWorld', 'Benchy'],
+    ['Benchy by Someone | Download free STL model | Printables.com', 'Benchy by Someone'],
+    ['Benchy by Someone - Thingiverse', 'Benchy by Someone'],
+    ['Free-standing shelf - V2', 'Free-standing shelf - V2'],
+    ['', 'printables.com/model/9'],
+  ])('names a clip from the page title %j', (title, expected) => {
+    expect(clipTitle(title, 'https://www.printables.com/model/9')).toBe(expected)
   })
 
   it('only sends credentials to the configured origin and disables redirects and cookies', async () => {
