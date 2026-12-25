@@ -1,5 +1,5 @@
 {
-  "id": "ffd8c406-0274-4854-981c-498c2291209b",
+  "id": "28d28fb2-2f4c-4cb3-8937-a9576aa0530b",
   "prevId": "095e002e-e1c1-4ba8-8390-26546f8622db",
   "version": "7",
   "dialect": "postgresql",
@@ -3928,6 +3928,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "state": {
           "name": "state",
           "type": "text",
@@ -5139,6 +5145,12 @@
         "stored_path": {
           "name": "stored_path",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -7605,8 +7617,7 @@
         "no_image",
         "no_tags",
         "nested_model",
-        "unparseable",
-        "duplicate_model"
+        "unparseable"
       ]
     },
     "public.problem_severity": {

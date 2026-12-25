@@ -1,5 +1,6 @@
 import {
   createModelSourceImport,
+  type UploadMetadata,
   getMakerWorldImportStatus,
   markMakerWorldImportQueueFailed,
 } from '@pb/core'
@@ -21,7 +22,7 @@ type ImportTarget = { type: string; id: string; label: string }
  */
 export async function submitModelSourceImport(
   user: { id: string; name?: string | null },
-  input: { libraryId: string; url: string },
+  input: { libraryId: string; url: string; metadata?: UploadMetadata },
   record: (target: ImportTarget) => Promise<void> = (target) =>
     audit(user, 'model.imported', target),
 ): Promise<{ id: string }> {
@@ -30,6 +31,7 @@ export async function submitModelSourceImport(
     userId: user.id,
     libraryId: input.libraryId,
     url: input.url,
+    metadata: input.metadata,
   })
   try {
     const queue = await getStartedQueue()

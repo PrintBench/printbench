@@ -2,6 +2,8 @@ import { eq } from 'drizzle-orm'
 import { getDb, schema } from '@pb/db'
 import {
   SYSTEM_ACTOR,
+  pendingUploadIds,
+  finishUploadMetadata,
   createStorageAdapter,
   resolveLibraryLocation,
   recordAudit,
@@ -58,6 +60,7 @@ export async function handleLibraryScan(
 
   const target = { type: 'library', id: library.id, label: library.name }
 
+  const uploads = await pendingUploadIds(db, library.id)
   const outcome = await scanLibrary(
     {
       db,
@@ -105,6 +108,7 @@ export async function handleLibraryScan(
     throw error
   })
 
+  await finishUploadMetadata(db, uploads, outcome)
   const seconds = ((Date.now() - started) / 1000).toFixed(1)
 
   if (outcome.status === 'aborted') {

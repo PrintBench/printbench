@@ -104,6 +104,7 @@ export const apiUploads = pgTable(
       .default('pending'),
     /** The file, or for a ZIP the folder it was unpacked into, once stored. */
     storedPath: text('stored_path'),
+    uploadMetadata: jsonb('upload_metadata'),
     error: text('error'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

@@ -79,6 +79,7 @@ import {
   retryWebhookDelivery,
   updateWebhook,
 } from './webhooks'
+import { listMaintenance, recordMaintenance, undoMaintenance } from './maintenance'
 import { getPrinter, getPrinterStatus, listPrinters, sendToPrinter } from './printers'
 import {
   createPrint,
@@ -105,6 +106,7 @@ export * from './common'
 export * from './filaments'
 export * from './identity'
 export * from './libraries'
+export * from './maintenance'
 export * from './models'
 export * from './printers'
 export * from './prints'
@@ -189,6 +191,9 @@ export const CONTRACTS: readonly RouteContract[] = [
   getPrinter,
   getPrinterStatus,
   sendToPrinter,
+  listMaintenance,
+  recordMaintenance,
+  undoMaintenance,
   listUsers,
   getUser,
   getSettings,
