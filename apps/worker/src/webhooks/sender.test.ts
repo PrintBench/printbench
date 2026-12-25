@@ -6,6 +6,7 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   createWebhook,
+  deliveryBodyFor,
   emitEvent,
   logPrint,
   resetSetting,
@@ -162,6 +163,43 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
       .from(schema.webhooks)
       .where(eq(schema.webhooks.id, webhook.id))
     expect(healthy!.failingSince).toBeNull()
+  })
+
+  it('writes to a Discord webhook as a message Discord accepts, naming the model', async () => {
+    const event = {
+      id: randomUUID(),
+      type: 'print.logged',
+      occurredAt: new Date('2026-12-25T10:48:49Z'),
+      data: { id: randomUUID(), modelPublicId: 'hk' + model.slice(0, 8), status: 'in_progress' },
+    }
+    const bodyFor = async (url: string) =>
+      JSON.parse(await deliveryBodyFor(getDb(), { url, event })) as Record<string, unknown>
+
+    // Discord answers 400 to a message with neither content nor embeds.
+    for (const url of [
+      'https://discord.com/api/webhooks/123/token',
+      'https://canary.discord.com/api/v10/webhooks/123/token?thread_id=456',
+      'https://discordapp.com/api/webhooks/123/token',
+    ]) {
+      expect(await bodyFor(url)).toMatchObject({
+        embeds: [
+          {
+            title: 'A print was logged.',
+            description: '**Hook model**',
+            fields: [{ name: 'Status', value: 'in\\_progress' }],
+            timestamp: '2026-12-25T10:48:49.000Z',
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      })
+    }
+    // Anything else keeps the documented event, lookalike hosts included.
+    for (const url of [
+      'https://example.test/api/webhooks/123/token',
+      'https://discord.com.example.test/api/webhooks/123/token',
+    ]) {
+      expect(await bodyFor(url)).toMatchObject({ type: 'print.logged', data: event.data })
+    }
   })
 
   it('records nothing for an event no webhook listens for', async () => {
