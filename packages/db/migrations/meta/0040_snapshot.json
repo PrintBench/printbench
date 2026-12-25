@@ -1,5 +1,5 @@
 {
-  "id": "6379b59e-5cb1-4ff4-8179-82be6c2f588f",
+  "id": "28d28fb2-2f4c-4cb3-8937-a9576aa0530b",
   "prevId": "095e002e-e1c1-4ba8-8390-26546f8622db",
   "version": "7",
   "dialect": "postgresql",
@@ -2126,13 +2126,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "preview_pinned": {
-          "name": "preview_pinned",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
         "is_file_model": {
           "name": "is_file_model",
           "type": "boolean",
@@ -3935,6 +3928,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "state": {
           "name": "state",
           "type": "text",
@@ -5146,6 +5145,12 @@
         "stored_path": {
           "name": "stored_path",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

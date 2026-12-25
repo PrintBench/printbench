@@ -1,5 +1,6 @@
 'use client'
 
+import type { UploadMetadata } from '@pb/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import * as tus from 'tus-js-client'
@@ -25,14 +26,14 @@ import { createModelUploadTicket, createUploadTicket } from './actions'
 type Status = 'queued' | 'uploading' | 'done' | 'failed'
 
 interface Item {
-  id: string
+  id: number
   file: File
   /** Path within the drop, so folder structure survives. */
   relativePath: string
   progress: number
   status: Status
   error?: string
-  upload?: tus.Upload
+  cancellation: AbortController
 }
 
 /** Formats the same way the rest of the app does. */
@@ -45,12 +46,14 @@ function formatSize(bytes: number): string {
 export function UploadDropzone({
   libraryId,
   modelPublicId,
+  metadata,
   onBusyChange,
   onUploaded,
 }: {
   libraryId: string
   /** Set to add the files to this model instead of creating new ones. */
   modelPublicId?: string
+  metadata?: UploadMetadata
   onBusyChange?: (busy: boolean) => void
   onUploaded?: () => void
 }) {
@@ -59,6 +62,7 @@ export function UploadDropzone({
   const [items, setItems] = useState<Item[]>([])
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const nextId = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const folderRef = useRef<HTMLInputElement>(null)
 
@@ -68,19 +72,18 @@ export function UploadDropzone({
   }, [busy, onBusyChange])
 
   const add = useCallback((files: { file: File; relativePath: string }[]) => {
-    setItems((current) => [
-      ...current,
-      ...files.map(({ file, relativePath }) => ({
-        id: `${relativePath}:${file.size}:${file.lastModified}`,
-        file,
-        relativePath,
-        progress: 0,
-        status: 'queued' as Status,
-      })),
-    ])
+    const added = files.map(({ file, relativePath }): Item => ({
+      id: nextId.current++,
+      cancellation: new AbortController(),
+      file,
+      relativePath,
+      progress: 0,
+      status: 'queued',
+    }))
+    setItems((current) => [...current, ...added])
   }, [])
 
-  const update = useCallback((id: string, patch: Partial<Item>) => {
+  const update = useCallback((id: number, patch: Partial<Item>) => {
     setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)))
   }, [])
 
@@ -93,17 +96,35 @@ export function UploadDropzone({
 
     setStarting(true)
     try {
-      const ticket = modelPublicId
+      const sharedTicket = modelPublicId
         ? await createModelUploadTicket(modelPublicId)
-        : await createUploadTicket(libraryId)
-      if (!ticket.ok) {
-        setError(ticket.error)
+        : metadata
+          ? null
+          : await createUploadTicket(libraryId)
+      if (sharedTicket && !sharedTicket.ok) {
+        setError(sharedTicket.error)
         return
       }
 
       for (const item of items) {
         if (item.status === 'done' || item.status === 'uploading') continue
 
+        // This loop holds a snapshot of the queue. Removal can happen while
+        // waiting for an earlier ticket or while this row's ticket is in flight.
+        const { signal } = item.cancellation
+        if (signal.aborted) continue
+        const ticket =
+          sharedTicket ??
+          (await createUploadTicket(libraryId, {
+            path: item.relativePath,
+            size: item.file.size,
+            metadata: metadata!,
+          }))
+        if (signal.aborted) continue
+        if (!ticket.ok) {
+          update(item.id, { status: 'failed', error: ticket.error })
+          continue
+        }
         const upload = new tus.Upload(item.file, {
           endpoint: ticket.endpoint,
           // Five megabytes: small enough that a dropped connection loses little,
@@ -131,8 +152,10 @@ export function UploadDropzone({
               file.size,
               file.lastModified,
               item.relativePath,
+              ...(metadata ? [JSON.stringify(metadata)] : []),
             ].join('|'),
           onError: (uploadError) => {
+            signal.removeEventListener('abort', abort)
             // A refusal is worded for the person; tus wraps it in request details.
             const refusal =
               uploadError instanceof tus.DetailedError &&
@@ -145,6 +168,7 @@ export function UploadDropzone({
             update(item.id, { status: 'uploading', progress: total > 0 ? sent / total : 0 })
           },
           onSuccess: () => {
+            signal.removeEventListener('abort', abort)
             update(item.id, { status: 'done', progress: 1 })
             // The worker queues a scan on completion, so the model appears on its
             // own; refresh so the library counts catch up.
@@ -153,7 +177,9 @@ export function UploadDropzone({
           },
         })
 
-        update(item.id, { status: 'uploading', upload })
+        const abort = () => void upload.abort()
+        signal.addEventListener('abort', abort, { once: true })
+        update(item.id, { status: 'uploading' })
         upload.start()
       }
     } catch {
@@ -164,7 +190,7 @@ export function UploadDropzone({
   }
 
   function cancel(item: Item) {
-    void item.upload?.abort()
+    item.cancellation.abort()
     setItems((current) => current.filter((entry) => entry.id !== item.id))
   }
 

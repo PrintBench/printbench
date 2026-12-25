@@ -14,6 +14,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { uploadMetadataSchema, type UploadMetadata } from './upload-metadata'
 import { emitEvent } from '../webhooks/emit'
 import { isIndexable } from '../library/media-types'
 import { isIgnoredName, isSafeRelativePath, normalizePath } from '../library/paths'
@@ -243,7 +244,14 @@ export type ApiUploadResult =
  */
 export async function createApiUpload(
   db: Database,
-  input: { userId: string; tokenId: string | null; libraryId: string; path: string; size: number },
+  input: {
+    userId: string
+    tokenId: string | null
+    libraryId: string
+    path: string
+    size: number
+    metadata?: UploadMetadata
+  },
   secret: string,
   now = Date.now(),
 ): Promise<ApiUploadResult> {
@@ -261,6 +269,7 @@ export async function createApiUpload(
       libraryId: input.libraryId,
       relativePath,
       size: input.size,
+      uploadMetadata: input.metadata && uploadMetadataSchema.parse(input.metadata),
       expiresAt: new Date(expiresAt),
     })
     .returning()

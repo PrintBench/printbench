@@ -39,7 +39,9 @@ export const models = pgTable(
 
     notes: text('notes'),
     /** Existing records and explicit edits stay authoritative over file metadata. */
-    embeddedMetadataState: text('embedded_metadata_state', { enum: ['pending', 'done'] })
+    embeddedMetadataState: text('embedded_metadata_state', {
+      enum: ['pending', 'pending_upload_tags', 'done'],
+    })
       .notNull()
       .default('done'),
     /** Licence name or identifier. Null means unknown, not unlicensed. */

@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation'
 import { getSessionUser } from '@pb/auth'
-import { can, getModelDetail } from '@pb/core'
+import { can, getModelDetail, uploadOptions } from '@pb/core'
 import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { NotPermitted } from '@/components/shell/not-permitted'
@@ -55,7 +55,7 @@ export default async function UploadPage({
     )
   }
 
-  const targets = await listUploadTargets()
+  const [targets, options] = await Promise.all([listUploadTargets(), uploadOptions(getDb())])
 
   return (
     <>
@@ -63,7 +63,7 @@ export default async function UploadPage({
         title="Upload"
         description="Upload files or import a MakerWorld, Printables, or Thingiverse model into a writable library."
       />
-      <UploadWorkspace targets={targets} />
+      <UploadWorkspace targets={targets} options={options} />
     </>
   )
 }

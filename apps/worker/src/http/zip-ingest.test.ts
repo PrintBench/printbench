@@ -1,11 +1,20 @@
 // @covers UPLOAD-002
-// @bug e025e9d
+// @bug e025e9d db999b1
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { zipSync } from 'fflate'
-import { LocalAdapter } from '@pb/core'
+import { randomUUID } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
+import { createDb, schema } from '@pb/db'
+import {
+  LocalAdapter,
+  finishUploadMetadata,
+  pendingUploadIds,
+  scanLibrary,
+  type LibraryLocation,
+} from '@pb/core'
 import { extractZipIntoLibrary, ZipIngestError } from './zip-ingest'
 
 /**
@@ -56,6 +65,110 @@ describe('extractZipIntoLibrary', () => {
     await writeFile(zipPath, zipped)
     return zipPath
   }
+
+  describe('ZIP metadata after indexing', { tags: ['integration'] }, () => {
+    let db: ReturnType<typeof createDb>['db']
+    let pool: ReturnType<typeof createDb>['pool']
+    let location: LibraryLocation
+    let name: string
+
+    beforeEach(async () => {
+      ;({ db, pool } = createDb())
+      const id = randomUUID()
+      name = 'zip-' + id
+      location = { id, kind: 'managed', backend: 'local', allowWrites: true, path: library }
+      await db
+        .insert(schema.user)
+        .values({ id, name, email: name + '@example.test', emailVerified: true, role: 'member' })
+      await db
+        .insert(schema.libraries)
+        .values({ id, name, kind: 'managed', path: library, writeSidecar: false })
+    })
+
+    afterEach(async () => {
+      await db.delete(schema.libraries).where(eq(schema.libraries.id, location.id))
+      await db.delete(schema.user).where(eq(schema.user.id, location.id))
+      await db.delete(schema.collections).where(eq(schema.collections.name, name))
+      await db.delete(schema.tags).where(eq(schema.tags.name, name))
+      await db.delete(schema.creators).where(eq(schema.creators.name, name))
+      await pool.end()
+    })
+
+    async function extract(entries: Record<string, string>) {
+      const zip = await makeZip(entries)
+      const result = await extractZipIntoLibrary(zip, new LocalAdapter(location), 'ArtworkPack')
+      await db.insert(schema.apiUploads).values({
+        userId: location.id,
+        libraryId: location.id,
+        relativePath: 'ArtworkPack.zip',
+        storedPath: result.destination,
+        state: 'processing',
+        size: (await readFile(zip)).length,
+        expiresAt: new Date(Date.now() + 3600000),
+        uploadMetadata: { creator: name, tags: [name], collections: [{ name }] },
+      })
+    }
+
+    async function scan() {
+      const uploads = await pendingUploadIds(db, location.id)
+      const outcome = await scanLibrary(
+        { db, storage: new LocalAdapter(location), library: location },
+        { mode: 'fast' },
+      )
+      await finishUploadMetadata(db, uploads, outcome)
+      return outcome.status
+    }
+
+    async function modelDetails() {
+      const result = await db.execute(sql`
+        SELECT m.creator_id, mt.tag_id, cm.collection_id FROM models m
+        LEFT JOIN model_tags mt ON mt.model_id=m.id
+        LEFT JOIN collection_models cm ON cm.model_id=m.id
+        WHERE m.library_id=${location.id}`)
+      return result.rows
+    }
+
+    it('does not give a later STL the metadata of an image-only ZIP', async () => {
+      await extract({ 'cover.jpg': 'image' })
+      expect(await scan()).toBe('succeeded')
+      expect(await modelDetails()).toEqual([])
+      await writeFile(path.join(library, 'ArtworkPack', 'unrelated.stl'), 'mesh')
+      expect(await scan()).toBe('succeeded')
+      expect(await modelDetails()).toEqual([
+        { creator_id: null, tag_id: null, collection_id: null },
+      ])
+      expect(await pendingUploadIds(db, location.id)).toEqual([])
+    })
+
+    it('retains metadata through a temporary storage outage', async () => {
+      await extract({ 'part.stl': 'mesh' })
+      const mounted = location
+      location = { ...mounted, path: path.join(base, 'unavailable') }
+      expect(await scan()).toBe('aborted')
+      location = mounted
+      expect(await scan()).toBe('succeeded')
+      expect(await modelDetails()).toEqual([
+        {
+          creator_id: expect.any(String),
+          tag_id: expect.any(String),
+          collection_id: expect.any(String),
+        },
+      ])
+    })
+
+    it('expires metadata if storage stays unavailable for more than a day', async () => {
+      await extract({ 'cover.jpg': 'image' })
+      await db
+        .update(schema.apiUploads)
+        .set({ updatedAt: sql`now() - interval '25 hours'` })
+        .where(eq(schema.apiUploads.libraryId, location.id))
+      await writeFile(path.join(library, 'ArtworkPack', 'unrelated.stl'), 'mesh')
+      expect(await scan()).toBe('succeeded')
+      expect(await modelDetails()).toEqual([
+        { creator_id: null, tag_id: null, collection_id: null },
+      ])
+    })
+  })
 
   it('extracts files into the destination folder', async () => {
     const zip = await makeZip({ 'body.stl': 'stl-data', 'images/photo.jpg': 'jpg-data' })

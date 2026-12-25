@@ -244,7 +244,7 @@ export function shots(models: Record<string, string>): Shot[] {
       },
     },
 
-    { file: 'guide/upload.png', url: '/upload', height: 1000 },
+    { file: 'guide/upload.png', url: '/upload', height: 1250 },
     { file: 'guide/account.png', url: '/settings' },
     {
       file: 'guide/api-token-new.png',
@@ -295,6 +295,24 @@ export function shots(models: Record<string, string>): Shot[] {
             element.scrollIntoView({ block: 'start' })
             window.scrollBy(0, -32)
           })
+      },
+    },
+    {
+      file: 'guide/maintenance.png',
+      url: '/maintenance',
+      height: 1000,
+      act: async (page) => {
+        await page.getByRole('button', { name: /^Clean and oil the X-axis linear rail/ }).click()
+        // The dates count from the real one, so they would differ in every capture.
+        await page.evaluate(() => {
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            node.textContent = node
+              .textContent!.replace(/^(Due since) .+( · Every week)$/, '$1 5 Nov$2')
+              .replace(/^(Due since) .+( · Every month)$/, '$1 29 Nov$2')
+              .replace(/^\d{1,2} \w{3,4} \d{4}$/, '29 Oct 2026')
+          }
+        })
       },
     },
     { file: 'admin/people.png', url: '/admin/people' },

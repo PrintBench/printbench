@@ -1,4 +1,4 @@
-import { index, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
+import { index, jsonb, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core'
 import { user } from './auth'
 import { libraries } from './libraries'
 import { models } from './models'
@@ -25,6 +25,7 @@ export const modelImports = pgTable(
       .notNull()
       .references(() => libraries.id, { onDelete: 'cascade' }),
     sourceUrl: text('source_url').notNull(),
+    uploadMetadata: jsonb('upload_metadata'),
     state: text('state', { enum: ['queued', 'importing', 'complete', 'failed'] })
       .notNull()
       .default('queued'),
