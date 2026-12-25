@@ -1,4 +1,5 @@
 // @covers IMPORT-001 IMPORT-002
+// @bug db999b1
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -249,6 +250,48 @@ describe('model source import service', { tags: ['integration'] }, () => {
         .from(schema.providerCredentials)
         .where(eq(schema.providerCredentials.userId, viewerId)),
     ).toHaveLength(0)
+  })
+
+  it('keeps source tags alongside upload tags and uses the selected creator and collection', async () => {
+    const name = 'custom-' + libraryId
+    try {
+      const { id } = await createModelSourceImport(db, {
+        userId: memberId,
+        libraryId,
+        url: printablesUrl,
+        metadata: { creator: name, tags: [name], collections: [{ name }] },
+      })
+      const deps = dependencies(sourceFixture('printables'))
+      deps.download.mockResolvedValue(Readable.from([stlBytes]))
+      await processMakerWorldImport(db, id, deps)
+      const imported = await job(id)
+      expect(imported.state).toBe('complete')
+      const rows = await db
+        .select({
+          creator: schema.creators.name,
+          collection: schema.collections.name,
+          tag: schema.tags.name,
+        })
+        .from(schema.models)
+        .innerJoin(schema.creators, eq(schema.creators.id, schema.models.creatorId))
+        .innerJoin(schema.collectionModels, eq(schema.collectionModels.modelId, schema.models.id))
+        .innerJoin(
+          schema.collections,
+          eq(schema.collections.id, schema.collectionModels.collectionId),
+        )
+        .innerJoin(schema.modelTags, eq(schema.modelTags.modelId, schema.models.id))
+        .innerJoin(schema.tags, eq(schema.tags.id, schema.modelTags.tagId))
+        .where(eq(schema.models.id, imported.modelId!))
+      expect(rows).toEqual(
+        expect.arrayContaining(
+          [...fixture.tags, name].map((tag) => ({ creator: name, collection: name, tag })),
+        ),
+      )
+    } finally {
+      await db.delete(schema.collections).where(eq(schema.collections.name, name))
+      await db.delete(schema.tags).where(eq(schema.tags.name, name))
+      await db.delete(schema.creators).where(eq(schema.creators.name, name))
+    }
   })
 
   it('imports a public Printables STL without credentials and stores its metadata, tags and source', async () => {
@@ -836,6 +879,85 @@ describe('model source import service', { tags: ['integration'] }, () => {
     expect(sidecar).toMatchObject({ name: 'My revised bracket name', notes: fixture.description })
     expect(JSON.stringify(sidecar)).toContain(sourceUrl)
     expect(await readFile(path.join(root, model!.path, 'profile-456.3mf'))).toEqual(modelBytes)
+  })
+
+  it('adds retry selections after the source committed without replacing later edits', async () => {
+    const { id } = await queued()
+    const deps = dependencies()
+    deps.onDerivedWork.mockRejectedValueOnce(new Error('queue unavailable'))
+    await processMakerWorldImport(db, id, deps)
+    const failed = await job(id)
+    expect(failed.state).toBe('failed')
+    const modelId = failed.modelId!
+    const name = 'retry-' + libraryId
+    try {
+      await updateModel(db, modelId, { name: 'Edited bracket', creator: name })
+      const retry = await createModelSourceImport(db, {
+        userId: memberId,
+        libraryId,
+        url: sourceUrl,
+        metadata: { tags: [name], collections: [{ name }] },
+      })
+      await processMakerWorldImport(db, retry.id, deps)
+      expect(await job(retry.id)).toMatchObject({ state: 'complete', modelId })
+      const rows = await db
+        .select({
+          name: schema.models.name,
+          creator: schema.creators.name,
+          collection: schema.collections.name,
+          tag: schema.tags.name,
+        })
+        .from(schema.models)
+        .innerJoin(schema.creators, eq(schema.creators.id, schema.models.creatorId))
+        .innerJoin(schema.collectionModels, eq(schema.collectionModels.modelId, schema.models.id))
+        .innerJoin(
+          schema.collections,
+          eq(schema.collections.id, schema.collectionModels.collectionId),
+        )
+        .innerJoin(schema.modelTags, eq(schema.modelTags.modelId, schema.models.id))
+        .innerJoin(schema.tags, eq(schema.tags.id, schema.modelTags.tagId))
+        .where(eq(schema.models.id, modelId))
+      expect(rows).toEqual(
+        expect.arrayContaining(
+          [...fixture.tags, name].map((tag) => ({
+            name: 'Edited bracket',
+            creator: name,
+            collection: name,
+            tag,
+          })),
+        ),
+      )
+    } finally {
+      await db.delete(schema.collections).where(eq(schema.collections.name, name))
+      await db.delete(schema.tags).where(eq(schema.tags.name, name))
+      await db.delete(schema.creators).where(eq(schema.creators.name, name))
+    }
+  })
+
+  it('rejects a conflicting creator when retrying a committed import', async () => {
+    const { id } = await queued()
+    const deps = dependencies()
+    deps.onDerivedWork.mockRejectedValueOnce(new Error('queue unavailable'))
+    await processMakerWorldImport(db, id, deps)
+    const failed = await job(id)
+    expect(failed.state).toBe('failed')
+    await updateModel(db, failed.modelId!, { creator: null })
+    await createModelSourceImport(db, {
+      userId: memberId,
+      libraryId,
+      url: sourceUrl,
+      metadata: { creator: fixture.creator!.name, tags: [], collections: [] },
+    })
+    await processMakerWorldImport(db, id, deps)
+    expect(await job(id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Clear the Creator field'),
+    })
+    const [model] = await db
+      .select()
+      .from(schema.models)
+      .where(eq(schema.models.id, failed.modelId!))
+    expect(model?.creatorId).toBeNull()
   })
 
   it('rolls back metadata when provenance insertion fails and preserves a later user edit on retry', async () => {

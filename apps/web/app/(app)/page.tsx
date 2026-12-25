@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/button'
 import { ModelCard, formatDimensions } from '@/components/model/model-card'
 import { demoPrinterStatus } from '@/lib/demo-printer-status'
 import { BambuPrinterStatus, DemoPrinterStatus } from './bambu-printer-status'
+import { countMaintenanceDue } from '@/lib/maintenance'
 import { readCameraDashboard } from '@pb/core/camera-pictures'
 
 export const dynamic = 'force-dynamic'
@@ -128,24 +129,34 @@ export default async function DashboardPage() {
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [stats, prints, models, latestPrints, queued, printers, cameras, emptySpools] =
-    await Promise.all([
-      counts(),
-      printStats(getDb()),
-      recentModels(),
-      recentPrints(),
-      /*
-       * Open requests, most urgent first. This is the one section that is a to-do
-       * list rather than a record, so it sits above the rest — it is the reason
-       * someone opens the dashboard before starting a print.
-       */
-      canQueue
-        ? listRequests(getDb(), { status: [...OPEN_REQUEST_STATUSES], limit: 5 })
-        : Promise.resolve([]),
-      !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
-      !demo && can(policyUser, 'printhost:view-status') ? readCameraDashboard(getDb()) : {},
-      can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
-    ])
+  const [
+    stats,
+    prints,
+    models,
+    latestPrints,
+    queued,
+    printers,
+    cameras,
+    emptySpools,
+    maintenanceDue,
+  ] = await Promise.all([
+    counts(),
+    printStats(getDb()),
+    recentModels(),
+    recentPrints(),
+    /*
+     * Open requests, most urgent first. This is the one section that is a to-do
+     * list rather than a record, so it sits above the rest — it is the reason
+     * someone opens the dashboard before starting a print.
+     */
+    canQueue
+      ? listRequests(getDb(), { status: [...OPEN_REQUEST_STATUSES], limit: 5 })
+      : Promise.resolve([]),
+    !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
+    !demo && can(policyUser, 'printhost:view-status') ? readCameraDashboard(getDb()) : {},
+    can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
+    can(policyUser, 'maintenance:log') ? countMaintenanceDue() : 0,
+  ])
 
   return (
     <>
@@ -158,6 +169,22 @@ export default async function DashboardPage() {
         <DemoPrinterStatus initial={demoPrinterStatus()} />
       ) : (
         printers.length > 0 && <BambuPrinterStatus initial={printers} initialCameras={cameras} />
+      )}
+
+      {maintenanceDue > 0 && (
+        <Card className="mb-6">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Wrench aria-hidden="true" className="size-4 shrink-0 text-[var(--color-warning)]" />
+              {maintenanceDue === 1
+                ? '1 printer maintenance task is due'
+                : `${NUMBER.format(maintenanceDue)} printer maintenance tasks are due`}
+            </div>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/maintenance">See what is due</Link>
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
       {emptySpools > 0 && (

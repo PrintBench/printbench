@@ -50,8 +50,8 @@ export async function ignoreWholeKind(kind: ProblemKind): Promise<Result> {
 /**
  * Re-examines everything on demand.
  *
- * Runs inline rather than on the queue: it is nine statements over indexed
- * columns, and someone who presses "Check again" wants the page to come back
+ * Runs inline rather than on the queue: it is a few set-based statements
+ * per kind, and someone who presses "Check again" wants the page to come back
  * with the answer, not a job id.
  */
 export async function recheck(): Promise<Result> {

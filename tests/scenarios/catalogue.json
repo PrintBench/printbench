@@ -361,6 +361,22 @@
       "source": "guide/uploading.md"
     },
     {
+      "id": "UPLOAD-005",
+      "title": "I add another file to a model I already have and it stays one model",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/uploading.md"
+    },
+    {
+      "id": "MERGE-001",
+      "title": "I merge two models into one and keep the tags, notes and prints of both",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/models.md"
+    },
+    {
       "id": "IMPORT-001",
       "title": "I paste a MakerWorld, Printables or Thingiverse link and the model is imported with attribution",
       "persona": "member",
@@ -449,6 +465,14 @@
       "source": "guide/slicers-and-printers.md"
     },
     {
+      "id": "SLICER-002",
+      "title": "I choose the slicers I use and Open in slicer offers only those",
+      "persona": "viewer",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/slicers-and-printers.md"
+    },
+    {
       "id": "PRINTER-001",
       "title": "I add a printer and send it a sliced file",
       "persona": "member",
@@ -479,6 +503,14 @@
       "tier": "nightly",
       "deployments": ["compose"],
       "source": "admin/printers.md"
+    },
+    {
+      "id": "PRINTER-005",
+      "title": "I see which maintenance each printer is due and how to do it, and recording it as done starts the count again",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/maintenance.md"
     },
     {
       "id": "QUEUE-001",
