@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PrintBench API",
-    "version": "0.16.0",
+    "version": "0.17.0",
     "description": "Authenticate with `Authorization: Bearer <token>`, using a token made in Settings. A token acts as the user who made it, limited to its scopes. Clients must ignore response fields and enum values they do not recognise: version 1 only ever adds them."
   },
   "servers": [{ "url": "/api/v1" }],
@@ -20,6 +20,7 @@
     { "name": "Prints" },
     { "name": "Filaments" },
     { "name": "Printers" },
+    { "name": "Maintenance" },
     { "name": "Users" },
     { "name": "Settings" },
     { "name": "Health" },
@@ -658,7 +659,8 @@
                   "writeSidecar": { "default": false, "type": "boolean" }
                 },
                 "required": ["name", "kind"]
-              }
+              },
+              "example": { "name": "Uploads", "kind": "managed" }
             }
           }
         },
@@ -829,7 +831,8 @@
                   "scanEnabled": { "type": "boolean" },
                   "watchEnabled": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "scanCron": "0 3 * * *", "scanEnabled": true }
             }
           }
         },
@@ -951,7 +954,8 @@
                     "required": ["mode", "confirmName", "destinationLibraryId"]
                   }
                 ]
-              }
+              },
+              "example": { "mode": "forget", "confirmName": "The name of the library" }
             }
           }
         },
@@ -1179,7 +1183,8 @@
                   "force": { "default": false, "type": "boolean" },
                   "restoreSidecars": { "default": false, "type": "boolean" }
                 }
-              }
+              },
+              "example": { "mode": "fast" }
             }
           }
         },
@@ -1746,7 +1751,8 @@
                     ]
                   }
                 }
-              }
+              },
+              "example": { "creator": "Jo Maker", "tags": ["dragon", "articulated"] }
             }
           }
         },
@@ -2063,7 +2069,8 @@
                   "destinationPath": { "type": "string", "minLength": 1, "maxLength": 1000 }
                 },
                 "required": ["destinationLibraryId"]
-              }
+              },
+              "example": { "destinationLibraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f" }
             }
           }
         },
@@ -2309,6 +2316,11 @@
                   "size": { "type": "integer", "exclusiveMinimum": 0, "maximum": 8589934592 }
                 },
                 "required": ["libraryId", "path", "size"]
+              },
+              "example": {
+                "libraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f",
+                "path": "dragons/red-dragon.stl",
+                "size": 5242880
               }
             }
           }
@@ -2515,6 +2527,10 @@
                   "url": { "type": "string", "maxLength": 2000, "format": "uri" }
                 },
                 "required": ["libraryId", "url"]
+              },
+              "example": {
+                "libraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f",
+                "url": "https://www.printables.com/model/3161-3d-benchy"
               }
             }
           }
@@ -3503,6 +3519,13 @@
                   }
                 },
                 "required": ["title"]
+              },
+              "example": {
+                "title": "Cable clips",
+                "quantity": 4,
+                "priority": "normal",
+                "material": "PETG",
+                "notes": "Any colour"
               }
             }
           }
@@ -3961,7 +3984,8 @@
                     ]
                   }
                 }
-              }
+              },
+              "example": { "status": "printing" }
             }
           }
         },
@@ -4366,6 +4390,14 @@
                   "modelPublicId": { "type": "string", "minLength": 1, "maxLength": 64 }
                 },
                 "required": ["modelPublicId"]
+              },
+              "example": {
+                "modelPublicId": "the-model-public-id",
+                "status": "success",
+                "durationMinutes": 95,
+                "filamentUsed": 14.2,
+                "rating": 5,
+                "settings": { "material": "PLA", "layerHeightMm": 0.2, "infillPercent": 15 }
               }
             }
           }
@@ -4769,7 +4801,8 @@
                     }
                   }
                 }
-              }
+              },
+              "example": { "status": "success", "rating": 4 }
             }
           }
         },
@@ -5030,6 +5063,16 @@
                   }
                 },
                 "required": ["name", "material"]
+              },
+              "example": {
+                "name": "Galaxy Black PLA",
+                "material": "PLA",
+                "brand": "Prusament",
+                "colorName": "Galaxy Black",
+                "colorHex": "#1a1a1a",
+                "diameterMm": 1.75,
+                "nozzleTempC": 215,
+                "bedTempC": 60
               }
             }
           }
@@ -5223,7 +5266,8 @@
                   },
                   "archived": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "nozzleTempC": 220, "bedTempC": 65 }
             }
           }
         },
@@ -5489,6 +5533,13 @@
                   },
                   "remaining": { "type": "number", "minimum": 0, "maximum": 100000 }
                 }
+              },
+              "example": {
+                "label": "Shelf A, 1",
+                "nominalWeight": 1000,
+                "emptyWeight": 200,
+                "purchaseCost": 24.99,
+                "lowStockThreshold": 150
               }
             }
           }
@@ -5865,7 +5916,8 @@
                   },
                   "archived": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "location": "Dry box 2" }
             }
           }
         },
@@ -6035,7 +6087,8 @@
                     "maxLength": 500
                   }
                 }
-              }
+              },
+              "example": { "remaining": 640, "reason": "Weighed" }
             }
           }
         },
@@ -6360,7 +6413,8 @@
                   "startPrint": { "default": false, "type": "boolean" }
                 },
                 "required": ["fileId"]
-              }
+              },
+              "example": { "fileId": "5b0c8c1e-7f43-4d3a-9a51-2f6f0f4f7c11", "startPrint": false }
             }
           }
         },
@@ -6426,6 +6480,259 @@
             }
           },
           "415": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance": {
+      "get": {
+        "operationId": "listMaintenance",
+        "summary": "List the maintenance each printer is due",
+        "description": "Every printer, ordered by name, with its tasks. A printer whose make and model has no schedule is listed with `schedule` null and no tasks. Needs the role that may log maintenance.",
+        "tags": ["Maintenance"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "printer:read",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": { "default": 50, "type": "integer", "minimum": 1, "maximum": 100 }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "maxLength": 512 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/PrinterMaintenance" }
+                    },
+                    "nextCursor": { "type": ["string", "null"] }
+                  },
+                  "required": ["data", "nextCursor"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/records": {
+      "post": {
+        "operationId": "recordMaintenance",
+        "summary": "Record maintenance as done",
+        "description": "Takes several tasks at once, for a printer serviced in one sitting, and records all of them or none. Answers with the printer as it now stands.",
+        "tags": ["Maintenance"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "print:write",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Any unique string, up to 255 printable characters. Sending the same call again with the same key within 24 hours returns the first answer (marked `Idempotent-Replayed: true`) instead of doing the work twice. A failed call does not keep its key.",
+            "schema": { "type": "string", "maxLength": 255 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "printerId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "taskIds": {
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+                  },
+                  "doneAt": { "type": "string", "format": "date-time" }
+                },
+                "required": ["printerId", "taskIds"]
+              },
+              "example": {
+                "printerId": "00000000-0000-4000-8000-000000000001",
+                "taskIds": ["x-axis-rods-clean"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PrinterMaintenance" }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Where to read the resource or follow the work.",
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "409": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "413": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "415": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/maintenance/records/{id}": {
+      "delete": {
+        "operationId": "undoMaintenance",
+        "summary": "Remove a maintenance record made by mistake",
+        "description": "The record before it, if any, counts again. Members may remove their own and admins anyone's; somebody else's answers 404.",
+        "tags": ["Maintenance"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "print:write",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "204": { "description": "Success, no content" },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "409": {
             "description": "See the problem body for which failure this is.",
             "content": {
               "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
@@ -6662,7 +6969,8 @@
                   },
                   "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
                 }
-              }
+              },
+              "example": { "updateChecks": true }
             }
           }
         },
@@ -6857,7 +7165,8 @@
                 "no_image",
                 "no_tags",
                 "nested_model",
-                "unparseable"
+                "unparseable",
+                "duplicate_model"
               ]
             }
           },
@@ -6969,7 +7278,8 @@
                               "no_image",
                               "no_tags",
                               "nested_model",
-                              "unparseable"
+                              "unparseable",
+                              "duplicate_model"
                             ]
                           },
                           "severity": { "type": "string", "enum": ["info", "warning", "danger"] },
@@ -7070,14 +7380,16 @@
                           "no_image",
                           "no_tags",
                           "nested_model",
-                          "unparseable"
+                          "unparseable",
+                          "duplicate_model"
                         ]
                       }
                     },
                     "required": ["kind"]
                   }
                 ]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -7177,7 +7489,8 @@
                   }
                 },
                 "required": ["ids"]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -7278,7 +7591,8 @@
                   }
                 },
                 "required": ["ids"]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -7805,6 +8119,11 @@
                   }
                 },
                 "required": ["url", "events"]
+              },
+              "example": {
+                "url": "https://example.com/hooks/printbench",
+                "events": ["print.logged", "queue.created"],
+                "description": "Workshop dashboard"
               }
             }
           }
@@ -8008,7 +8327,8 @@
                   },
                   "active": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "events": ["*"] }
             }
           }
         },
@@ -9858,6 +10178,109 @@
           "lastSeenAt"
         ]
       },
+      "PrinterMaintenance": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "name": { "type": "string" },
+          "manufacturer": { "type": ["string", "null"] },
+          "model": { "type": ["string", "null"] },
+          "since": { "type": "string", "format": "date-time" },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "publisher": { "type": "string" },
+                  "sourceUrl": { "type": "string" },
+                  "notes": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["publisher", "sourceUrl", "notes"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "due": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+          "soon": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+          "usageUnknown": { "type": "boolean" },
+          "tasks": { "type": "array", "items": { "$ref": "#/components/schemas/MaintenanceTask" } }
+        },
+        "required": [
+          "id",
+          "name",
+          "manufacturer",
+          "model",
+          "since",
+          "schedule",
+          "due",
+          "soon",
+          "usageUnknown",
+          "tasks"
+        ]
+      },
+      "MaintenanceTask": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["due", "soon", "ok", "as-needed"] },
+          "progress": { "type": "number" },
+          "reason": { "type": ["string", "null"] },
+          "intervals": { "type": "array", "items": { "type": "string" } },
+          "triggers": { "type": "array", "items": { "type": "string" } },
+          "requires": { "type": "array", "items": { "type": "string" } },
+          "power": {
+            "anyOf": [{ "type": "string", "enum": ["off", "on", "both"] }, { "type": "null" }]
+          },
+          "tools": { "type": "array", "items": { "type": "string" } },
+          "supplies": { "type": "array", "items": { "type": "string" } },
+          "warnings": { "type": "array", "items": { "type": "string" } },
+          "instructions": { "type": "array", "items": { "type": "string" } },
+          "guideUrl": { "type": ["string", "null"] },
+          "lastDone": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "at": { "type": "string", "format": "date-time" },
+                  "userName": { "type": ["string", "null"] },
+                  "canUndo": { "type": "boolean" }
+                },
+                "required": ["id", "at", "userName", "canUndo"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "skipped": { "type": "boolean" }
+        },
+        "required": [
+          "id",
+          "name",
+          "status",
+          "progress",
+          "reason",
+          "intervals",
+          "triggers",
+          "requires",
+          "power",
+          "tools",
+          "supplies",
+          "warnings",
+          "instructions",
+          "guideUrl",
+          "lastDone",
+          "skipped"
+        ]
+      },
       "User": {
         "type": "object",
         "properties": {
@@ -9935,7 +10358,8 @@
               "no_image",
               "no_tags",
               "nested_model",
-              "unparseable"
+              "unparseable",
+              "duplicate_model"
             ]
           },
           "severity": { "type": "string", "enum": ["info", "warning", "danger"] },
@@ -10143,7 +10567,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A PrintBench API token. Scopes: `library:read` List libraries and their scan status. `library:write` Create, change and remove libraries. `library:scan` Start library scans. `model:read` Browse and download models, and read creators, collections, tags and search. `model:write` Edit models, tags, collections and creators. `model:delete` Remove models. `model:upload` Upload files and import models from links. `like:write` Like and unlike models. `queue:read` Read the print queue. `queue:write` Add to the print queue, and work through it if your role allows. `print:read` Read print history. `print:write` Log, edit and delete prints. `filament:read` Read filaments and spools. `filament:write` Add, change and archive filaments and spools. `printer:read` List printers. Never their addresses or credentials. `printer:send` Send files to printers. `health:read` Read library health problems. `health:write` Ignore and resolve library health problems. `user:read` List accounts. `settings:read` Read system settings. `settings:write` Change system settings. `diagnostics:read` Read the audit trail, logs and the debug report. `webhook:manage` Manage webhooks."
+        "description": "A PrintBench API token. Scopes: `library:read` List libraries and their scan status. `library:write` Create, change and remove libraries. `library:scan` Start library scans. `model:read` Browse and download models, and read creators, collections, tags and search. `model:write` Edit models, tags, collections and creators. `model:delete` Remove models. `model:upload` Upload files and import models from links. `like:write` Like and unlike models. `queue:read` Read the print queue. `queue:write` Add to the print queue, and work through it if your role allows. `print:read` Read print history. `print:write` Log, edit and delete prints, and record printer maintenance. `filament:read` Read filaments and spools. `filament:write` Add, change and archive filaments and spools. `printer:read` List printers and, from member up, the maintenance they are due. Never their addresses or credentials. `printer:send` Send files to printers. `health:read` Read library health problems. `health:write` Ignore and resolve library health problems. `user:read` List accounts. `settings:read` Read system settings. `settings:write` Change system settings. `diagnostics:read` Read the audit trail, logs and the debug report. `webhook:manage` Manage webhooks."
       }
     }
   }
