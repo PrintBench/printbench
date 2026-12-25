@@ -53,6 +53,7 @@ export const problemKind = pgEnum('problem_kind', [
   'no_tags',
   'nested_model',
   'unparseable',
+  'duplicate_model',
 ])
 
 export const problemSeverity = pgEnum('problem_severity', ['info', 'warning', 'danger'])

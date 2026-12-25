@@ -446,6 +446,14 @@ export async function seedPrinter(db: Database) {
     .returning()
   // As choosing it on the Printers screen would.
   await db.transaction((tx) => ensureBambuPrinter(tx, printer!))
+  /*
+   * Listed long enough for some of its maintenance to have come due. Counted
+   * from today, not NOW: the server works out what is due by its own clock.
+   */
+  await db
+    .update(schema.printHosts)
+    .set({ maintenanceSince: new Date(Date.now() - 33 * 86_400_000) })
+    .where(eq(schema.printHosts.bambuSerial, printer!.serial))
   await db.insert(schema.bambuCloudStatus).values({
     printerId: printer!.id,
     connectionGeneration: connection!.generation,
@@ -638,4 +646,13 @@ export async function seedCameras(db: Database) {
     endedAt: new Date(clipsStart.getTime() + 38 * 60_000),
     pictures: await pictures(await thumbnailOf('Cable Clips'), clipsStart, [5, 50, 100]),
   })
+}
+
+/**
+ * Turns on writes for the sample library, which is read-only like most real
+ * ones. The controls that change a model's files are hidden until it is, and
+ * the other screens show what most people see.
+ */
+export async function allowChanges(db: Database) {
+  await db.update(schema.libraries).set({ allowWrites: true })
 }

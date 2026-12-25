@@ -1,6 +1,6 @@
 import { browser } from './browser'
 import { errorMessage, fetchLibraries, hostPermission, installationOrigin } from './client'
-import { CONNECTION, LAST_LIBRARY, LATEST_IMPORT, readConnection } from './storage'
+import { CONNECTION, forgetConnectionData, readConnection } from './storage'
 
 const help = document.querySelector<HTMLParagraphElement>('#connection-help')!
 const form = document.querySelector<HTMLFormElement>('#connect-form')!
@@ -57,8 +57,7 @@ async function saveConnection() {
     await fetchLibraries(connection)
     if (existing?.origin !== origin || existing.token !== secret) {
       await browser.storage.local.set({ [CONNECTION]: connection })
-      await browser.storage.local.remove(LATEST_IMPORT)
-      await browser.storage.local.remove(LAST_LIBRARY)
+      await forgetConnectionData()
     }
   } catch (error) {
     if (!sameHost) await browser.permissions.remove(permission).catch(() => undefined)
@@ -86,8 +85,7 @@ disconnect.addEventListener('click', () => {
   void (async () => {
     const connection = await readConnection()
     await browser.storage.local.remove(CONNECTION)
-    await browser.storage.local.remove(LATEST_IMPORT)
-    await browser.storage.local.remove(LAST_LIBRARY)
+    await forgetConnectionData()
 
     address.value = ''
     token.value = ''

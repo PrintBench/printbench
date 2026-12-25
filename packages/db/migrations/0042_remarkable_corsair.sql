@@ -1,0 +1,1 @@
+ALTER TABLE "models" ADD COLUMN "preview_pinned" boolean DEFAULT false NOT NULL;
