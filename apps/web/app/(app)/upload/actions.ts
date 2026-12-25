@@ -4,6 +4,8 @@ import {
   PolicyError,
   assertCan,
   issueUploadTicket,
+  createApiUpload,
+  type UploadMetadata,
   listUploadTargets as listTargets,
   type UploadTarget,
 } from '@pb/core'
@@ -31,7 +33,10 @@ type TicketResult = { ok: true; endpoint: string; libraryId: string } | { ok: fa
  * The worker has no session, so authorisation happens here; see
  * packages/core/src/services/upload-service.ts for the ticket itself.
  */
-export async function createUploadTicket(libraryId: string): Promise<TicketResult> {
+export async function createUploadTicket(
+  libraryId: string,
+  file?: { path: string; size: number; metadata: UploadMetadata },
+): Promise<TicketResult> {
   try {
     const user = await requireUser()
     assertCan({ id: user.id, role: user.role ?? null, banned: user.banned ?? false }, 'file:upload')
@@ -39,6 +44,24 @@ export async function createUploadTicket(libraryId: string): Promise<TicketResul
     const secret = process.env.BETTER_AUTH_SECRET
     if (!secret) return { ok: false, error: 'Uploads are not configured on this server.' }
 
+    if (file) {
+      if (!Number.isSafeInteger(file.size) || file.size < 0)
+        return { ok: false, error: 'Invalid file size.' }
+      const result = await createApiUpload(
+        getDb(),
+        {
+          libraryId,
+          userId: user.id,
+          tokenId: null,
+          path: file.path,
+          size: file.size,
+          metadata: file.metadata,
+        },
+        secret,
+      )
+      if (!result.ok) return { ok: false, error: 'Check the file path and writable library.' }
+      return { ok: true, libraryId, endpoint: result.endpoint }
+    }
     const ticket = await issueUploadTicket(getDb(), libraryId, secret)
     if (!ticket.ok) {
       return {

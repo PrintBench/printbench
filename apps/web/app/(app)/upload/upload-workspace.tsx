@@ -4,13 +4,21 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import type { UploadTarget } from './actions'
+import { useUploadMetadata, type Options } from './upload-metadata'
 import { UploadDropzone } from './upload-dropzone'
 import { ModelSourceImportForm } from './model-source-import-form'
 
-export function UploadWorkspace({ targets }: { targets: UploadTarget[] }) {
+export function UploadWorkspace({
+  targets,
+  options,
+}: {
+  targets: UploadTarget[]
+  options: Options
+}) {
   const [libraryId, setLibraryId] = useState(targets[0]?.id ?? '')
   const [uploadBusy, setUploadBusy] = useState(false)
   const [importBusy, setImportBusy] = useState(false)
+  const { fields, metadata } = useUploadMetadata(options, uploadBusy || importBusy)
 
   if (targets.length === 0) {
     return (
@@ -43,8 +51,9 @@ export function UploadWorkspace({ targets }: { targets: UploadTarget[] }) {
           ))}
         </select>
       </label>
+      {fields}
       <section aria-label="Upload local files" className="space-y-2">
-        <UploadDropzone libraryId={libraryId} onBusyChange={setUploadBusy} />
+        <UploadDropzone metadata={metadata} libraryId={libraryId} onBusyChange={setUploadBusy} />
         <p className="text-xs text-[var(--color-ink-muted)]">
           3MF files can fill in model details. Large uploads resume if your connection drops.
         </p>
@@ -57,7 +66,11 @@ export function UploadWorkspace({ targets }: { targets: UploadTarget[] }) {
         <span>or paste a model link</span>
         <div className="h-px flex-1 bg-[var(--color-border)]" />
       </div>
-      <ModelSourceImportForm libraryId={libraryId} onBusyChange={setImportBusy} />
+      <ModelSourceImportForm
+        metadata={metadata}
+        libraryId={libraryId}
+        onBusyChange={setImportBusy}
+      />
     </div>
   )
 }
