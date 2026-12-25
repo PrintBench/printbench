@@ -834,6 +834,15 @@
       "deployments": ["compose"],
       "source": "#189",
       "bug": "#189"
+    },
+    {
+      "id": "BUG-e605eef",
+      "title": "Blink sign-in failed if a second request for the same form was refused",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "e605eef",
+      "bug": "e605eef"
     }
   ]
 }

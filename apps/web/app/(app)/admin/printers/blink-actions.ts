@@ -45,6 +45,9 @@ function blinkFailure(error: BlinkCloudError, step?: Step): string {
       return 'Blink could not be reached. Check the server’s internet connection and try again later.'
     case 'signed-out':
       return 'Blink no longer accepts this sign-in. Connect the account again.'
+    case 'unsupported':
+      // BlinkCloudError messages describe the step without including response data.
+      return error.message
     default:
       return 'Blink answered in a way PrintBench does not understand. Blink may have changed its app; check for a PrintBench update.'
   }
