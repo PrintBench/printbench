@@ -1,5 +1,5 @@
 // @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 USER-003 API-001
-// @bug 609569b b16b8da 9224bfd daf970a
+// @bug 609569b b16b8da 9224bfd daf970a a24a11f
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
