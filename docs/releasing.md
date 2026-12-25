@@ -115,6 +115,8 @@ See [Mozilla’s signing and distribution guide](https://extensionworkshop.com/d
 
 ## After publication
 
+- After a stable release, refresh the public Bruno collection. See
+  [Bruno collection](#bruno-collection).
 - Check that the workflow completed, the GitHub body matches the authored notes,
   and prerelease status is correct.
 - Check both container architectures and record the published digests from the
@@ -128,6 +130,31 @@ oci://ghcr.io/printbench/printbench:<version> --repo PrintBench/printbench` and
   opens after a successful release with the screenshots that changed. If none
   appears, check that run: without the `DOCS_APP_CLIENT_ID` variable it captures
   and compares but opens nothing (see `docs/maintaining.md`, "Automation").
+
+## Bruno collection
+
+[printbench-bruno](https://github.com/PrintBench/printbench-bruno) is a public
+[Bruno](https://www.usebruno.com) collection for the REST API. `scripts/bruno.mts`
+generates it from `docs/api/openapi.json`, which comes from the route contracts
+in `packages/api/src/contracts`. Descriptions and example bodies (`bodyExample`)
+are changed there, not in the collection.
+
+No workflow updates it. After each stable release is published:
+
+1. Update `main` in a clean sibling `printbench-bruno` checkout. In an app
+   checkout of the release tag, run `npm ci` and
+   `npm run api:bruno -- --out ../printbench-bruno`.
+2. In `printbench-bruno`, check that `info.version` in `opencollection.yml` is the
+   released version. Run `git add -A` and review `git diff --cached`: it should
+   match the API changes in the release, with files added or deleted for new,
+   renamed or removed endpoints.
+3. Commit the result, even if only the version changed, and get it onto `main`.
+   People fetch the collection from that branch.
+
+Use the tag and wait for publication, so the collection never offers an endpoint
+no release has. Skip prereleases. The script replaces the request folders,
+`opencollection.yml` and the example environment; the README and licence are
+maintained by hand in that repository.
 
 ## Recovering from a failed run
 

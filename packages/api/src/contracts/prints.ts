@@ -185,6 +185,14 @@ export const createPrint = defineContract({
     'Status defaults to `success`. Log a print still running as `in_progress` and PATCH it ' +
     'when it finishes.',
   access: { scope: 'print:write', action: 'print:log' },
+  bodyExample: {
+    modelPublicId: 'the-model-public-id',
+    status: 'success',
+    durationMinutes: 95,
+    filamentUsed: 14.2,
+    rating: 5,
+    settings: { material: 'PLA', layerHeightMm: 0.2, infillPercent: 15 },
+  },
   body: printFields.partial().extend({ modelPublicId: z.string().min(1).max(64) }),
   response: printSchema,
   status: 201,
@@ -200,6 +208,7 @@ export const updatePrint = defineContract({
   summary: 'Change a logged print',
   access: { scope: 'print:write', action: 'print:log' },
   params: uuidParam,
+  bodyExample: { status: 'success', rating: 4 },
   body: printFields.partial(),
   response: printSchema,
   audited: true,

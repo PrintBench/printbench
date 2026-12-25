@@ -87,6 +87,11 @@ export const createWebhook = defineContract({
     '`webhookAllowPrivateNetworks` setting is off, and link-local and cloud metadata ' +
     'addresses always are.',
   access,
+  bodyExample: {
+    url: 'https://example.com/hooks/printbench',
+    events: ['print.logged', 'queue.created'],
+    description: 'Workshop dashboard',
+  },
   body: webhookBody,
   response: webhookSchema,
   status: 201,
@@ -114,6 +119,7 @@ export const updateWebhook = defineContract({
   description: 'Setting `active` to true also clears a reason PrintBench switched it off for.',
   access,
   params: uuidParam,
+  bodyExample: { events: ['*'] },
   body: webhookBody.partial().extend({ active: z.boolean().optional() }),
   response: webhookSchema,
   audited: true,

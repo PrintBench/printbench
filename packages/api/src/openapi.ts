@@ -79,7 +79,12 @@ export function buildOpenApiDocument(
     if (contract.body) {
       operation.requestBody = {
         required: true,
-        content: { 'application/json': { schema: convert(contract.body, 'input') } },
+        content: {
+          'application/json': {
+            schema: convert(contract.body, 'input'),
+            ...(contract.bodyExample && { example: contract.bodyExample }),
+          },
+        },
       }
     }
 
