@@ -562,6 +562,15 @@
       "bug": "7ee3ec9"
     },
     {
+      "id": "BUG-a24a11f",
+      "title": "A filament saved without a spool was missing from the Filaments page",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "a24a11f",
+      "bug": "a24a11f"
+    },
+    {
       "id": "SETTINGS-001",
       "title": "I change instance settings and unsafe values are refused",
       "persona": "admin",
