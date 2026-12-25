@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import type { Route } from 'next'
 import { Check, Pencil, Play, Printer, Trash2 } from 'lucide-react'
-import type { PrintRequestStatus } from '@pb/core/requests'
+import type { PrintRequestStatus, ShopifyChange } from '@pb/core/requests'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -22,6 +22,8 @@ export interface QueueRow extends EditableRequest {
   createdAt: string
   /** Set once marking it printed or failed has written it to the print history. */
   printRunId: string | null
+  /** The Shopify order it came from, and what has changed there since. */
+  shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
   modelPublicId: string | null
   modelMissing: boolean
   thumbFileId: string | null
@@ -30,6 +32,12 @@ export interface QueueRow extends EditableRequest {
   dueSoon: boolean
   /** True when the signed-in user raised this one. */
   mine: boolean
+}
+
+const SHOPIFY_CHANGE: Record<ShopifyChange, (wanted: number) => string> = {
+  cancelled: () => 'Cancelled or refunded in Shopify',
+  fulfilled: () => 'Already fulfilled in Shopify',
+  quantity: (wanted) => `Shopify order now needs ${wanted}`,
 }
 
 export function RequestRow({
@@ -125,6 +133,11 @@ export function RequestRow({
             {request.priority === 'low' && !closed && <Badge tone="neutral">Low</Badge>}
             {request.overdue && <Badge tone="danger">Overdue</Badge>}
             {request.dueSoon && <Badge tone="accent">Due soon</Badge>}
+            {request.shopify?.change && (
+              <Badge tone="danger" title={`Shopify order ${request.shopify.orderName}`}>
+                {SHOPIFY_CHANGE[request.shopify.change](request.shopify.wanted)}
+              </Badge>
+            )}
           </div>
 
           <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">

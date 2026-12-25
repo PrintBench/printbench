@@ -462,6 +462,50 @@ export async function seedPrinter(db: Database) {
   })
 }
 
+/**
+ * A connected Shopify shop with orders to review, for the Shopify screenshot.
+ * Seeded late like the cameras, so the other screens do not mention a shop. The
+ * sample instance holds the Shopify monitor's lease, so nothing contacts it.
+ */
+export async function seedShopify(db: Database) {
+  await db.insert(schema.shopifyConnection).values({
+    id: 'instance',
+    shopDomain: 'sample-prints.myshopify.com',
+    shopName: 'Sample Prints',
+    clientId: 'sample-client-id',
+    clientSecret: encryptSecret('sample-instance-placeholder'),
+    importNames: true,
+    syncedThrough: NOW,
+    lastSyncAt: new Date(NOW.getTime() - 2 * 60_000),
+  })
+  const [clips] = await db.select().from(schema.models).where(eq(schema.models.name, 'Cable Clips'))
+  await db.insert(schema.shopifyProductRules).values([
+    { productId: 'clips', title: 'Cable clips', decision: 'print', modelId: clips!.id },
+    { productId: 'card', title: 'Gift card', decision: 'ignore' },
+  ])
+  const waiting = [
+    ['#1042', 'Spiral vase', 'White', 'vase', 1, 'Morgan Lee', null],
+    ['#1043', 'Spiral vase', 'White', 'vase', 2, 'Riley Chen', null],
+    ['#1043', 'Pet tag', 'Small', 'tag', 1, 'Riley Chen', 'Engraving: Biscuit'],
+    ['#1044', 'Sticker pack', null, 'stickers', 1, 'Casey Brown', null],
+  ] as const
+  await db.insert(schema.shopifyOrderLines).values(
+    waiting.map(([order, title, variantTitle, product, wanted, customerName, details], index) => ({
+      lineId: `line-${index}`,
+      orderId: order,
+      orderName: order,
+      orderedAt: new Date(NOW.getTime() - (10 - index) * 3_600_000),
+      productId: product,
+      variantId: product,
+      title,
+      variantTitle,
+      details,
+      customerName,
+      wanted,
+    })),
+  )
+}
+
 /** Keeps the seeded printer status fresh, as a running monitor would. */
 export async function refreshPrinter(db: Database) {
   await db.update(schema.bambuCloudStatus).set({ reportAt: new Date(), updatedAt: new Date() })

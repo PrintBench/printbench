@@ -20,6 +20,7 @@
     "core/scan-lock",
     "core/schedule",
     "core/security",
+    "core/shopify-api",
     "core/slicer-metadata",
     "core/source-network",
     "core/storage-factory",
@@ -487,6 +488,14 @@
       "tier": "nightly",
       "deployments": ["compose"],
       "source": "guide/print-queue.md"
+    },
+    {
+      "id": "QUEUE-003",
+      "title": "I connect my Shopify shop, say once what I print, and its paid orders join the queue and follow the order until I start them",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "admin/shopify.md"
     },
     {
       "id": "HISTORY-001",
