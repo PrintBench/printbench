@@ -21,6 +21,7 @@ import {
   DemoModeError,
   FilamentValidationError,
   IDEMPOTENCY_KEY_PATTERN,
+  MaintenanceError,
   PolicyError,
   PrintValidationError,
   ReadOnlyLibraryError,
@@ -361,6 +362,7 @@ const VALIDATION_ERRORS = [
   RequestValidationError,
   PrintValidationError,
   FilamentValidationError,
+  MaintenanceError,
   WebhookValidationError,
   WebhookUrlError,
 ]
