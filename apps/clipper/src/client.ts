@@ -52,6 +52,17 @@ export function modelSource(url: string | undefined) {
   }
 }
 
+/** Names a clip after its page, without what the site adds for search engines. */
+export function clipTitle(pageTitle: string | undefined, sourceUrl: string): string {
+  const title = (pageTitle ?? '')
+    .replace(
+      /\s+[-–|]\s+(?:(?:download\s+)?free\b|makerworld\b|printables\b|thingiverse\b).*$/i,
+      '',
+    )
+    .trim()
+  return title || sourceUrl.replace(/^https:\/\/(www\.)?/, '')
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,

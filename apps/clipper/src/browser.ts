@@ -30,7 +30,10 @@ interface Browser {
     }
   }
   tabs: {
-    query(query: { active: boolean; currentWindow: boolean }): Promise<{ url?: string }[]>
+    query(query: {
+      active: boolean
+      currentWindow: boolean
+    }): Promise<{ url?: string; title?: string }[]>
   }
 }
 
