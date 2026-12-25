@@ -83,24 +83,33 @@ export async function readActivity(
     },
   ]
   for (const job of allJobs) {
-    if (job.name !== JOB.modelMove) continue
+    if (job.name !== JOB.modelMove && job.name !== JOB.modelMerge) continue
+    const words =
+      job.name === JOB.modelMove
+        ? { done: 'Moved', todo: 'move', noun: 'Move', doing: 'Moving' }
+        : {
+            done: 'Merged models into',
+            todo: 'merge models into',
+            noun: 'Merge',
+            doing: 'Merging models into',
+          }
     const model = job.modelName ?? 'model'
     let state: Activity['state']
     let label: string
     if (job.state === 'completed' && !job.refusal) {
       state = 'completed'
-      label = `Moved “${model}”`
+      label = `${words.done} “${model}”`
     } else if (job.state === 'created' || job.state === 'retry') {
       state = 'queued'
       label = job.waiting
-        ? `Waiting to move “${model}” until the libraries are free`
-        : `Move queued for “${model}”`
+        ? `Waiting to ${words.todo} “${model}” until the libraries are free`
+        : `${words.noun} queued for “${model}”`
     } else if (job.state === 'active') {
       state = 'running'
-      label = `Moving “${model}”…`
+      label = `${words.doing} “${model}”…`
     } else {
       state = 'failed'
-      label = `Could not move “${model}”. ${job.refusal ?? 'Check the worker log for details.'}`
+      label = `Could not ${words.todo} “${model}”. ${job.refusal ?? 'Check the worker log for details.'}`
     }
     activities.push({
       id: job.id,
@@ -124,7 +133,7 @@ export async function readActivity(
         })
     }
   }
-  const jobs = allJobs.filter((job) => job.name !== JOB.modelMove)
+  const jobs = allJobs.filter((job) => job.name !== JOB.modelMove && job.name !== JOB.modelMerge)
   if (!jobs.length) return activities
 
   const libraries = await db.execute<{ id: string; name: string }>(

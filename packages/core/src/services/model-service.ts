@@ -266,11 +266,12 @@ export async function updateModel(
   return { ok: true, sidecarWritten, creatorCreated }
 }
 
-/** Replaces a model's tags, creating any that do not exist. */
+/* Enrichment can add provider tags without replacing upload selections. */
 export async function setModelTags(
   db: Database,
   modelId: string,
   names: string[],
+  mode: 'replace' | 'add' = 'replace',
 ): Promise<string[]> {
   const cleaned = [
     ...new Set(
@@ -281,7 +282,9 @@ export async function setModelTags(
     ),
   ]
 
-  await db.delete(schema.modelTags).where(eq(schema.modelTags.modelId, modelId))
+  if (mode === 'replace') {
+    await db.delete(schema.modelTags).where(eq(schema.modelTags.modelId, modelId))
+  }
   if (cleaned.length === 0) return []
 
   const ids: string[] = []
@@ -493,13 +496,16 @@ export async function bulkUpdateModels(
   db: Database,
   modelIds: string[],
   patch: { addTags?: string[]; creator?: string | null; license?: string | null },
+  options: { upload?: boolean } = {},
 ): Promise<{ updated: number }> {
   if (modelIds.length === 0) return { updated: 0 }
   const ids = modelIds.slice(0, 1000)
-  await db
-    .update(schema.models)
-    .set({ embeddedMetadataState: 'done' })
-    .where(inArray(schema.models.id, ids))
+  // Uploads still need 3MF analysis. The caller syncs sidecars after commit.
+  if (!options.upload)
+    await db
+      .update(schema.models)
+      .set({ embeddedMetadataState: 'done' })
+      .where(inArray(schema.models.id, ids))
 
   if (patch.creator !== undefined) {
     const creatorId = await resolveCreator(db, patch.creator)
@@ -518,6 +524,17 @@ export async function bulkUpdateModels(
   }
 
   if (patch.addTags?.length) {
+    if (options.upload) {
+      // Claim the same row that analysis locks before inserting any tags.
+      // Existing authoritative tags must never become eligible for enrichment.
+      await db.execute(sql`
+        UPDATE models m SET embedded_metadata_state = 'pending_upload_tags'
+        WHERE m.id = ANY(${sql.param(ids)}::uuid[]) AND m.embedded_metadata_state = 'pending'
+          AND NOT EXISTS (SELECT 1 FROM model_tags WHERE model_id = m.id)
+          AND EXISTS (SELECT 1 FROM model_files WHERE model_id = m.id
+            AND lower(extension) = '3mf' AND missing_at IS NULL)
+      `)
+    }
     const tagIds: string[] = []
     for (const name of patch.addTags.map((t) => t.trim()).filter(Boolean)) {
       tagIds.push(await resolveTag(db, name))
@@ -536,7 +553,7 @@ export async function bulkUpdateModels(
   }
 
   await refreshModelSearchVectors(db, ids)
-  for (const id of ids) await syncSidecar(db, id)
+  if (!options.upload) for (const id of ids) await syncSidecar(db, id)
 
   return { updated: ids.length }
 }
