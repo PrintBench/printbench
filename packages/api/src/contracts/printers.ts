@@ -91,6 +91,7 @@ export const sendToPrinter = defineContract({
     'the answer is 409 with its reason.',
   access: { scope: 'printer:send', action: 'printhost:send' },
   params: uuidParam,
+  bodyExample: { fileId: '5b0c8c1e-7f43-4d3a-9a51-2f6f0f4f7c11', startPrint: false },
   body: z.object({ fileId: z.uuid(), startPrint: z.boolean().default(false) }),
   response: z.object({
     printerName: z.string(),

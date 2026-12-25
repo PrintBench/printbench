@@ -1,5 +1,5 @@
 {
-  "id": "e9989083-733c-402e-b2e2-427393d72e82",
+  "id": "28d28fb2-2f4c-4cb3-8937-a9576aa0530b",
   "prevId": "095e002e-e1c1-4ba8-8390-26546f8622db",
   "version": "7",
   "dialect": "postgresql",
@@ -2546,13 +2546,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "maintenance_since": {
-          "name": "maintenance_since",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2909,172 +2902,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.printer_maintenance_log": {
-      "name": "printer_maintenance_log",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "print_host_id": {
-          "name": "print_host_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "task_name": {
-          "name": "task_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "done_at": {
-          "name": "done_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "printer_maintenance_log_task_idx": {
-          "name": "printer_maintenance_log_task_idx",
-          "columns": [
-            {
-              "expression": "print_host_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "task_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "done_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "printer_maintenance_log_print_host_id_print_hosts_id_fk": {
-          "name": "printer_maintenance_log_print_host_id_print_hosts_id_fk",
-          "tableFrom": "printer_maintenance_log",
-          "tableTo": "print_hosts",
-          "columnsFrom": [
-            "print_host_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "printer_maintenance_log_user_id_user_id_fk": {
-          "name": "printer_maintenance_log_user_id_user_id_fk",
-          "tableFrom": "printer_maintenance_log",
-          "tableTo": "user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.printer_maintenance_skips": {
-      "name": "printer_maintenance_skips",
-      "schema": "",
-      "columns": {
-        "print_host_id": {
-          "name": "print_host_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "printer_maintenance_skips_print_host_id_print_hosts_id_fk": {
-          "name": "printer_maintenance_skips_print_host_id_print_hosts_id_fk",
-          "tableFrom": "printer_maintenance_skips",
-          "tableTo": "print_hosts",
-          "columnsFrom": [
-            "print_host_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "printer_maintenance_skips_print_host_id_task_id_pk": {
-          "name": "printer_maintenance_skips_print_host_id_task_id_pk",
-          "columns": [
-            "print_host_id",
-            "task_id"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -4100,6 +3927,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
+        },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "state": {
           "name": "state",
@@ -5312,6 +5145,12 @@
         "stored_path": {
           "name": "stored_path",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "upload_metadata": {
+          "name": "upload_metadata",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

@@ -65,6 +65,7 @@
     "filaments:update": "tsx scripts/filament-catalog/update.mts",
     "printers:update": "tsx scripts/printer-catalog/update.mts",
     "api:openapi": "tsx scripts/openapi.mts",
+    "api:bruno": "tsx scripts/bruno.mts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:release && npm test",
     "test:unit": "vitest run --mode unit",
     "test:integration": "vitest run --mode integration",
@@ -87,6 +88,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2",
-    "wait-on": "^9.5.1"
+    "wait-on": "^9.5.1",
+    "yaml": "^2.9.1"
   }
 }

@@ -1,11 +1,11 @@
 ---
 name: printbench-release
-description: Audit, prepare, cut, or verify a PrintBench version release across the app, docs changelog, website roadmap and news, and community announcement. Use for release readiness, release PRs, or checking a published tag.
+description: Audit, prepare, cut, or verify a PrintBench version release across the app, docs changelog, website roadmap and news, community announcement, and Bruno API collection. Use for release readiness, release PRs, or checking a published tag.
 ---
 
 # Release PrintBench
 
-Use the [app release checklist](../../../docs/releasing.md) for versioning, preflight, assets, and recovery. Read the READMEs in `printbench-docs`, `printbench-website` and `printbench-community` for docs sync, roadmap and community content rules. Locate the four checkouts by their PrintBench Git remotes. They are usually siblings in the PrintBench HQ workspace, but an app worktree may be elsewhere. Establish the target version and candidate ref from the request or current release PR, and flag any ambiguity that changes what would ship.
+Use the [app release checklist](../../../docs/releasing.md) for versioning, preflight, assets, and recovery. Read the READMEs in `printbench-docs`, `printbench-website` and `printbench-community` for docs sync, roadmap and community content rules. Locate these checkouts and `printbench-bruno` by their PrintBench Git remotes. They are usually siblings in the PrintBench HQ workspace, but an app worktree may be elsewhere. Establish the target version and candidate ref from the request or current release PR, and flag any ambiguity that changes what would ship.
 
 ## Establish the release scope
 
@@ -26,10 +26,14 @@ For a readiness audit or verification-only request, gather evidence and report g
 
 ## Check readiness and publish
 
-- Use a checkout of the exact candidate SHA for final app preflight and as the source for the final docs sync check. Run the app preflight from the runbook, including `npm run release:check -- v<version>`, and confirm CI for the prepared app commit. Confirm required docs changes have landed and docs CI passed. Review the website build and track applicable roadmap updates and both announcements for after publication. Report any skipped or failed checks with the reason.
+- Use a checkout of the exact candidate SHA for final app preflight and as the source for the final docs sync check. Run the app preflight from the runbook, including `npm run release:check -- v<version>`, and confirm CI for the prepared app commit. Confirm required docs changes have landed and docs CI passed. Review the website build and track applicable roadmap updates, both announcements and the Bruno collection refresh for after publication. Report any skipped or failed checks with the reason.
 - Report the version, exact candidate SHA, included PRs and any scope discrepancies, documentation coverage, companion PRs or diffs, and outstanding work. Distinguish blockers to tagging from planned post-release tasks.
 - Pushing a version tag triggers the existing GitHub Actions release workflow. Push only when a maintainer has authorized publication of the specific version and prepared commit. Before pushing, confirm against the upstream app repository that the commit is on `main`, the required checks passed for that commit, and the tag is unused locally and upstream. If the candidate changes, reassess it before proceeding. Never move or reuse a published tag. Use the runbook for partial failures and retries.
 
 ## Verify the published release
 
-Follow the release workflow through completion and confirm it succeeded for the expected tag and SHA. Follow the runbook's checks for the GitHub release body, prerelease status, container images, and release assets. Verify the deployed docs release index and version page. Once the release and notes are live, land the applicable website update if authorized. Verify the deployed roadmap, including its version links. Publish the news item and the community post if authorized, only once the release-notes link works. Verify the news page, and confirm the community post was sent or report it as outstanding. Report the public URLs and any remaining deployment or verification failures.
+Follow the release workflow through completion and confirm it succeeded for the expected tag and SHA. Follow the runbook's checks for the GitHub release body, prerelease status, container images, and release assets. Verify the deployed docs release index and version page. Once the release and notes are live, land the applicable website update if authorized. Verify the deployed roadmap, including its version links. Publish the news item and the community post if authorized, only once the release-notes link works. Verify the news page, and confirm the community post was sent or report it as outstanding.
+
+For a stable release, refresh the Bruno collection by following the runbook's [Bruno collection](../../../docs/releasing.md#bruno-collection) section. Generate it from the published tag, never from `main` or a candidate, and review the diff against the API changes in the release. Commit and push to `printbench-bruno` only if authorized. Confirm `opencollection.yml` on its `main` branch has the released version, or report the refresh as outstanding.
+
+Report the public URLs and any remaining deployment or verification failures.

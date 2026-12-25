@@ -50,6 +50,7 @@ npm run build                      # run too when touching build-affecting code
 npm run format                     # Prettier (no semicolons, single quotes, width 100)
 npm run db:generate                # regenerate migration after editing the Drizzle schema
 npm run api:openapi                # refresh docs/api/openapi.json after changing an API contract
+npm run api:bruno -- --out <dir>   # write the Bruno collection (printbench-bruno repo) from that document
 npm run build:clipper              # browser extension packages in apps/clipper/dist
 npm run screenshots                # docs screenshots; needs a web build and an empty DB (CONTRIBUTING.md)
 ```

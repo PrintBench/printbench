@@ -659,7 +659,8 @@
                   "writeSidecar": { "default": false, "type": "boolean" }
                 },
                 "required": ["name", "kind"]
-              }
+              },
+              "example": { "name": "Uploads", "kind": "managed" }
             }
           }
         },
@@ -830,7 +831,8 @@
                   "scanEnabled": { "type": "boolean" },
                   "watchEnabled": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "scanCron": "0 3 * * *", "scanEnabled": true }
             }
           }
         },
@@ -952,7 +954,8 @@
                     "required": ["mode", "confirmName", "destinationLibraryId"]
                   }
                 ]
-              }
+              },
+              "example": { "mode": "forget", "confirmName": "The name of the library" }
             }
           }
         },
@@ -1180,7 +1183,8 @@
                   "force": { "default": false, "type": "boolean" },
                   "restoreSidecars": { "default": false, "type": "boolean" }
                 }
-              }
+              },
+              "example": { "mode": "fast" }
             }
           }
         },
@@ -1747,7 +1751,8 @@
                     ]
                   }
                 }
-              }
+              },
+              "example": { "creator": "Jo Maker", "tags": ["dragon", "articulated"] }
             }
           }
         },
@@ -2064,7 +2069,8 @@
                   "destinationPath": { "type": "string", "minLength": 1, "maxLength": 1000 }
                 },
                 "required": ["destinationLibraryId"]
-              }
+              },
+              "example": { "destinationLibraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f" }
             }
           }
         },
@@ -2310,6 +2316,11 @@
                   "size": { "type": "integer", "exclusiveMinimum": 0, "maximum": 8589934592 }
                 },
                 "required": ["libraryId", "path", "size"]
+              },
+              "example": {
+                "libraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f",
+                "path": "dragons/red-dragon.stl",
+                "size": 5242880
               }
             }
           }
@@ -2516,6 +2527,10 @@
                   "url": { "type": "string", "maxLength": 2000, "format": "uri" }
                 },
                 "required": ["libraryId", "url"]
+              },
+              "example": {
+                "libraryId": "d0b1b7f3-0ada-4709-8a29-d8a296f6515f",
+                "url": "https://www.printables.com/model/3161-3d-benchy"
               }
             }
           }
@@ -3504,6 +3519,13 @@
                   }
                 },
                 "required": ["title"]
+              },
+              "example": {
+                "title": "Cable clips",
+                "quantity": 4,
+                "priority": "normal",
+                "material": "PETG",
+                "notes": "Any colour"
               }
             }
           }
@@ -3962,7 +3984,8 @@
                     ]
                   }
                 }
-              }
+              },
+              "example": { "status": "printing" }
             }
           }
         },
@@ -4367,6 +4390,14 @@
                   "modelPublicId": { "type": "string", "minLength": 1, "maxLength": 64 }
                 },
                 "required": ["modelPublicId"]
+              },
+              "example": {
+                "modelPublicId": "the-model-public-id",
+                "status": "success",
+                "durationMinutes": 95,
+                "filamentUsed": 14.2,
+                "rating": 5,
+                "settings": { "material": "PLA", "layerHeightMm": 0.2, "infillPercent": 15 }
               }
             }
           }
@@ -4770,7 +4801,8 @@
                     }
                   }
                 }
-              }
+              },
+              "example": { "status": "success", "rating": 4 }
             }
           }
         },
@@ -5031,6 +5063,16 @@
                   }
                 },
                 "required": ["name", "material"]
+              },
+              "example": {
+                "name": "Galaxy Black PLA",
+                "material": "PLA",
+                "brand": "Prusament",
+                "colorName": "Galaxy Black",
+                "colorHex": "#1a1a1a",
+                "diameterMm": 1.75,
+                "nozzleTempC": 215,
+                "bedTempC": 60
               }
             }
           }
@@ -5224,7 +5266,8 @@
                   },
                   "archived": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "nozzleTempC": 220, "bedTempC": 65 }
             }
           }
         },
@@ -5490,6 +5533,13 @@
                   },
                   "remaining": { "type": "number", "minimum": 0, "maximum": 100000 }
                 }
+              },
+              "example": {
+                "label": "Shelf A, 1",
+                "nominalWeight": 1000,
+                "emptyWeight": 200,
+                "purchaseCost": 24.99,
+                "lowStockThreshold": 150
               }
             }
           }
@@ -5866,7 +5916,8 @@
                   },
                   "archived": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "location": "Dry box 2" }
             }
           }
         },
@@ -6036,7 +6087,8 @@
                     "maxLength": 500
                   }
                 }
-              }
+              },
+              "example": { "remaining": 640, "reason": "Weighed" }
             }
           }
         },
@@ -6361,7 +6413,8 @@
                   "startPrint": { "default": false, "type": "boolean" }
                 },
                 "required": ["fileId"]
-              }
+              },
+              "example": { "fileId": "5b0c8c1e-7f43-4d3a-9a51-2f6f0f4f7c11", "startPrint": false }
             }
           }
         },
@@ -6912,7 +6965,8 @@
                   },
                   "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
                 }
-              }
+              },
+              "example": { "updateChecks": true }
             }
           }
         },
@@ -7327,7 +7381,8 @@
                     "required": ["kind"]
                   }
                 ]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -7427,7 +7482,8 @@
                   }
                 },
                 "required": ["ids"]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -7528,7 +7584,8 @@
                   }
                 },
                 "required": ["ids"]
-              }
+              },
+              "example": { "ids": ["8f14e45f-ceea-467f-a8d4-3c2b1a0f9e87"] }
             }
           }
         },
@@ -8055,6 +8112,11 @@
                   }
                 },
                 "required": ["url", "events"]
+              },
+              "example": {
+                "url": "https://example.com/hooks/printbench",
+                "events": ["print.logged", "queue.created"],
+                "description": "Workshop dashboard"
               }
             }
           }
@@ -8258,7 +8320,8 @@
                   },
                   "active": { "type": "boolean" }
                 }
-              }
+              },
+              "example": { "events": ["*"] }
             }
           }
         },
