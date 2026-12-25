@@ -13,7 +13,7 @@ import {
   SYSTEM_ACTOR,
   WEBHOOK_CHANNEL,
   claimDueDeliveries,
-  deliveryBody,
+  deliveryBodyFor,
   dispatchEvents,
   getSettings,
   recordAudit,
@@ -40,7 +40,7 @@ export async function deliver(
   delivery: DueDelivery,
   { allowPrivate, userAgent }: { allowPrivate: boolean; userAgent: string },
 ): Promise<void> {
-  const body = deliveryBody(delivery.event)
+  const body = await deliveryBodyFor(db, delivery)
   const timestamp = Math.floor(Date.now() / 1000)
   const result = await sendWebhook(
     {

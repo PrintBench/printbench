@@ -169,7 +169,7 @@ export function WebhookList({
         <EmptyState
           icon={<Webhook className="size-6" />}
           title="No webhooks yet"
-          description="Add an address, such as a Home Assistant or n8n webhook, and choose which events to send it."
+          description="Add an address, such as a Home Assistant, n8n or Discord webhook, and choose which events to send it."
         />
       ) : (
         <div className="grid gap-3">
