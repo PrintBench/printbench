@@ -5,6 +5,7 @@ import { readBlinkSettings } from '@pb/core/blink-monitor'
 import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
 import { NotPermitted } from '@/components/shell/not-permitted'
+import { readMaintenance } from '@/lib/maintenance'
 import { PrinterList } from './printer-list'
 import { BambuCloudSettings } from './bambu-cloud-settings'
 import { BlinkCameraSettings } from './blink-camera-settings'
@@ -20,7 +21,11 @@ export default async function PrintersPage() {
   }
 
   const canConnect = can(policyUser, 'printhost:manage')
-  const printers = await listManagedPrinters(getDb())
+  const [printers, maintenance] = await Promise.all([
+    listManagedPrinters(getDb()),
+    readMaintenance(),
+  ])
+  const due = new Map(maintenance.map((printer) => [printer.id, printer.due]))
 
   return (
     <>
@@ -45,6 +50,7 @@ export default async function PrintersPage() {
           lastSeenOk: printer.lastSeenOk?.toISOString() ?? null,
           openRequests: printer.openRequests,
           prints: printer.prints,
+          maintenanceDue: due.get(printer.id) ?? 0,
         }))}
       />
 

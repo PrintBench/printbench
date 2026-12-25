@@ -8,6 +8,7 @@
 
 import { and, eq, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { findMaintenanceSchedule } from '@pb/printer-catalog/maintenance'
 import { DEMO_UNAVAILABLE, isDemoMode } from '../config/demo'
 import { encryptSecret } from '../security/secret-box'
 import { isValidEndpoint, type PrintHostProtocol } from './print-hosts'
@@ -153,9 +154,14 @@ export async function listManagedPrinters(db: Database): Promise<ManagedPrinter[
 export async function findPrinterByName(
   db: Reader,
   name: string,
-): Promise<{ id: string; name: string } | null> {
-  const rows = await db.execute<{ id: string; name: string }>(sql`
-    SELECT id, name FROM print_hosts WHERE lower(btrim(name)) = lower(btrim(${name})) LIMIT 2`)
+): Promise<Pick<PrinterSummary, 'id' | 'name' | 'manufacturer' | 'model'> | null> {
+  const rows = await db.execute<{
+    id: string
+    name: string
+    manufacturer: string | null
+    model: string | null
+  }>(sql`
+    SELECT id, name, manufacturer, model FROM print_hosts WHERE lower(btrim(name)) = lower(btrim(${name})) LIMIT 2`)
   return rows.rows.length === 1 ? rows.rows[0]! : null
 }
 
@@ -255,6 +261,21 @@ export async function createPrinters(
   })
 }
 
+/**
+ * A printer whose model has just been filled in, or put right, has a different
+ * schedule. Counting it from when the printer was listed could make all of it
+ * due at once. Null when the change makes no difference.
+ */
+function restartedMaintenance(
+  before: { manufacturer: string | null; model: string | null },
+  after: { manufacturer: string | null; model: string | null },
+): { maintenanceSince: Date } | null {
+  const schedule = findMaintenanceSchedule(after.manufacturer, after.model)
+  return schedule && schedule !== findMaintenanceSchedule(before.manufacturer, before.model)
+    ? { maintenanceSince: new Date() }
+    : null
+}
+
 /** False when there is no such printer. */
 export async function updatePrinter(
   db: Database,
@@ -287,6 +308,7 @@ export async function updatePrinter(
       .update(schema.printHosts)
       .set({
         ...printer,
+        ...restartedMaintenance(current, printer),
         credentials,
         // When something else last answered says nothing about this address.
         lastSeenOk: moved ? null : current.lastSeenOk,
@@ -370,7 +392,7 @@ export async function ensureBambuPrinter(
   if (same) {
     const adopted = await tx
       .update(schema.printHosts)
-      .set({ ...details, updatedAt: new Date() })
+      .set({ ...details, ...restartedMaintenance(same, details), updatedAt: new Date() })
       .where(and(eq(schema.printHosts.id, same.id), sql`${schema.printHosts.bambuSerial} IS NULL`))
       .returning({ id: schema.printHosts.id })
     if (adopted.length > 0) return
@@ -387,7 +409,7 @@ export async function ensureBambuPrinter(
 /**
  * Says that a printer added by hand and one followed through Bambu Cloud are the
  * same machine. The one added by hand stays, with its own name, and takes over
- * the other's requests and prints.
+ * the other's requests, prints and maintenance.
  */
 export async function mergeMonitoredPrinter(
   db: Database,
@@ -415,6 +437,14 @@ export async function mergeMonitoredPrinter(
       .update(schema.printRequests)
       .set(taken)
       .where(eq(schema.printRequests.printHostId, monitoredId))
+    await tx
+      .update(schema.printerMaintenanceLog)
+      .set({ printHostId: keepId })
+      .where(eq(schema.printerMaintenanceLog.printHostId, monitoredId))
+    await tx.execute(sql`
+      INSERT INTO printer_maintenance_skips (print_host_id, task_id)
+      SELECT ${keepId}, task_id FROM printer_maintenance_skips WHERE print_host_id = ${monitoredId}
+      ON CONFLICT DO NOTHING`)
     await tx.delete(schema.printHosts).where(eq(schema.printHosts.id, monitoredId))
     await tx
       .update(schema.printHosts)

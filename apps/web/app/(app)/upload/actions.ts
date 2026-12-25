@@ -3,6 +3,7 @@
 import {
   PolicyError,
   assertCan,
+  issueModelUploadTicket,
   issueUploadTicket,
   createApiUpload,
   type UploadMetadata,
@@ -73,6 +74,36 @@ export async function createUploadTicket(
       }
     }
     return { ok: true, libraryId: ticket.libraryId, endpoint: ticket.endpoint }
+  } catch (error) {
+    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
+    return { ok: false, error: 'Could not start the upload.' }
+  }
+}
+
+/** The same ticket for adding files to a model. That edits the model, so it takes both permissions. */
+export async function createModelUploadTicket(
+  publicId: string,
+): Promise<{ ok: true; endpoint: string } | { ok: false; error: string }> {
+  try {
+    const user = await requireUser()
+    const actor = { id: user.id, role: user.role ?? null, banned: user.banned ?? false }
+    assertCan(actor, 'file:upload')
+    assertCan(actor, 'model:edit')
+
+    const secret = process.env.BETTER_AUTH_SECRET
+    if (!secret) return { ok: false, error: 'Uploads are not configured on this server.' }
+
+    const ticket = await issueModelUploadTicket(getDb(), publicId, secret)
+    if (ticket.ok) return ticket
+    return {
+      ok: false,
+      error:
+        ticket.reason === 'read_only'
+          ? 'That library is read-only.'
+          : ticket.reason === 'model_not_found'
+            ? 'That model no longer exists.'
+            : 'That library no longer exists.',
+    }
   } catch (error) {
     if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
     return { ok: false, error: 'Could not start the upload.' }

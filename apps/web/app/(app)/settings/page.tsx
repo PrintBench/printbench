@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { getSessionUser } from '@pb/auth'
-import { isDemoMode } from '@pb/core'
+import { SLICERS, getPreferredSlicers, isDemoMode } from '@pb/core'
 import { can } from '@pb/core/policy'
 import { PageHeader } from '@/components/shell/page-header'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -11,6 +11,7 @@ import { ClipperSettings } from './clipper-settings'
 import { PasswordForm } from './password-form'
 import { readMakerWorldCookieStatus } from './makerworld-actions'
 import { MakerWorldConnectionForm } from './makerworld-connection-form'
+import { SlicerForm } from './slicer-form'
 import { readThingiverseTokenStatus } from './thingiverse-actions'
 import { ThingiverseConnectionForm } from './thingiverse-connection-form'
 
@@ -28,8 +29,8 @@ export default async function AccountSettingsPage() {
   if (!user) redirect('/login')
 
   /*
-   * Everything on this page belongs to one person: a password, browser
-   * clipper tokens, and credentials for MakerWorld and Thingiverse. On the demo that
+   * Everything on this page belongs to one person: a password, a choice of
+   * slicers, browser clipper tokens, and credentials for MakerWorld and Thingiverse. On the demo that
    * person is every visitor at once, so all of it is refused server-side.
    * Saying so once beats a page of forms that each fail on submit.
    */
@@ -41,9 +42,9 @@ export default async function AccountSettingsPage() {
           <CardHeader>
             <CardTitle>Not available in the demo</CardTitle>
             <CardDescription>
-              Everyone on this demo shares {user.email}, so its password, the browser clipper and
-              MakerWorld and Thingiverse connections are switched off here. On your own PrintBench
-              they all live on this page.
+              Everyone on this demo shares {user.email}, so its password, choice of slicers, browser
+              clipper and MakerWorld and Thingiverse connections are switched off here. On your own
+              PrintBench they all live on this page.
             </CardDescription>
           </CardHeader>
         </Card>
@@ -56,7 +57,8 @@ export default async function AccountSettingsPage() {
     'file:upload',
   )
   const db = getDb()
-  const [clipperTokens, connections] = await Promise.all([
+  const [preferredSlicers, clipperTokens, connections] = await Promise.all([
+    getPreferredSlicers(db, user.id),
     listClipperTokens(db, user.id),
     canImport ? Promise.all([readMakerWorldCookieStatus(), readThingiverseTokenStatus()]) : null,
   ])
@@ -65,7 +67,7 @@ export default async function AccountSettingsPage() {
     <>
       <PageHeader
         title="Account settings"
-        description="Manage your PrintBench account password, browser clipper and model source connections."
+        description="Manage your PrintBench account password, slicers, browser clipper and model source connections."
       />
       <div className="max-w-3xl space-y-6">
         <PasswordForm email={user.email} />
@@ -77,6 +79,10 @@ export default async function AccountSettingsPage() {
           </Link>
           .
         </p>
+        <SlicerForm
+          slicers={SLICERS.map(({ id, label }) => ({ id, label }))}
+          initialChosen={preferredSlicers}
+        />
         {(canImport || clipperTokens.length > 0) && (
           <ClipperSettings initialTokens={clipperTokens} canImport={canImport} />
         )}

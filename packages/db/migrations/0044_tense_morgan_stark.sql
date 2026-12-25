@@ -1,0 +1,1 @@
+ALTER TYPE "public"."problem_kind" ADD VALUE 'duplicate_model';

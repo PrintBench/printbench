@@ -1,5 +1,5 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 USER-003 API-001
-// @bug db999b1 609569b b16b8da 9224bfd daf970a
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 USER-003 API-001
+// @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -7,7 +7,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb, schema } from '@pb/db'
-import { createCollection, withLibraryScanLocks } from '@pb/core'
+import { createCollection, createFilament, withLibraryScanLocks } from '@pb/core'
 import { createApiToken } from '@pb/auth/api-tokens'
 import { createThrowawayAccount } from '../lib/throwaway-account'
 
@@ -313,6 +313,100 @@ f 4 1 5
   }
 })
 
+test('build one model from several files by adding to it and by merging', async ({ page }) => {
+  const { db, pool } = createDb()
+  const email = `combine-${randomUUID()}@example.test`
+  const password = `throwaway-${randomUUID()}`
+  const library = randomUUID()
+  const root = path.join(process.env.SMOKE_ROOT!, library)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const listings = async () =>
+    (
+      await db.execute<{ public_id: string; name: string; files: string[] }>(sql`
+        SELECT m.public_id, m.name, array_agg(f.filename ORDER BY f.filename) AS files
+        FROM models m JOIN model_files f ON f.model_id = m.id AND f.missing_at IS NULL
+        WHERE m.library_id = ${library} AND m.missing_at IS NULL
+        GROUP BY m.id ORDER BY m.name`)
+    ).rows
+  const names = async () => (await listings()).map((row) => `${row.name}: ${row.files.join(', ')}`)
+
+  try {
+    await createThrowawayAccount(db, { name: 'Combiner', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'member' WHERE email = ${email}`)
+    await mkdir(root, { recursive: true })
+    await db
+      .insert(schema.libraries)
+      .values({ id: library, name: 'Cases', kind: 'managed', backend: 'local', path: root })
+
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await button('Sign in').click()
+    await expect(page).toHaveURL('http://localhost:3000/')
+
+    const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: mesh })
+    await page.goto('/upload')
+    await page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles([file('outer.stl'), file('inner.stl'), file('tray.stl')])
+    await button('Upload 3').click()
+    await expect
+      .poll(names, { timeout: 60_000 })
+      .toEqual(['Inner: inner.stl', 'Outer: outer.stl', 'Tray: tray.stl'])
+
+    const outer = (await listings()).find((row) => row.name === 'Outer')!
+    await page.goto(`/models/${outer.public_id}`)
+    await page.getByRole('link', { name: 'Add files' }).click()
+    await expect(page.getByRole('heading', { name: 'Add files to Outer' })).toBeVisible()
+    const input = page.locator('input[type="file"]').first()
+    // A refusal from the worker has to reach the person, in its own words.
+    await input.setInputFiles(file('pack.zip'))
+    await button('Upload 1').click()
+    await expect(
+      page.getByText('Unpack the ZIP first, then add the files inside it.', { exact: true }),
+    ).toBeVisible()
+    await page.getByRole('button', { name: 'Remove pack.zip' }).click()
+    await input.setInputFiles(file('lid.stl'))
+    await button('Upload 1').click()
+    await expect(page.getByText('Added 1 file to Outer.', { exact: false })).toBeVisible()
+    await expect
+      .poll(names, { timeout: 60_000 })
+      .toEqual(['Inner: inner.stl', 'Outer: lid.stl, outer.stl', 'Tray: tray.stl'])
+
+    // From the model's own page, by name.
+    await page.getByRole('link', { name: 'Back to Outer' }).click()
+    await button('Merge').click()
+    await page.getByLabel('Find a model to merge').fill('inner')
+    await expect(page.getByRole('checkbox', { name: 'Tray' })).toHaveCount(0)
+    await page.getByRole('checkbox', { name: 'Inner' }).check()
+    await button('Merge 1 model into this one').click()
+    await expect
+      .poll(names, { timeout: 60_000 })
+      .toEqual(['Outer: inner.stl, lid.stl, outer.stl', 'Tray: tray.stl'])
+    await expect(page.getByText('Merged models into “Outer”')).toBeVisible()
+    await expect(page.getByTitle('inner.stl', { exact: true }).first()).toBeVisible()
+
+    // And from the grid, by ticking them.
+    await page.goto('/models')
+    await page.getByRole('checkbox', { name: 'Select Outer' }).check()
+    await page.getByRole('checkbox', { name: 'Select Tray' }).check()
+    await button('Merge').click()
+    await page.getByLabel('Main model').selectOption({ label: 'Outer' })
+    await button('Merge 2 models').click()
+    await expect
+      .poll(names, { timeout: 60_000 })
+      .toEqual(['Outer: inner.stl, lid.stl, outer.stl, tray.stl'])
+    expect((await listings())[0]!.public_id).toBe(outer.public_id)
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM libraries WHERE id = ${library}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
 test('organise selected models together and keep their files when removing them', async ({
   page,
 }) => {
@@ -596,6 +690,59 @@ test('everyone manages their own API tokens on the API page, and an admin anyone
   } finally {
     try {
       await db.execute(sql`DELETE FROM "user" WHERE email IN (${email}, ${otherEmail})`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+/*
+ * Pocket and the API save a filament before its first spool. The web list was
+ * built from spools alone, so such a filament was missing until it had one.
+ */
+test('a filament saved without a spool is listed and can be given one', async ({ page }) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const email = `filament-${run}@example.test`
+  const password = randomUUID()
+  const name = `Spoolless ${run.slice(0, 8)}`
+  try {
+    await createThrowawayAccount(db, { name: 'Filament Member', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'member' WHERE email = ${email}`)
+    await createFilament(db, { name, material: 'PETG' })
+
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.waitForURL('http://localhost:3000/')
+
+    await page.goto('/filaments')
+    const card = page.getByRole('article', { name })
+    await expect(card.getByText('No spools yet')).toBeVisible()
+
+    // Archived, it can still be found and brought back.
+    await card.getByRole('button', { name: 'Archive' }).click()
+    await expect(card).toHaveCount(0)
+    await page.getByLabel('Filter stock').selectOption('archived')
+    await card.getByRole('button', { name: 'Restore' }).click()
+    await expect(card).toHaveCount(0)
+    await page.getByLabel('Filter stock').selectOption('active')
+
+    await card.getByRole('button', { name: 'Add spool' }).click()
+    await page.getByLabel('Starting filament remaining (g)').fill('640')
+    await page.getByRole('button', { name: 'Save spool' }).click()
+    const spool = page.getByRole('link').filter({ hasText: name })
+    await expect(spool.getByText('640 g remaining')).toBeVisible()
+    await expect(card).toHaveCount(0)
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN
+        (SELECT s.id FROM filament_spools s JOIN filaments f ON f.id = s.filament_id WHERE f.name = ${name})`)
+      await db.execute(sql`DELETE FROM filament_spools WHERE filament_id IN
+        (SELECT id FROM filaments WHERE name = ${name})`)
+      await db.execute(sql`DELETE FROM filaments WHERE name = ${name}`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
     } finally {
       await pool.end()
     }

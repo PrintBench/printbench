@@ -17,6 +17,7 @@ import { JOB, getQueue, type JobHandler, type JobName } from '@pb/jobs'
 import { withMemoryDiagnostics } from './memory-diagnostics'
 import { handleLibraryScan } from './jobs/scan'
 import { handleModelMove } from './jobs/move'
+import { handleModelMerge } from './jobs/merge'
 import { handleLibraryRemove } from './jobs/remove-library'
 import { handleMakerWorldImport } from './jobs/import'
 import { handleFileAnalyze, handleFileDigest, handleFileThumbnail } from './jobs/analyze'
@@ -155,6 +156,7 @@ async function startWork(): Promise<void> {
   await work(JOB.libraryScan, handleLibraryScan)
   await work(JOB.makerWorldImport, handleMakerWorldImport)
   await work(JOB.modelMove, handleModelMove)
+  await work(JOB.modelMerge, handleModelMerge)
   await work(JOB.libraryRemove, handleLibraryRemove)
   await work(JOB.fileAnalyze, handleFileAnalyze)
   await work(JOB.fileThumbnail, handleFileThumbnail)

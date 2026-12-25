@@ -58,6 +58,11 @@ export const models = pgTable(
     creatorId: uuid('creator_id').references(() => creators.id, { onDelete: 'set null' }),
     /** FK to model_files, added by migration once both tables exist (circular). */
     previewFileId: uuid('preview_file_id'),
+    /**
+     * Scans re-pick the preview by file type and size. Set when files joined
+     * this model from elsewhere, so a larger part cannot take over its cover.
+     */
+    previewPinned: boolean('preview_pinned').notNull().default(false),
 
     /** True when this model is a single loose file rather than a folder. */
     isFileModel: boolean('is_file_model').notNull().default(false),
