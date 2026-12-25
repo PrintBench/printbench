@@ -86,6 +86,16 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
   /** Lets the next picture through the minimum gap between attempts. */
   const rest = () =>
     db.update(schema.blinkCameras).set({ lastAttemptAt: new Date(Date.now() - 5 * 60_000) })
+  /**
+   * Waits for a picture to be tried and the attempt saved. Resting any sooner is
+   * undone when the worker saves the attempt, and the next one never comes.
+   */
+  const attempted = (count: number) =>
+    vi.waitFor(async () => {
+      expect(snaps).toHaveLength(count)
+      const [camera] = await db.select().from(schema.blinkCameras)
+      expect(Date.now() - camera!.lastAttemptAt!.getTime()).toBeLessThan(60_000)
+    }, patience)
   const jobs = () =>
     db
       .select()
@@ -218,9 +228,9 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
     snaps.length = 0
     await rest()
     await report('paused', 'job-2')
-    await vi.waitFor(() => expect(snaps).toHaveLength(1), patience)
+    await attempted(1)
     await rest()
-    await vi.waitFor(() => expect(snaps).toHaveLength(2), patience)
+    await attempted(2)
     await rest()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(snaps).toHaveLength(2)
