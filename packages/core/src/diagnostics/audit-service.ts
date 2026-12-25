@@ -34,6 +34,7 @@ export const AUDIT_ACTIONS = {
   'model.files_deleted': 'Deleted a model and its files',
   'model.restored': 'Restored a removed model',
   'model.moved': 'Moved a model',
+  'model.merged': 'Merged models into one',
   'model.imported': 'Started a model import',
   'model.uploaded': 'Started an upload',
   'model.shared': 'Created a share link',
