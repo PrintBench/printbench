@@ -1,4 +1,5 @@
-// @covers API-004
+// @covers API-004 BUG-335a724
+// @bug 335a724
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
