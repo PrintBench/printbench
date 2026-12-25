@@ -7165,7 +7165,8 @@
                 "no_image",
                 "no_tags",
                 "nested_model",
-                "unparseable"
+                "unparseable",
+                "duplicate_model"
               ]
             }
           },
@@ -7277,7 +7278,8 @@
                               "no_image",
                               "no_tags",
                               "nested_model",
-                              "unparseable"
+                              "unparseable",
+                              "duplicate_model"
                             ]
                           },
                           "severity": { "type": "string", "enum": ["info", "warning", "danger"] },
@@ -7378,7 +7380,8 @@
                           "no_image",
                           "no_tags",
                           "nested_model",
-                          "unparseable"
+                          "unparseable",
+                          "duplicate_model"
                         ]
                       }
                     },
@@ -10355,7 +10358,8 @@
               "no_image",
               "no_tags",
               "nested_model",
-              "unparseable"
+              "unparseable",
+              "duplicate_model"
             ]
           },
           "severity": { "type": "string", "enum": ["info", "warning", "danger"] },
