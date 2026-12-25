@@ -80,7 +80,8 @@ export async function fetchThingiverseModel(
         maxBytes: 4 * 1024 * 1024,
         timeoutMs: 20_000,
       })
-    } catch {
+    } catch (error) {
+      if (error instanceof ImportProviderError) throw error
       throw new ImportProviderError('UNAVAILABLE', 'Thingiverse could not be reached')
     }
     if (response.status === 401)

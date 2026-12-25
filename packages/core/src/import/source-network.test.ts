@@ -1,4 +1,5 @@
 // @contract core/source-network
+// @bug 2331a75
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }))
 vi.mock('node:dns/promises', () => ({ lookup: mocks.lookup }))
 vi.mock('node:https', () => ({ request: mocks.request }))
 import { requestSourceJson, downloadSourceFile, validateSourceRemoteUrl } from './source-network'
+import { fetchThingiverseModel } from './thingiverse'
 const options = { maxBytes: 100, timeoutMs: 1000 }
 function serve(responses: { status: number; body: string; headers?: Record<string, string> }[]) {
   mocks.request.mockImplementation((_url, _options, done) => {
@@ -83,6 +85,35 @@ describe('external source transport', () => {
       ).status,
     ).toBe(302)
     expect(mocks.request).toHaveBeenCalledTimes(1)
+  })
+  it.each([
+    [
+      'reading model details',
+      () => fetchThingiverseModel('https://www.thingiverse.com/thing:123', 'own-token'),
+    ],
+    [
+      'downloading a file',
+      () =>
+        downloadSourceFile(
+          'thingiverse',
+          'https://api.thingiverse.com/files/123/download',
+          '/tmp/unused-source-test.stl',
+          { ...options, token: 'own-token' },
+        ),
+    ],
+  ] as const)('reports a Thingiverse browser challenge when %s', async (_stage, run) => {
+    serve([
+      {
+        status: 403,
+        body: '<html>Challenge page</html>',
+        headers: { 'cf-mitigated': 'challenge' },
+      },
+    ])
+    await expect(run()).rejects.toMatchObject({
+      code: 'UNAVAILABLE',
+      message:
+        'Thingiverse blocked this import with a browser check. Try again later, or download the files from Thingiverse and upload them to PrintBench.',
+    })
   })
   it('bounds streaming metadata bodies', async () => {
     serve([{ status: 200, body: 'x'.repeat(101) }])

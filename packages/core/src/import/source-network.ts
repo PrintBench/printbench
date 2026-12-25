@@ -4,6 +4,7 @@ import { createWriteStream } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { ImportProviderError } from './provider-error'
 import { isPublicAddress } from './makerworld-network'
 import type { ExternalSourceProvider } from './source-provider-types'
 
@@ -80,6 +81,19 @@ async function openResponse(url: URL, options: SourceRequest) {
         },
       },
       (response) => {
+        if (
+          (url.hostname === 'api.thingiverse.com' || url.hostname === 'cdn.thingiverse.com') &&
+          response.headers['cf-mitigated'] === 'challenge'
+        ) {
+          response.destroy()
+          reject(
+            new ImportProviderError(
+              'UNAVAILABLE',
+              'Thingiverse blocked this import with a browser check. Try again later, or download the files from Thingiverse and upload them to PrintBench.',
+            ),
+          )
+          return
+        }
         const size = Number(response.headers['content-length'])
         if (Number.isFinite(size) && size > options.maxBytes) {
           response.destroy()

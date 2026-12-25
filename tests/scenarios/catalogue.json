@@ -834,6 +834,15 @@
       "deployments": ["compose"],
       "source": "#189",
       "bug": "#189"
+    },
+    {
+      "id": "BUG-2331a75",
+      "title": "A Thingiverse browser challenge tells me why the import stopped and how to upload manually",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/imports.md",
+      "bug": "2331a75"
     }
   ]
 }
