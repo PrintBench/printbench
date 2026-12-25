@@ -7,6 +7,8 @@ import { Server } from '@tus/server'
 import { FileStore } from '@tus/file-store'
 import { getDb, schema } from '@pb/db'
 import {
+  CombineError,
+  addFileToModel,
   markApiUpload,
   openApiUpload,
   sanitizeUploadPath,
@@ -17,6 +19,7 @@ import {
   resolveLibraryLocation,
   joinPath,
   stemOf,
+  withLibraryScanLocks,
 } from '@pb/core'
 import { JOB, getQueue } from '@pb/jobs'
 import { extractZipIntoLibrary, ZipIngestError } from './zip-ingest'
@@ -53,6 +56,11 @@ async function apiUploadOf(requestUrl: string | undefined) {
   const libraryId = url.searchParams.get('library')
   if (!id || !libraryId || !UUID.test(id)) return null
   return openApiUpload(getDb(), id, libraryId)
+}
+
+/** The model this upload joins, when the ticket names one. Its signature is checked on arrival. */
+function modelOf(requestUrl: string | undefined): string | undefined {
+  return new URL(requestUrl ?? '/', 'http://localhost').searchParams.get('model') ?? undefined
 }
 
 let server: Server | undefined
@@ -127,10 +135,16 @@ function getServer(stagingDir: string): Server {
       // Present on tickets from the public API, which track the upload in a record.
       const apiUploadId = url.searchParams.get('upload') ?? undefined
 
-      if (!UUID.test(libraryId) || (apiUploadId !== undefined && !UUID.test(apiUploadId))) {
+      const modelId = modelOf(request.url)
+
+      if (
+        !UUID.test(libraryId) ||
+        (apiUploadId !== undefined && !UUID.test(apiUploadId)) ||
+        (modelId !== undefined && !UUID.test(modelId))
+      ) {
         throw { status_code: 403, body: 'Invalid upload link' }
       }
-      if (!verifyUploadToken(libraryId, expires, token, secret, apiUploadId)) {
+      if (!verifyUploadToken(libraryId, expires, token, secret, apiUploadId, modelId)) {
         throw { status_code: 403, body: 'Invalid or expired upload link' }
       }
       // A finished or failed record cannot be uploaded to again: one ticket, one file.
@@ -162,6 +176,11 @@ function getServer(stagingDir: string): Server {
     },
 
     async onUploadFinish(request, upload) {
+      const modelId = modelOf(request.url)
+      if (modelId) {
+        await ingestIntoModel(upload.id, modelId, upload.metadata ?? {}, stagingDir)
+        return {}
+      }
       const record = await apiUploadOf(request.url)
       await ingest(
         upload.id,
@@ -176,6 +195,86 @@ function getServer(stagingDir: string): Server {
     },
   })
   return server
+}
+
+/**
+ * How long a finished upload waits for a scan of its library to end. Well inside
+ * the proxy's one-hour read timeout, which the browser is waiting behind.
+ */
+const MODEL_LOCK_WAIT_MS = 30 * 60 * 1000
+
+/**
+ * Moves a finished upload into a model that already exists.
+ *
+ * Under the library's scan lock, unlike an ordinary upload, because a loose
+ * file has to become a folder first. Refusals are sent back to the browser:
+ * the person is looking at the model and expects to see the file appear in it.
+ */
+async function ingestIntoModel(
+  uploadId: string,
+  modelId: string,
+  metadata: Record<string, string | null>,
+  stagingDir: string,
+): Promise<void> {
+  const staged = path.join(stagingDir, uploadId)
+  const db = getDb()
+  try {
+    const relativePath = sanitizeUploadPath(metadata.relativePath ?? metadata.filename ?? '')
+    if (!relativePath) throw new CombineError('PrintBench cannot store that kind of file.')
+
+    // Read now rather than taken from the ticket: the model may have moved since.
+    const [found] = await db
+      .select({ library: schema.libraries })
+      .from(schema.models)
+      .innerJoin(schema.libraries, eq(schema.libraries.id, schema.models.libraryId))
+      .where(eq(schema.models.id, modelId))
+      .limit(1)
+    if (!found) throw new CombineError('That model no longer exists.')
+    const { library } = found
+    const storage = createStorageAdapter(await resolveLibraryLocation(db, library))
+
+    const stored = await withLibraryScanLocks(
+      db,
+      [library.id],
+      async () => {
+        const [current] = await db
+          .select({ libraryId: schema.models.libraryId })
+          .from(schema.models)
+          .where(eq(schema.models.id, modelId))
+        if (current && current.libraryId !== library.id) {
+          throw new CombineError('That model has just moved to another library. Try again.')
+        }
+        return addFileToModel(db, storage, modelId, relativePath, async (destination) => {
+          if (library.backend === 'local' && library.path) {
+            await moveIntoLocalLibrary(staged, library.path, destination)
+          } else {
+            await storage.write(destination, createReadStream(staged))
+          }
+        })
+      },
+      AbortSignal.timeout(MODEL_LOCK_WAIT_MS),
+    )
+    console.log(`[upload] added ${stored.path} to a model in "${library.name}"`)
+    await getQueue().send(
+      JOB.libraryScan,
+      { libraryId: library.id, mode: 'fast', force: false },
+      { singletonKey: `scan:${library.id}` },
+    )
+  } catch (error) {
+    // 4xx on purpose: tus would retry a 5xx, find the upload complete and report success.
+    if (error instanceof CombineError) throw { status_code: 422, body: error.message }
+    console.error(`[upload] could not add ${uploadId} to model ${modelId}: ${String(error)}`)
+    throw {
+      status_code: 422,
+      body:
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'The library stayed busy with a scan. Try again once it has finished.'
+          : 'The file could not be stored. The server log has the reason.',
+    }
+  } finally {
+    await rm(staged, { force: true })
+    await rm(`${staged}.json`, { force: true })
+  }
 }
 
 /**

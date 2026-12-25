@@ -162,22 +162,26 @@ Approve browser access to that host. Use HTTPS for remote installations. Plain
 HTTP is supported on `localhost`, `127.0.0.1`, and `[::1]`.
 
 On a supported model page, open the toolbar popup, choose the destination library,
-and select **Send to PrintBench**. Reopen the popup for progress or **Open model**.
+and select **Send to PrintBench**. You can move on to the next model straight away:
+**Recent imports** in the popup lists the last ten models sent from this browser
+with their status. Finished ones have **Open model**; failed ones say why and have
+**Send again**.
 MakerWorld and Thingiverse use the provider connections already saved in
 PrintBench. If a library is missing, ask an administrator whether writes, storage,
 and scanning are configured for it.
 
 ### Clipper privacy and connection tokens
 
-The extension reads the active tab’s URL when you open the toolbar popup. It
+The extension reads the active tab’s URL and title when you open the toolbar popup. It
 sends the canonical model URL and selected library to your configured PrintBench
 server when you choose **Send to PrintBench**. It sends the connection token to
 that same server for authentication and stores the token locally in the browser
-profile. It does not collect telemetry, read provider cookies, or send data to a
+profile. The last ten model URLs and page titles you sent are kept there too, for
+**Recent imports**; titles are never sent anywhere. It does not collect telemetry, read provider cookies, or send data to a
 PrintBench-operated service.
 
 Tokens expire after 90 days. Generate a new token and reconnect when needed.
-**Disconnect** removes the connection from this browser. **Revoke** in PrintBench
+**Disconnect** removes the connection and recent imports from this browser. **Revoke** in PrintBench
 Account settings invalidates the token immediately across browsers. PrintBench
 portable backups exclude clipper tokens, so reconnect after restoring one.
 

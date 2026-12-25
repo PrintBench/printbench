@@ -331,6 +331,31 @@ describe('browse', { tags: ['integration'] }, () => {
       expect(models.rows[0]!.n).toBe(1)
     })
 
+    // Two parts exported at the same size are ordinary, and the picture for the
+    // collection or creator must not depend on which of them was stored first.
+    it('picks the same cover whichever of two equal files came first', async () => {
+      const made = await createCollection(db, { name: 'BrowseFixture Covers' })
+      await addModelToCollection(db, made.id, id('01'))
+      for (const order of [
+        ['a.stl', 'b.stl'],
+        ['b.stl', 'a.stl'],
+      ]) {
+        await db.execute(sql`DELETE FROM model_files WHERE model_id = ${id('01')}`)
+        for (const filename of order) {
+          await db.execute(sql`
+            INSERT INTO model_files (model_id, filename, extension, category, size, thumb_state)
+            VALUES (${id('01')}, ${filename}, 'stl', 'model', 9000000, 'ok')`)
+        }
+        const first = await db.execute<{ id: string }>(sql`
+          SELECT id FROM model_files WHERE model_id = ${id('01')} AND filename = 'a.stl'`)
+        const cover = first.rows[0]!.id
+        const collection = (await listCollections(db)).find((row) => row.id === made.id)
+        const creator = (await listCreators(db)).find((row) => row.id === CREATOR_A)
+        expect(collection?.previewFileId, order.join()).toBe(cover)
+        expect(creator?.previewFileId, order.join()).toBe(cover)
+      }
+    })
+
     it('lists them', async () => {
       await createCollection(db, { name: 'BrowseFixture Listed' })
       const all = await listCollections(db)

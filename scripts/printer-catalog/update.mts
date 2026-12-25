@@ -8,7 +8,7 @@
  * This is the only place PrintBench reads that repository. The output is
  * committed and ships in the image. See docs/printer-catalog.md.
  *
- * Writes packages/printer-catalog/src/printers.json and LICENSE-DATA.
+ * Writes printers.json, maintenance.json and LICENSE-DATA in packages/printer-catalog.
  */
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -16,11 +16,16 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { normalisePrinters, type SourcePrinter } from '@pb/printer-catalog/normalise'
+import {
+  normaliseMaintenance,
+  normalisePrinters,
+  type SourcePrinter,
+} from '@pb/printer-catalog/normalise'
 
 const REPO = 'https://github.com/PrintBench/open-3d-printer-database'
 const PACKAGE = fileURLToPath(new URL('../../packages/printer-catalog/', import.meta.url))
 const OUTPUT = join(PACKAGE, 'src/printers.json')
+const MAINTENANCE = join(PACKAGE, 'src/maintenance.json')
 
 const { values: args } = parseArgs({ options: { from: { type: 'string' } } })
 
@@ -50,7 +55,9 @@ async function update(root: string) {
   if (git(root, 'status', '--porcelain')) {
     throw new Error(`${root} has uncommitted changes, so its commit would not describe the data.`)
   }
-  const printers = normalisePrinters(await readSource(root))
+  const records = await readSource(root)
+  const printers = normalisePrinters(records)
+  const schedules = normaliseMaintenance(records)
   const label = (printer: { manufacturer: string; model: string }) =>
     `${printer.manufacturer} ${printer.model}`
   const before = await readFile(OUTPUT, 'utf8')
@@ -70,10 +77,21 @@ async function update(root: string) {
     OUTPUT,
     `{\n  "source": ${JSON.stringify(source)},\n  "printers": [\n${rows}\n  ]\n}\n`,
   )
+  // One task to a line, for the same reason.
+  const scheduleRows = schedules.map(({ tasks, ...schedule }) => {
+    const head = JSON.stringify(schedule).slice(0, -1)
+    const lines = tasks.map((task) => `      ${JSON.stringify(task)}`).join(',\n')
+    return `    ${head},"tasks":[\n${lines}\n    ]}`
+  })
+  await writeFile(
+    MAINTENANCE,
+    `{\n  "source": ${JSON.stringify(source)},\n  "schedules": [\n${scheduleRows.join(',\n')}\n  ]\n}\n`,
+  )
   await writeFile(join(PACKAGE, 'LICENSE-DATA'), await readFile(join(root, 'LICENSE'), 'utf8'))
 
   const after = printers.map(label)
   console.log(`${after.length} printers from ${source.commit.slice(0, 7)} (${source.date})`)
+  console.log(`${schedules.length} maintenance schedules`)
   for (const name of after) if (!before.includes(name)) console.log(`+ ${name}`)
   for (const name of before) if (!after.includes(name)) console.log(`- ${name}`)
 }
