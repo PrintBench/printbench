@@ -473,6 +473,14 @@
       "source": "admin/printers.md"
     },
     {
+      "id": "PRINTER-005",
+      "title": "I see which maintenance each printer is due and how to do it, and recording it as done starts the count again",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/maintenance.md"
+    },
+    {
       "id": "QUEUE-001",
       "title": "I request a print and a member works through the queue",
       "persona": "viewer",
