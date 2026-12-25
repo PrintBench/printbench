@@ -1,5 +1,6 @@
 'use client'
 
+import type { UploadMetadata } from '@pb/core'
 import { useEffect, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -15,9 +16,11 @@ import { readThingiverseTokenStatus } from '../settings/thingiverse-actions'
 
 export function ModelSourceImportForm({
   libraryId,
+  metadata,
   onBusyChange,
 }: {
   libraryId: string
+  metadata?: UploadMetadata
   onBusyChange: (busy: boolean) => void
 }) {
   const router = useRouter()
@@ -113,7 +116,7 @@ export function ModelSourceImportForm({
           setError(null)
           startTransition(async () => {
             try {
-              const result = await startModelSourceImport({ libraryId, url })
+              const result = await startModelSourceImport({ libraryId, url, metadata })
               if (!result.ok) {
                 setError(result.error)
                 return

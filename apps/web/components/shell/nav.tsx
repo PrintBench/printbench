@@ -22,6 +22,7 @@ import {
   Upload,
   Users,
   Webhook,
+  Wrench,
 } from 'lucide-react'
 import type { Route } from 'next'
 import type { Action } from '@pb/core/policy'
@@ -67,6 +68,7 @@ const ICONS = {
   backup: DatabaseBackup,
   key: KeyRound,
   webhook: Webhook,
+  maintenance: Wrench,
 }
 
 export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
@@ -102,6 +104,13 @@ export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
       { href: '/admin/libraries', label: 'Libraries', icon: 'drive', requires: 'library:manage' },
       { href: '/admin/storage', label: 'Storage', icon: 'cloud', requires: 'library:manage' },
       { href: '/admin/printers', label: 'Printers', icon: 'printer', requires: 'printer:manage' },
+      {
+        href: '/maintenance',
+        label: 'Maintenance',
+        icon: 'maintenance',
+        requires: 'maintenance:log',
+        countLabel: 'tasks due',
+      },
       {
         href: '/admin/health',
         label: 'Diagnostics',

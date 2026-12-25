@@ -36,6 +36,7 @@ export type Action =
   | 'creator:edit'
   | 'file:upload'
   | 'print:log'
+  | 'maintenance:log'
   | 'note:create'
   | 'note:manage'
   | 'photo:create'
@@ -91,6 +92,9 @@ const MINIMUM: Record<Action, Role> = {
   'creator:edit': ROLES.member,
   'file:upload': ROLES.member,
   'print:log': ROLES.member,
+  // Seeing what printers are due and saying it was done. Whoever stands at the
+  // printer does the work, so it is not kept to admins as the list itself is.
+  'maintenance:log': ROLES.member,
   /*
    * Writing a note about a shared model is curation, like logging a print, so
    * it needs a member. Editing one is further scoped to its author below: a
