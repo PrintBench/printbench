@@ -849,6 +849,15 @@
       "bug": "cf15ceb"
     },
     {
+      "id": "BUG-335a724",
+      "title": "Every event and ping sent to a Discord webhook was refused with HTTP 400",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "335a724",
+      "bug": "335a724"
+    },
+    {
       "id": "BUG-317c7ac",
       "title": "Explicit Unicode repair could transfer a missing file identity to a different file",
       "persona": "admin",
