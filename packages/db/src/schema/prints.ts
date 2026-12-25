@@ -6,6 +6,7 @@ import {
   integer,
   numeric,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -117,8 +118,48 @@ export const printHosts = pgTable(
      */
     bambuSerial: text('bambu_serial').unique(),
 
+    /**
+     * What a maintenance task nobody has recorded is counted from. Not
+     * `created_at`: a printer listed long before PrintBench kept track, or one
+     * whose model was only filled in today, would have everything due at once.
+     */
+    maintenanceSince: timestamp('maintenance_since', { withTimezone: true }).notNull().defaultNow(),
+
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [check('print_hosts_connection', sql`(${t.endpoint} IS NULL) = (${t.protocol} IS NULL)`)],
+)
+
+/**
+ * Maintenance people have done. The task is the bundled schedule's id, and its
+ * name is kept beside it so a record still reads if a refresh drops the task.
+ */
+export const printerMaintenanceLog = pgTable(
+  'printer_maintenance_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    printHostId: uuid('print_host_id')
+      .notNull()
+      .references(() => printHosts.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').notNull(),
+    taskName: text('task_name').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('printer_maintenance_log_task_idx').on(t.printHostId, t.taskId, t.doneAt)],
+)
+
+/** Tasks a printer does not need, such as cleaning a camera it was sold without. */
+export const printerMaintenanceSkips = pgTable(
+  'printer_maintenance_skips',
+  {
+    printHostId: uuid('print_host_id')
+      .notNull()
+      .references(() => printHosts.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.printHostId, t.taskId] })],
 )
