@@ -15,7 +15,6 @@
     "core/makerworld-network",
     "core/photo-store",
     "core/policy",
-    "core/printables",
     "core/s3-adapter",
     "core/scan-lock",
     "core/schedule",
@@ -378,7 +377,7 @@
     },
     {
       "id": "IMPORT-001",
-      "title": "I paste a MakerWorld, Printables or Thingiverse link and the model is imported with attribution",
+      "title": "I paste a MakerWorld or Thingiverse link and the model is imported with attribution",
       "persona": "member",
       "tier": "nightly",
       "deployments": ["compose"],

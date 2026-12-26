@@ -7,6 +7,7 @@ import {
   fetchLibraries,
   hostPermission,
   modelSource,
+  unsupportedSourceMessage,
   type Connection,
   type ImportInput,
   type ImportStatus,
@@ -254,7 +255,8 @@ async function initialize() {
   pageTitle = tab?.title
   note.textContent = source
     ? 'Loading libraries…'
-    : 'Open a supported MakerWorld, Printables, or Thingiverse model page to send it.'
+    : (unsupportedSourceMessage(tab?.url) ??
+      'Open a supported MakerWorld or Thingiverse model page to send it.')
   // Not awaited: the history should not wait for the libraries, nor they for it.
   void updateHistory().catch(showError)
   try {

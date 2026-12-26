@@ -89,6 +89,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
     ])
     ;({ token } = await createClipperToken(db, owner, 'Firefox'))
     ;({ token: otherToken } = await createClipperToken(db, other, 'Edge'))
+    await saveThingiverseToken(db, owner, 'example-thingiverse-token')
     requireUser.mockReset().mockResolvedValue({ id: owner, role: 'member' })
     send.mockReset().mockResolvedValue('queue-job')
   })
@@ -115,7 +116,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
       expect(result.libraries).not.toContainEqual(expect.objectContaining({ id }))
 
     for (const id of excluded) {
-      expect((await submitUrl('https://www.printables.com/model/123', id)).status).toBe(400)
+      expect((await submitUrl('https://www.thingiverse.com/thing:123', id)).status).toBe(400)
     }
     expect(send).not.toHaveBeenCalled()
   })
@@ -158,13 +159,11 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
 
   it('shares the Upload page import across all providers and scopes status to its owner', async () => {
     await saveMakerWorldCookie(getDb(), owner, 'example.makerworld.token')
-    await saveThingiverseToken(getDb(), owner, 'example-thingiverse-token')
     const urls = [
       [
         'https://makerworld.com/en/models/123-example?ref=site#profileId-456',
         'https://makerworld.com/en/models/123#profileId-456',
       ],
-      ['https://www.printables.com/model/123-example', 'https://www.printables.com/model/123'],
       ['https://www.thingiverse.com/thing:123', 'https://www.thingiverse.com/thing:123'],
     ]
     for (const [url, canonical] of urls) {
@@ -211,7 +210,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
       new Request('http://localhost/api/v1/imports', {
         method: 'POST',
         headers: { ...auth, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ libraryId, url: 'https://www.printables.com/model/123' }),
+        body: JSON.stringify({ libraryId, url: 'https://www.thingiverse.com/thing:123' }),
       }),
       { params: Promise.resolve({}) },
     )
@@ -235,7 +234,7 @@ describe('browser clipper API', { tags: ['integration'] }, () => {
 
   it('returns safe validation and queue errors and retries the same record', async () => {
     const db = getDb()
-    const url = 'https://www.printables.com/model/123'
+    const url = 'https://www.thingiverse.com/thing:123'
     expect((await submit(request('Bearer ' + token, '{ broken'))).status).toBe(400)
     expect((await submit(request('Bearer ' + token, ' '.repeat(8193)))).status).toBe(400)
     expect((await submitUrl('https://example.test/model/123')).status).toBe(400)

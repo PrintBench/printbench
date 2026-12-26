@@ -97,13 +97,13 @@ export const createImport = defineContract({
   tag: 'Uploads',
   summary: 'Import a model from a link',
   description:
-    'MakerWorld, Printables and Thingiverse model pages. MakerWorld and Thingiverse need the ' +
-    "credentials saved in the token owner's account settings. Importing the same link into " +
-    'the same library again returns the existing import.',
+    'MakerWorld and Thingiverse model pages. Both need the credentials saved in the token ' +
+    "owner's account settings. Importing the same link into the same library again returns " +
+    'the existing import.',
   access: upload,
   bodyExample: {
     libraryId: 'd0b1b7f3-0ada-4709-8a29-d8a296f6515f',
-    url: 'https://www.printables.com/model/3161-3d-benchy',
+    url: 'https://www.thingiverse.com/thing:763622',
   },
   body: z.object({ libraryId: z.uuid(), url: z.url().max(2000) }),
   response: importSchema,

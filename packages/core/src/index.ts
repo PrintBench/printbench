@@ -78,7 +78,6 @@ export { fetchMakerWorldModel, fetchMakerWorldProjectMetadata } from './import/m
 export { downloadMakerWorldFile } from './import/makerworld-network'
 export * from './import/import-service'
 export * from './import/source-router'
-export { fetchPrintablesModel } from './import/printables'
 export { fetchThingiverseModel } from './import/thingiverse'
 export { downloadSourceFile } from './import/source-network'
 

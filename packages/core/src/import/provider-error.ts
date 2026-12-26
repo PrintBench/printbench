@@ -2,6 +2,7 @@ export class ImportProviderError extends Error {
   constructor(
     public readonly code:
       | 'INVALID_URL'
+      | 'UNSUPPORTED_SOURCE'
       | 'INVALID_CREDENTIAL'
       | 'AUTH_REQUIRED'
       | 'FORBIDDEN'

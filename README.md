@@ -46,7 +46,7 @@ See the [PrintBench roadmap](https://printbench.app/roadmap/) for planned, in-pr
 - **Hand files to your slicer.** Open in Bambu Studio, Creality Print, OrcaSlicer, PrusaSlicer, Cura or Lychee, and send sliced files to OctoPrint, Moonraker or PrusaLink printers.
 - **List every printer you own.** Pick from over 300 models or add your own, connected or not, then queue work for them and see what each has printed.
 - **Follow a Bambu print.** Opt in to Bambu Cloud monitoring in Manage → Printers to see job progress on the Dashboard (beta).
-- **Import from model sites.** Paste a MakerWorld, Printables or Thingiverse link, or drop in a 3MF and let its embedded details fill in the blanks.
+- **Import from model sites.** Paste a MakerWorld or Thingiverse link, or drop in a 3MF and let its embedded details fill in the blanks.
 - **Send a model from your browser.** The [PrintBench browser clipper](docs/model-imports.md#browser-clipper) imports the current model page into a library you choose.
 - **Share one model by link**, or invite people as viewers, members or admins.
 - **Automate it.** A REST API with scoped personal access tokens and signed webhooks, described by a published [OpenAPI document](docs/api/openapi.json).

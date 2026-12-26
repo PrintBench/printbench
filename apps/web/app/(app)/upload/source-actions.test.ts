@@ -57,19 +57,18 @@ describe('model source action boundaries', () => {
     }
   })
 
-  it.each([
-    'https://makerworld.com/en/models/1',
-    'https://www.printables.com/model/123-example',
-    'https://www.thingiverse.com/thing:123',
-  ])('delegates source detection for %s without trusting a supplied provider', async (url) => {
-    const input = { libraryId: 'lib', url, provider: 'attacker', userId: 'victim' }
-    expect(await startModelSourceImport(input)).toEqual({ ok: true, id: 'import-id' })
-    expect(mocks.create).toHaveBeenCalledWith('db', {
-      libraryId: 'lib',
-      url,
-      userId: mocks.user.id,
-    })
-  })
+  it.each(['https://makerworld.com/en/models/1', 'https://www.thingiverse.com/thing:123'])(
+    'delegates source detection for %s without trusting a supplied provider',
+    async (url) => {
+      const input = { libraryId: 'lib', url, provider: 'attacker', userId: 'victim' }
+      expect(await startModelSourceImport(input)).toEqual({ ok: true, id: 'import-id' })
+      expect(mocks.create).toHaveBeenCalledWith('db', {
+        libraryId: 'lib',
+        url,
+        userId: mocks.user.id,
+      })
+    },
+  )
 
   it('shows controlled provider errors while hiding unexpected upstream details', async () => {
     mocks.create.mockRejectedValue(new MakerWorldImportError('Save your Thingiverse API token.'))
@@ -82,7 +81,7 @@ describe('model source action boundaries', () => {
     mocks.create.mockRejectedValue(new Error('private-token'))
     const result = await startModelSourceImport({
       libraryId: 'lib',
-      url: 'https://www.printables.com/model/1',
+      url: 'https://www.thingiverse.com/thing:1',
     })
     expect(JSON.stringify(result)).not.toContain('private-token')
     expect(mocks.send).not.toHaveBeenCalled()
