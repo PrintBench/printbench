@@ -1,4 +1,9 @@
-import { parseModelSourceUrl } from '../../../packages/core/src/import/source-router'
+import {
+  parseModelSourceUrl,
+  unsupportedSourceMessage,
+} from '../../../packages/core/src/import/source-router'
+
+export { unsupportedSourceMessage }
 
 export interface Connection {
   id: string

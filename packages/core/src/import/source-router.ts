@@ -34,29 +34,6 @@ export function parseMakerWorldUrl(value: string): {
   return { sourceUrl: `https://makerworld.com/en/models/${externalId}`, externalId, profileId }
 }
 
-export function parsePrintablesUrl(value: string): { sourceUrl: string; externalId: string } {
-  let url: URL
-  try {
-    url = new URL(value)
-  } catch {
-    throw new ImportProviderError('INVALID_URL', 'Enter a Printables model URL')
-  }
-  const match = url.pathname.match(/^\/(?:[a-z]{2}\/)?model\/([1-9]\d{0,15})(?:-[^/]*)?\/?$/)
-  if (
-    url.protocol !== 'https:' ||
-    !['printables.com', 'www.printables.com'].includes(url.hostname) ||
-    url.port ||
-    url.username ||
-    url.password ||
-    !match
-  )
-    throw new ImportProviderError(
-      'INVALID_URL',
-      'Only https://www.printables.com/model/ID model URLs are supported',
-    )
-  return { sourceUrl: `https://www.printables.com/model/${match[1]}`, externalId: match[1]! }
-}
-
 export function parseThingiverseUrl(value: string): { sourceUrl: string; externalId: string } {
   let url: URL
   try {
@@ -80,7 +57,24 @@ export function parseThingiverseUrl(value: string): { sourceUrl: string; externa
   return { sourceUrl: `https://www.thingiverse.com/thing:${match[1]}`, externalId: match[1]! }
 }
 
-export type ModelSourceProvider = 'makerworld' | 'printables' | 'thingiverse'
+export type ModelSourceProvider = 'makerworld' | 'thingiverse'
+
+/**
+ * Why a site people expect to work does not. Printables only gives download links
+ * to a browser that passed its Turnstile check, which a server cannot do and
+ * PrintBench does not try to get around (#239).
+ */
+export function unsupportedSourceMessage(value: string | undefined): string | null {
+  let host: string
+  try {
+    host = new URL(value ?? '').hostname
+  } catch {
+    return null
+  }
+  return ['printables.com', 'www.printables.com'].includes(host)
+    ? 'Printables no longer lets other apps download its files. Download the model from Printables, then upload it to PrintBench.'
+    : null
+}
 
 export function parseModelSourceUrl(value: string): {
   provider: ModelSourceProvider
@@ -101,16 +95,11 @@ export function parseModelSourceUrl(value: string): {
       sourceUrl: parsed.sourceUrl + (parsed.profileId ? `#profileId-${parsed.profileId}` : ''),
     }
   }
-  if (['printables.com', 'www.printables.com'].includes(host)) {
-    const parsed = parsePrintablesUrl(value)
-    return { provider: 'printables', externalId: parsed.externalId, sourceUrl: parsed.sourceUrl }
-  }
   if (['thingiverse.com', 'www.thingiverse.com'].includes(host)) {
     const parsed = parseThingiverseUrl(value)
     return { provider: 'thingiverse', externalId: parsed.externalId, sourceUrl: parsed.sourceUrl }
   }
-  throw new ImportProviderError(
-    'INVALID_URL',
-    'Use a MakerWorld, Printables, or Thingiverse model URL',
-  )
+  const unsupported = unsupportedSourceMessage(value)
+  if (unsupported) throw new ImportProviderError('UNSUPPORTED_SOURCE', unsupported)
+  throw new ImportProviderError('INVALID_URL', 'Use a MakerWorld or Thingiverse model URL')
 }

@@ -1,6 +1,7 @@
 'use client'
 
 import type { UploadMetadata } from '@pb/core'
+import { unsupportedSourceMessage } from '@pb/core/model-sources'
 import { useEffect, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -40,10 +41,11 @@ export function ModelSourceImportForm({
     onBusyChange(pending || active)
   }, [pending, active, onBusyChange])
 
+  const unsupported = unsupportedSourceMessage(url)
   let source = ''
   try {
     const host = new URL(url).hostname.toLowerCase().replace(/^www\./, '')
-    if (['makerworld.com', 'printables.com', 'thingiverse.com'].includes(host)) source = host
+    if (['makerworld.com', 'thingiverse.com'].includes(host)) source = host
   } catch {
     /* Connection help appears once a supported URL is entered. */
   }
@@ -106,7 +108,7 @@ export function ModelSourceImportForm({
           Import a model link
         </h2>
         <p className="mt-1 text-sm text-[var(--color-ink-muted)]">
-          Bring files and details from MakerWorld, Printables, or Thingiverse.
+          Bring files and details from MakerWorld or Thingiverse.
         </p>
       </div>
       <form
@@ -136,13 +138,17 @@ export function ModelSourceImportForm({
             <Input
               type="url"
               required
-              placeholder="Paste a MakerWorld, Printables, or Thingiverse URL"
+              placeholder="Paste a MakerWorld or Thingiverse URL"
               value={url}
               onChange={(event) => setUrl(event.target.value)}
               disabled={pending || active}
             />
           </label>
-          <Button type="submit" disabled={pending || active || !url.trim()} className="shrink-0">
+          <Button
+            type="submit"
+            disabled={pending || active || !url.trim() || unsupported !== null}
+            className="shrink-0"
+          >
             {pending ? 'Starting import…' : active ? 'Import in progress…' : 'Import model'}
           </Button>
         </div>
@@ -160,9 +166,9 @@ export function ModelSourceImportForm({
           </Link>
         </p>
       )}
-      {source === 'printables.com' && (
-        <p className="text-sm text-[var(--color-ink-muted)]">
-          Public free Printables models need no account connection.
+      {unsupported && (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
+          {unsupported}
         </p>
       )}
       {source === 'thingiverse.com' && (

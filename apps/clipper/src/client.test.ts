@@ -38,9 +38,6 @@ describe('clipper request boundaries', () => {
       'https://makerworld.com/en/models/123-example?ref=example#profileId-456',
     )
     expect(result?.sourceUrl).toBe('https://makerworld.com/en/models/123#profileId-456')
-    expect(modelSource('https://www.printables.com/model/9-model?ref=example')?.sourceUrl).toBe(
-      'https://www.printables.com/model/9',
-    )
     expect(modelSource('https://www.thingiverse.com/thing:9')?.sourceUrl).toBe(
       'https://www.thingiverse.com/thing:9',
     )
