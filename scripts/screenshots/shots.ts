@@ -326,6 +326,19 @@ export function shots(models: Record<string, string>): Shot[] {
       },
     },
     { file: 'admin/people.png', url: '/admin/people' },
+    {
+      file: 'admin/people-merge.png',
+      url: '/admin/people',
+      act: async (page) => {
+        await page
+          .getByRole('button', { name: /^Merge .* into someone else$/ })
+          .first()
+          .click()
+        await page.getByRole('combobox', { name: /^Merge / }).click()
+        await page.getByRole('option').first().click()
+        await see(page, /This cannot be undone/)
+      },
+    },
     { file: 'admin/users.png', url: '/admin/users' },
     {
       file: 'admin/users-invite.png',

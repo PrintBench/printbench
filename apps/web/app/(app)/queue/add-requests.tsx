@@ -10,7 +10,8 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { addRequests } from './actions'
 import { endOfDay } from './due-date'
-import { PersonInput, PrioritySelect, RequestForm, type FormOptions } from './request-form'
+import { PersonInput } from './person-input'
+import { PrioritySelect, RequestForm, type FormOptions } from './request-form'
 
 /**
  * The way in to the queue: one request in full, or a pasted list.
