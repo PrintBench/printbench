@@ -54,6 +54,7 @@ export function createBambuWatch(startedAt: number, write: (line: string) => voi
     status: null,
     reportAt: null,
     snapshotDue: null,
+    finished: null,
     changed: false,
     offline: false,
   }

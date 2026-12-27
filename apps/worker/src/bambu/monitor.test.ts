@@ -13,7 +13,13 @@ import {
 } from '@pb/core/bambu-monitor'
 import { startBambuMonitorSignIn } from '@pb/core/bambu-monitor-sign-in'
 import { createDb, schema } from '@pb/db'
-import { claimSnapshot, handleReport, startBambuMonitor, type Printer } from './monitor'
+import {
+  claimSnapshot,
+  handleReport,
+  publishedSnapshot,
+  startBambuMonitor,
+  type Printer,
+} from './monitor'
 
 const START = Date.parse('2026-01-01T00:00:00Z')
 const at = (seconds: number) => new Date(START + seconds * 1_000)
@@ -26,6 +32,7 @@ function printer(): Printer {
     status: null,
     reportAt: null,
     snapshotDue: null,
+    finished: null,
     changed: false,
     offline: false,
   }
@@ -128,6 +135,58 @@ describe('following a Bambu print', () => {
     report(target, 0, { msg: 0, gcode_state: 'PREPARE' })
 
     expect(claimSnapshot(target, new Map(), at(15).getTime())).toBe(true)
+  })
+
+  const finished = {
+    msg: 0,
+    gcode_state: 'FINISH',
+    subtask_id: '1',
+    subtask_name: 'Example part',
+    mc_percent: 100,
+  }
+
+  it('checks a finished printer again after half an hour, then calls it idle', () => {
+    const target = printer()
+    const asked = new Map<string, number>()
+    report(target, 0, finished)
+    for (let seconds = 60; seconds < 1_800; seconds += 60) {
+      report(target, seconds, { msg: 1, nozzle_temper: 25 })
+      expect(claimSnapshot(target, asked, at(seconds).getTime())).toBe(false)
+    }
+    expect(claimSnapshot(target, asked, at(1_800).getTime())).toBe(true)
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'finished', progress: 100 })
+
+    report(target, 1_801, finished)
+    expect(publishedSnapshot(target)).toMatchObject({
+      state: 'idle',
+      jobName: null,
+      progress: null,
+    })
+    // Neither another check nor a return to finished follows.
+    report(target, 4_000, finished)
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'idle' })
+    expect(claimSnapshot(target, asked, at(4_000).getTime())).toBe(false)
+  })
+
+  it('shows the next print, and its own finish, after calling the printer idle', () => {
+    const target = printer()
+    report(target, 0, finished)
+    report(target, 1_800, finished)
+    report(target, 1_810, { msg: 1, subtask_id: '2', subtask_name: 'Next part' })
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'idle' })
+    report(target, 1_820, { msg: 1, gcode_state: 'RUNNING' })
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'printing', jobName: 'Next part' })
+    report(target, 1_900, { msg: 1, gcode_state: 'FINISH' })
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'finished', jobName: 'Next part' })
+  })
+
+  it('shows a finish it only heard about after missing the whole print', () => {
+    const target = printer()
+    report(target, 0, finished)
+    report(target, 1_800, finished)
+    report(target, 9_000, { ...finished, subtask_id: '2', subtask_name: 'Missed part' })
+
+    expect(publishedSnapshot(target)).toMatchObject({ state: 'finished', jobName: 'Missed part' })
   })
 })
 
