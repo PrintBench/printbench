@@ -212,6 +212,8 @@ export function shots(models: Record<string, string>): Shot[] {
         await page.getByRole('textbox', { name: 'Notes' }).fill('E27 to E14, has to take 60 °C.')
         await page.getByRole('combobox', { name: 'Requested by' }).first().fill('Priya')
         await click(page, 'One more')
+        await page.getByRole('combobox', { name: 'Material' }).fill('esun pla+')
+        await page.getByRole('option', { name: /eSun PLA\+/ }).waitFor()
       },
     },
     {
@@ -326,6 +328,19 @@ export function shots(models: Record<string, string>): Shot[] {
       },
     },
     { file: 'admin/people.png', url: '/admin/people' },
+    {
+      file: 'admin/people-merge.png',
+      url: '/admin/people',
+      act: async (page) => {
+        await page
+          .getByRole('button', { name: /^Merge .* into someone else$/ })
+          .first()
+          .click()
+        await page.getByRole('combobox', { name: /^Merge / }).click()
+        await page.getByRole('option').first().click()
+        await see(page, /This cannot be undone/)
+      },
+    },
     { file: 'admin/users.png', url: '/admin/users' },
     {
       file: 'admin/users-invite.png',

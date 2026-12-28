@@ -1,5 +1,6 @@
 // @covers QUEUE-001 QUEUE-002
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import { deletePrint, listPrints, printStats, updatePrint } from './print-service'
@@ -12,6 +13,7 @@ import {
   getRequest,
   linkRequest,
   listRequests,
+  matchPeople,
   openRequestsForModel,
   parseRequestLines,
   queueStats,
@@ -22,6 +24,7 @@ import {
   addRequester,
   deleteRequester,
   listRequesters,
+  mergeRequester,
   pageRequesters,
   renameRequester,
   requesterSuggestions,
@@ -38,6 +41,25 @@ import { updateSettings } from '../settings/settings-service'
  */
 
 /* The parser is pure, so it runs whether or not a database is available. */
+describe('offering people while a name is typed', () => {
+  const people = ['Hayley Gingell', 'Becky Booth', 'Sam', 'Samira Khan']
+
+  it.each([
+    ['', people],
+    ['gin', ['Hayley Gingell']],
+    [' SAM ', ['Sam', 'Samira Khan']],
+    // One letter out, whole or half typed: the person already there, not a second one.
+    ['Haley Gingell', ['Hayley Gingell']],
+    ['Haley', ['Hayley Gingell']],
+    ['Beky', ['Becky Booth']],
+    // Too short to call a slip, and simply somebody else.
+    ['Pam', []],
+    ['Rich Howell', []],
+  ])('offers for %j', (typed, offered) => {
+    expect(matchPeople(people, typed)).toEqual(offered)
+  })
+})
+
 describe('parsing a pasted list', () => {
   it('makes one request per line', () => {
     expect(parseRequestLines('Dragon\nCable clip\nVase')).toEqual([
@@ -714,6 +736,31 @@ describe('print queue', { tags: ['integration'] }, () => {
       await renameRequester(db, person, 'Nan')
       expect((await getRequest(db, id))?.requestedBy).toBe('Nan')
       await expect(renameRequester(db, person, 'SAM')).rejects.toThrow('already on the list')
+    })
+
+    it('merges a second spelling into the first, taking its requests along', async () => {
+      await createRequest(db, { title: 'A', requestedBy: 'Hayley' }, USER)
+      const { id } = await createRequest(db, { title: 'B', requestedBy: 'Haley' }, USER)
+      await createRequest(db, { title: 'C', requestedBy: 'Sam' }, USER)
+      const idOf = async (name: string) =>
+        (await listRequesters(db)).find((person) => person.name === name)!.id
+      const [hayley, haley] = [await idOf('Hayley'), await idOf('Haley')]
+
+      await expect(mergeRequester(db, haley, haley)).rejects.toThrow('somebody else')
+      await expect(mergeRequester(db, haley, randomUUID())).rejects.toThrow('no longer on the list')
+      expect(await mergeRequester(db, haley, hayley)).toEqual({
+        from: 'Haley',
+        into: 'Hayley',
+        requests: 1,
+      })
+
+      expect(await listRequesters(db)).toMatchObject([
+        { name: 'Hayley', requests: 2 },
+        { name: 'Sam', requests: 1 },
+      ])
+      // Removing them later leaves the name that was kept, not the one merged away.
+      await deleteRequester(db, hayley, { eraseName: false })
+      expect((await getRequest(db, id))?.requestedBy).toBe('Hayley')
     })
 
     it('pages through everyone by name, and adds someone once however it is typed', async () => {
