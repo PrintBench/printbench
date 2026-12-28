@@ -26,6 +26,54 @@ export interface SpoolInput {
   catalogSizeUuid?: string | null
 }
 
+/** One filament there is some of, however many spools it is spread over. */
+export interface FilamentOnHand {
+  name: string
+  brand: string | null
+  material: string
+  colorName: string | null
+  colorHex: string | null
+  spools: number
+  remainingG: number
+}
+
+const includes = (text: string, part: string) => text.toLowerCase().includes(part.toLowerCase())
+
+/**
+ * A filament as a request's material: "eSUN PLA+", not just the "PLA" it is
+ * filed under. Product names often repeat the brand or the material already, so
+ * each is added only when it is missing.
+ */
+export function materialLabel(
+  filament: Pick<FilamentOnHand, 'name' | 'brand' | 'material' | 'colorName' | 'colorHex'>,
+): string {
+  const { name, brand, material, colorName, colorHex } = filament
+  return [
+    brand && !includes(name, brand) && brand,
+    name,
+    !includes(name, material) && material,
+    // A request keeps the colour itself; the name matters only when there is none.
+    !colorHex && colorName && !includes(name, colorName) && colorName,
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** Every word has to appear somewhere, so "black esun" finds what "esun pla+ black" does. */
+export function matchFilaments<T extends Omit<FilamentOnHand, 'spools' | 'remainingG'>>(
+  filaments: T[],
+  query: string,
+): T[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return filaments.filter((filament) => {
+    const text = [filament.brand, filament.name, filament.material, filament.colorName]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase()
+    return words.every((word) => text.includes(word))
+  })
+}
+
 /** A catalogue colour as the spool form's picker sees it. */
 export interface CatalogPick {
   variantUuid: string

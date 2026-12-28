@@ -212,6 +212,8 @@ export function shots(models: Record<string, string>): Shot[] {
         await page.getByRole('textbox', { name: 'Notes' }).fill('E27 to E14, has to take 60 °C.')
         await page.getByRole('combobox', { name: 'Requested by' }).first().fill('Priya')
         await click(page, 'One more')
+        await page.getByRole('combobox', { name: 'Material' }).fill('esun pla+')
+        await page.getByRole('option', { name: /eSun PLA\+/ }).waitFor()
       },
     },
     {
