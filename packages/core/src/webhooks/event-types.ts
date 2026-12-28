@@ -33,13 +33,21 @@ export const WEBHOOK_EVENTS = {
   'print.logged': 'A print was logged.',
   'print.updated': 'A logged print was changed.',
   'print.deleted': 'A logged print was deleted.',
-  'printer.job_sent': 'A file was sent to a printer.',
+  'printer.job_sent': 'A file was sent from PrintBench to a printer.',
+  'printer.print_started': 'A printer followed through Bambu Cloud started a print.',
+  'printer.print_paused': 'A printer followed through Bambu Cloud paused its print.',
+  'printer.print_resumed': 'A printer followed through Bambu Cloud resumed a paused print.',
+  'printer.print_completed': 'A printer followed through Bambu Cloud completed a print.',
+  // Bambu gives a cancelled print the same state as a failed one.
+  'printer.print_failed':
+    'A print failed or was cancelled on a printer followed through Bambu Cloud.',
   'filament.created': 'A filament was added.',
   'filament.updated': 'A filament was changed.',
   'filament.archived': 'A filament was archived.',
   'spool.updated': 'A spool was added, changed, weighed or archived.',
   'spool.low': 'A spool’s remaining filament fell to its low-stock warning.',
-  'problems.changed': 'A health check raised or resolved library problems.',
+  'problems.changed':
+    'A health check found new library problems, such as missing files or duplicates, or found that earlier ones were fixed.',
   'settings.updated': 'System settings were changed.',
   'webhook.ping': 'A test event, sent when an admin presses Ping.',
 } as const

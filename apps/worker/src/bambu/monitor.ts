@@ -14,7 +14,9 @@ import {
   readBambuWorkerConfig,
   writeBambuWorkerStatus,
   type BambuAvailability,
+  type BambuSnapshot,
 } from '@pb/core/bambu-monitor'
+import { readBambuPrintEvents, type BambuPrintEvent } from '@pb/core/bambu-print-events'
 import {
   bambuReportTopic,
   BambuBrokerAuthError,
@@ -45,6 +47,19 @@ export type Printer = Config['printers'][number] & {
   reportAt: Date | null
   snapshotDue: number | null
   changed: boolean
+  /** Print events not yet recorded. */
+  events: BambuPrintEvent[]
+}
+
+function snapshotOf(status: BambuPrintStatus | null): BambuSnapshot | null {
+  if (!status?.state) return null
+  return {
+    state: status.state,
+    jobName: status.subtaskName ?? status.fileName,
+    jobId: status.jobId ?? status.subtaskId,
+    progress: status.progress,
+    minutesRemaining: status.minutesRemaining,
+  }
 }
 
 /**
@@ -94,6 +109,12 @@ export function handleReport(printer: Printer, payload: Buffer, now = new Date()
   if (report.type === 'status') {
     printer.status = report.status
     printer.reportAt = now
+    const snapshot = snapshotOf(report.status)
+    if (snapshot) {
+      const { job, events } = readBambuPrintEvents(printer.job, snapshot, Boolean(last?.state))
+      printer.job = job
+      printer.events.push(...events)
+    }
     printer.availability = report.status.state ? 'online' : 'waiting'
     if (completeBaseline(report.status)) printer.snapshotDue = null
     else requestSnapshotSoon(printer, now)
@@ -220,6 +241,9 @@ export function startBambuMonitor(
     )
     if (!updates.length) return
     // Clear before awaiting Postgres so MQTT messages arriving mid-write remain dirty.
+    const events = updates.flatMap((printer) =>
+      printer.events.splice(0).map((event) => ({ printer, event })),
+    )
     for (const printer of updates) printer.changed = false
     try {
       await writeBambuWorkerStatus(
@@ -229,23 +253,19 @@ export function startBambuMonitor(
           printerId: printer.id,
           connectionGeneration: generation!,
           availability: printer.availability,
-          snapshot: printer.status?.state
-            ? {
-                state: printer.status.state,
-                jobName: printer.status.subtaskName ?? printer.status.fileName,
-                jobId: printer.status.jobId ?? printer.status.subtaskId,
-                progress: printer.status.progress,
-                minutesRemaining: printer.status.minutesRemaining,
-              }
-            : null,
+          // Only shown while the printer is online, so with no current status
+          // it can hold the last known job for a restarted worker to go on from.
+          snapshot: snapshotOf(printer.status) ?? printer.job,
           reportAt: printer.reportAt,
           offline: printer.offline,
           updatedAt: stopping ? new Date(0) : now,
         })),
+        events.map(({ printer, event }) => ({ printerId: printer.id, event })),
       )
       if (heartbeat || force) lastWrite = now.getTime()
     } catch (error) {
       for (const printer of updates) printer.changed = true
+      for (const { printer, event } of events.reverse()) printer.events.unshift(event)
       throw error
     }
   }
@@ -346,7 +366,7 @@ export function startBambuMonitor(
       leaseLost = false
       markConnectionLost(printers.values(), brokerFailure)
     }
-    const config = await readBambuWorkerConfig(db)
+    let config = await readBambuWorkerConfig(db)
     if (!config) {
       await closeClient()
       await lease?.end()
@@ -355,12 +375,22 @@ export function startBambuMonitor(
       selection = undefined
       return
     }
-    if (!lease)
+    if (!lease) {
       lease = await claimLease(databaseUrl, () => {
         leaseLost = true
         void closeClient().catch(() => {})
       })
-    if (!lease || signal.aborted) return
+      if (!lease || signal.aborted) return
+      // Another worker may have been following these printers until now. Go on
+      // from what it recorded, or its events would be sent a second time.
+      config = await readBambuWorkerConfig(db)
+      if (!config) return
+      for (const { serial, job } of config.printers) {
+        const known = printers.get(serial)
+        if (known) Object.assign(known, { job, events: [] })
+      }
+    }
+    if (signal.aborted) return
 
     const key = config.printers.map(({ id }) => id).join(',')
     if (generation !== config.generation || selection !== key) {
@@ -386,6 +416,7 @@ export function startBambuMonitor(
             reportAt: null,
             snapshotDue: null,
             changed: true,
+            events: [],
           })
       }
       markConnectionLost(printers.values(), brokerFailure)

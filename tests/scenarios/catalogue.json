@@ -512,6 +512,14 @@
       "source": "guide/maintenance.md"
     },
     {
+      "id": "PRINTER-006",
+      "title": "My webhook hears when a print on a Bambu printer starts, pauses, finishes or fails, even if the worker restarts during it",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "api/webhooks.md"
+    },
+    {
       "id": "QUEUE-001",
       "title": "I request a print and a member works through the queue",
       "persona": "viewer",

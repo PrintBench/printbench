@@ -16,6 +16,7 @@
     "./prints": "./src/services/print-fields.ts",
     "./bambu-cloud": "./src/services/bambu-cloud.ts",
     "./bambu-monitor": "./src/services/bambu-monitor.ts",
+    "./bambu-print-events": "./src/services/bambu-print-events.ts",
     "./bambu-monitor-sign-in": "./src/services/bambu-monitor-sign-in.ts",
     "./blink-cloud": "./src/services/blink-cloud.ts",
     "./blink-monitor": "./src/services/blink-monitor.ts",

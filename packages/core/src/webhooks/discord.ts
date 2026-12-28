@@ -93,7 +93,7 @@ export async function eventSubject(
   event: Pick<DiscordEvent, 'type' | 'data'>,
 ): Promise<string | null> {
   const data = (event.data ?? {}) as Record<string, unknown>
-  const given = data.name ?? data.title
+  const given = data.name ?? data.title ?? data.jobName
   if (typeof given === 'string') return given
 
   const [kind] = event.type.split('.')

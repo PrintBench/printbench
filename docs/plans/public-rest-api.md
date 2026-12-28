@@ -557,16 +557,16 @@ off-the-shelf libraries:
 
 ### 9.5 Event catalogue (v1)
 
-| Area      | Events                                                                                                        |
-| --------- | ------------------------------------------------------------------------------------------------------------- |
-| Models    | `model.created`, `model.updated`, `model.deleted`                                                             |
-| Uploads   | `upload.completed`, `upload.failed`, `import.completed`, `import.failed`                                      |
-| Libraries | `library.created`, `library.updated`, `library.removed`, `scan.completed`, `scan.failed`                      |
-| Queue     | `queue.created`, `queue.updated`, `queue.status_changed`, `queue.deleted`                                     |
-| Prints    | `print.logged`, `print.updated`, `print.deleted`, `printer.job_sent`                                          |
-| Filaments | `filament.created`, `filament.updated`, `filament.archived`, `spool.updated`, `spool.low` (below a threshold) |
-| Health    | `problem.detected`, `problem.resolved`                                                                        |
-| System    | `settings.updated`, `webhook.ping`                                                                            |
+| Area      | Events                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Models    | `model.created`, `model.updated`, `model.deleted`                                                                                                            |
+| Uploads   | `upload.completed`, `upload.failed`, `import.completed`, `import.failed`                                                                                     |
+| Libraries | `library.created`, `library.updated`, `library.removed`, `scan.completed`, `scan.failed`                                                                     |
+| Queue     | `queue.created`, `queue.updated`, `queue.status_changed`, `queue.deleted`                                                                                    |
+| Prints    | `print.logged`, `print.updated`, `print.deleted`, `printer.job_sent`, `printer.print_*` (Bambu Cloud: `started`, `paused`, `resumed`, `completed`, `failed`) |
+| Filaments | `filament.created`, `filament.updated`, `filament.archived`, `spool.updated`, `spool.low` (below a threshold)                                                |
+| Health    | `problem.detected`, `problem.resolved`                                                                                                                       |
+| System    | `settings.updated`, `webhook.ping`                                                                                                                           |
 
 Likes, users and audit events are deliberately not emitted: they are personal or sensitive, and the
 subscription is instance-wide.

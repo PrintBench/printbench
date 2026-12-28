@@ -1,4 +1,4 @@
-// @covers PRINTER-002
+// @covers PRINTER-002 PRINTER-006
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,6 +12,7 @@ import {
   setBambuPrinterSelection,
 } from '@pb/core/bambu-monitor'
 import { startBambuMonitorSignIn } from '@pb/core/bambu-monitor-sign-in'
+import { forgetWebhookInterest } from '@pb/core'
 import { createDb, schema } from '@pb/db'
 import { claimSnapshot, handleReport, startBambuMonitor, type Printer } from './monitor'
 
@@ -28,6 +29,8 @@ function printer(): Printer {
     snapshotDue: null,
     changed: false,
     offline: false,
+    job: null,
+    events: [],
   }
 }
 
@@ -128,6 +131,102 @@ describe('following a Bambu print', () => {
     report(target, 0, { msg: 0, gcode_state: 'PREPARE' })
 
     expect(claimSnapshot(target, new Map(), at(15).getTime())).toBe(true)
+  })
+})
+
+describe('noticing what a Bambu print did', () => {
+  const idle = { msg: 0, gcode_state: 'IDLE' }
+  const first = { msg: 0, gcode_state: 'RUNNING', job_id: '1', subtask_name: 'First part' }
+  const second = { ...first, job_id: '2', subtask_name: 'Second part' }
+  const state = (gcode_state: string) => ({ msg: 1, gcode_state })
+  type Step = [seconds: number, fields: Record<string, unknown>]
+
+  it.each<[string, Step[], string[]]>([
+    [
+      'a print that is paused and resumed on its way to finishing',
+      [
+        [0, idle],
+        [1, { ...first, gcode_state: 'PREPARE' }],
+        [2, state('RUNNING')],
+        [3, state('PAUSE')],
+        [4, { msg: 1, mc_percent: 50 }],
+        [5, state('RUNNING')],
+        [6, state('FINISH')],
+        [7, state('FINISH')],
+        [8, state('IDLE')],
+      ],
+      ['started', 'paused', 'resumed', 'completed'],
+    ],
+    [
+      'a failure, then the same file printed again',
+      [
+        [0, first],
+        [1, state('FAILED')],
+        [2, state('RUNNING')],
+      ],
+      ['failed', 'started'],
+    ],
+    [
+      'an unrecognised state in the middle of a print',
+      [
+        [0, first],
+        [1, state('SOMETHING_ELSE')],
+        [2, state('RUNNING')],
+        [3, state('FINISH')],
+      ],
+      ['completed'],
+    ],
+    ['a printer first heard from in the middle of a print', [[0, first]], []],
+    ['a printer first heard from after a print', [[0, { ...first, gcode_state: 'FINISH' }]], []],
+    [
+      'a print that is over with no word of how it ended',
+      [
+        [0, first],
+        [1, idle],
+      ],
+      [],
+    ],
+    [
+      'a print whose ID and full name arrive after it starts',
+      [
+        [0, idle],
+        [1, { msg: 1, gcode_state: 'PREPARE', subtask_id: '9', gcode_file: 'part.3mf' }],
+        [2, { msg: 1, job_id: '1', subtask_name: 'First part' }],
+      ],
+      ['started'],
+    ],
+    [
+      'the same print after a long silence',
+      [
+        [0, first],
+        [600, first],
+      ],
+      [],
+    ],
+    [
+      'another print after a long silence',
+      [
+        [0, first],
+        [600, second],
+      ],
+      ['started'],
+    ],
+  ])('handles %s', (_case, steps, expected) => {
+    const target = printer()
+    for (const [seconds, fields] of steps) report(target, seconds, fields)
+
+    expect(target.events.map(({ type }) => type.replace('printer.print_', ''))).toEqual(expected)
+  })
+
+  it('waits for the name of a print that starts preparing without one', () => {
+    const target = printer()
+    report(target, 0, idle)
+    report(target, 1, state('PREPARE'))
+    report(target, 2, { msg: 1, subtask_name: 'First part' })
+
+    expect(target.events).toMatchObject([
+      { type: 'printer.print_started', job: { jobName: 'First part' } },
+    ])
   })
 })
 
@@ -381,6 +480,67 @@ describe('the Bambu Cloud monitor', { tags: ['integration'] }, () => {
     await delay(timing.firstRetryMs * 3)
 
     expect(broker.attempts).toHaveLength(1)
+  })
+
+  it('tells webhooks what a print did once each, even if the worker restarts during it', async () => {
+    const webhook = randomUUID()
+    await db.insert(schema.webhooks).values({
+      id: webhook,
+      url: 'https://example.test/hook',
+      secret: 'unused',
+      events: ['printer.print_started', 'printer.print_completed'],
+    })
+    forgetWebhookInterest()
+    const { rows: hosts } = await db.execute<{ id: string; name: string }>(
+      sql`select id, name from print_hosts where bambu_serial = ${first}`,
+    )
+    const host = hosts[0]!
+    const sent = async () =>
+      (
+        await db
+          .select({ type: schema.domainEvents.type, data: schema.domainEvents.data })
+          .from(schema.domainEvents)
+          .where(sql`${schema.domainEvents.data} ->> 'id' = ${host.id}`)
+          .orderBy(schema.domainEvents.occurredAt)
+      ).map(({ type, data }) => ({ type, data }))
+    const data = {
+      id: host.id,
+      href: `/api/v1/printers/${host.id}`,
+      printerName: host.name,
+      jobId: '7',
+      jobName: 'Example part',
+    }
+    const job = { command: 'push_status', msg: 0, job_id: '7', subtask_name: 'Example part' }
+    try {
+      const broker = fakeBroker()
+      const stop = start(broker)
+      await expect.poll(brokerStatus, patience).toBe('waiting')
+      await expect.poll(() => broker.attempts.length, patience).toBe(1)
+      await delay(timing.tickMs * 5)
+      broker.send(first, idle)
+      broker.send(first, { print: { ...job, gcode_state: 'RUNNING' } })
+      await expect.poll(sent, patience).toEqual([{ type: 'printer.print_started', data }])
+      // Losing sight of the printer must not lose track of its print.
+      broker.send(first, switchedOff)
+      await expect.poll(shown, patience).toEqual(['offline', 'waiting'])
+      await stop()
+
+      const restarted = fakeBroker()
+      start(restarted)
+      await expect.poll(() => restarted.attempts.length, patience).toBe(1)
+      await delay(timing.tickMs * 5)
+      restarted.send(first, { print: { ...job, gcode_state: 'FINISH' } })
+      await expect.poll(sent, patience).toEqual([
+        { type: 'printer.print_started', data },
+        { type: 'printer.print_completed', data },
+      ])
+    } finally {
+      await db.delete(schema.webhooks).where(eq(schema.webhooks.id, webhook))
+      await db
+        .delete(schema.domainEvents)
+        .where(sql`${schema.domainEvents.data} ->> 'id' = ${host.id}`)
+      forgetWebhookInterest()
+    }
   })
 
   it('lets one worker connect at a time and hands over when it stops', async () => {
