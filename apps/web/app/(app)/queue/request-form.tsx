@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2, Plus, X } from 'lucide-react'
 import { MAX_NAME, MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
+import { materialLabel, type FilamentOnHand } from '@pb/core/filaments'
 import type { QueuePrinter } from '@pb/core'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
@@ -13,6 +14,7 @@ import { Select } from '@/components/ui/select'
 import { cn } from '@/lib/cn'
 import { addRequest, editRequest, type RequestFields } from './actions'
 import { dayOf, endOfDay } from './due-date'
+import { MaterialInput } from './material-input'
 import { ModelPicker, type PickedModel } from './model-picker'
 
 export interface FormOptions {
@@ -20,6 +22,8 @@ export interface FormOptions {
   people: string[]
   /** Empty when none is set up, or when this person may not choose one. */
   printers: QueuePrinter[]
+  /** What there is to print with, offered as the material. */
+  filaments: FilamentOnHand[]
 }
 
 /** A request as the form starts from it when editing. */
@@ -213,12 +217,16 @@ export function RequestForm({
           <PrioritySelect value={priority} onChange={setPriority} />
         </Field>
 
-        <Field label="Material" htmlFor={`${prefix}-material`}>
-          <Input
+        <Field label="Material" htmlFor={`${prefix}-material`} className="sm:col-span-2">
+          <MaterialInput
+            id={`${prefix}-material`}
+            filaments={options.filaments}
             value={material}
-            maxLength={MAX_NAME}
-            onChange={(event) => setMaterial(event.target.value)}
-            placeholder="PLA, PETG"
+            onChange={setMaterial}
+            onPick={(filament) => {
+              setMaterial(materialLabel(filament))
+              setColorHex(filament.colorHex)
+            }}
           />
         </Field>
 
@@ -227,7 +235,7 @@ export function RequestForm({
         </Field>
 
         {options.printers.length > 0 && (
-          <Field label="Printer" htmlFor={`${prefix}-printer`} className="sm:col-span-2">
+          <Field label="Printer" htmlFor={`${prefix}-printer`}>
             <PrinterSelect
               printers={options.printers}
               current={request?.printer ?? null}

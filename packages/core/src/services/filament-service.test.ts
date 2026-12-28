@@ -11,7 +11,10 @@ import {
   editFilament,
   editSpool,
   getPrintUsage,
+  listFilamentsOnHand,
   listSpools,
+  matchFilaments,
+  materialLabel,
   measureSpool,
   spoolHistory,
   spoolPrints,
@@ -44,6 +47,19 @@ describe('filament input and permissions', () => {
     ).toEqual([{ spoolId: LIB, grams: 0.3 }])
     expect(() => combineUsage([{ spoolId: LIB, grams: -1 }])).toThrow()
     expect(() => combineUsage([{ spoolId: 'bad', grams: 1 }])).toThrow()
+  })
+  it('finds a filament by any words that describe it and names it without repeats', () => {
+    const base = { colorName: null, colorHex: '#111111' }
+    const esun = { ...base, brand: 'eSUN', name: 'PLA+', material: 'PLA', colorName: 'Black' }
+    const prusa = { ...base, brand: 'Prusament', name: 'Prusament PLA', material: 'PLA' }
+    const silk = { ...base, brand: null, name: 'Silk', material: 'PLA', colorName: 'Gold' }
+    const all = [esun, prusa, silk]
+    expect(matchFilaments(all, 'esun pla+')).toEqual([esun])
+    expect(matchFilaments(all, ' BLACK  esun')).toEqual([esun])
+    expect(matchFilaments(all, 'pla')).toEqual(all)
+    expect(matchFilaments(all, 'esun petg')).toEqual([])
+    expect(all.map(materialLabel)).toEqual(['eSUN PLA+', 'Prusament PLA', 'Silk PLA'])
+    expect(materialLabel({ ...silk, colorHex: null })).toBe('Silk PLA Gold')
   })
   it('allows shared browsing and member management', () => {
     expect(can({ id: 'v', role: 'viewer' }, 'filament:view')).toBe(true)
@@ -293,6 +309,18 @@ describe('filament inventory with Postgres', { tags: ['integration'] }, () => {
     await archiveSpool(db, c.id, true)
     await archiveFilament(db, d.filamentId, true)
     expect(await countEmptySpools(db)).toBe(before + 1)
+  })
+  it('offers what is on hand once per filament, without empty or archived spools', async () => {
+    const filament = { name: 'On Hand PLA+', brand: 'Test', material: 'PLA', colorHex: '#222222' }
+    await add({ filament, remainingG: 300 })
+    await add({ filament, remainingG: 450 })
+    await add({ filament: { ...filament, colorHex: '#ffffff' }, remainingG: 0 })
+    const spool = await add({ filament: { ...filament, colorHex: '#ff0000' } })
+    await archiveSpool(db, spool.id, true)
+    const retired = await add({ filament: { ...filament, colorHex: '#00ff00' } })
+    await archiveFilament(db, retired.filamentId, true)
+    const found = (await listFilamentsOnHand(db)).filter((f) => f.name === filament.name)
+    expect(found).toEqual([{ ...filament, colorName: null, spools: 2, remainingG: 750 }])
   })
   it('handles missing prices, explicit costs and a return to automatic cost', async () => {
     const a = await add({ purchaseCost: null })
