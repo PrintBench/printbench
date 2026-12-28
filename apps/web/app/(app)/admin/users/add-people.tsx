@@ -291,7 +291,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface-2)] p-3">
       <p className="text-xs font-medium">{label}</p>
-      <div className="mt-1.5 flex items-center gap-2">
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
         <code className="min-w-0 flex-1 truncate font-mono text-xs">{value}</code>
         <CopyButton value={value} />
       </div>
@@ -299,22 +299,44 @@ function CopyRow({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** Expects a wrapping flex row, so that the link can take a line of its own below it. */
 function CopyButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setFailed(false)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Clipboard access needs HTTPS or localhost; plenty of LAN installs have neither.
+      setFailed(true)
+    }
+  }
 
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      onClick={() => {
-        void navigator.clipboard.writeText(value).then(() => {
-          setCopied(true)
-          setTimeout(() => setCopied(false), 2000)
-        })
-      }}
-    >
-      {copied ? <Check /> : <Copy />}
-      {copied ? 'Copied' : 'Copy link'}
-    </Button>
+    <>
+      <Button variant="secondary" size="sm" onClick={copy}>
+        {copied ? <Check /> : <Copy />}
+        {copied ? 'Copied' : 'Copy link'}
+      </Button>
+      {/* The link is cut short or not shown at all elsewhere, so show it in full. */}
+      {failed && (
+        <div className="order-last w-full space-y-1">
+          <p role="status" className="text-xs">
+            Select the link and copy it using your browser.
+          </p>
+          <Input
+            aria-label="Link to copy"
+            value={value}
+            readOnly
+            autoComplete="off"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </div>
+      )}
+    </>
   )
 }
