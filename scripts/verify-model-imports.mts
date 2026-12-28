@@ -165,10 +165,10 @@ try {
   const page = await get('/upload')
   const uploadHtml = await page.text()
   check(
-    'upload page includes local and three-provider imports',
+    'upload page includes local and model-site imports',
     page.status === 200 &&
       uploadHtml.includes('Import from model sites') &&
-      uploadHtml.includes('Printables') &&
+      uploadHtml.includes('MakerWorld') &&
       uploadHtml.includes('Thingiverse') &&
       uploadHtml.includes('Drop files or folders here'),
   )

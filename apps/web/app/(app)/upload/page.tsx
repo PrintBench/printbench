@@ -61,7 +61,7 @@ export default async function UploadPage({
     <>
       <PageHeader
         title="Upload"
-        description="Upload files or import a MakerWorld, Printables, or Thingiverse model into a writable library."
+        description="Upload files or import a MakerWorld or Thingiverse model into a writable library."
       />
       <UploadWorkspace targets={targets} options={options} />
     </>

@@ -195,9 +195,11 @@ export async function createModelSourceImport(
   let parsed: ReturnType<typeof parseModelSourceUrl>
   try {
     parsed = parseModelSourceUrl(input.url)
-  } catch {
+  } catch (error) {
     throw new MakerWorldImportError(
-      'Enter a MakerWorld, Printables, or Thingiverse model-page URL.',
+      error instanceof ImportProviderError && error.code === 'UNSUPPORTED_SOURCE'
+        ? error.message
+        : 'Enter a MakerWorld or Thingiverse model-page URL.',
     )
   }
   const [library] = await db
@@ -361,14 +363,12 @@ async function runMakerWorldImport(
     const token =
       parsed.provider === 'makerworld'
         ? decryptSecret(credential?.makerWorldCookieEncrypted)
-        : parsed.provider === 'thingiverse'
-          ? decryptSecret(credential?.thingiverseTokenEncrypted)
-          : ''
-    if (!token && parsed.provider !== 'printables')
+        : decryptSecret(credential?.thingiverseTokenEncrypted)
+    if (!token)
       throw new MakerWorldImportError(
         `Your ${parsed.provider === 'makerworld' ? 'MakerWorld cookie' : 'Thingiverse API token'} is unavailable. Save it again.`,
       )
-    const model = await deps.fetchModel(job.sourceUrl, token ?? '')
+    const model = await deps.fetchModel(job.sourceUrl, token)
     const identity = parseModelSourceUrl(model.sourceUrl)
     if (
       identity.provider !== parsed.provider ||
@@ -387,7 +387,7 @@ async function runMakerWorldImport(
     // existing library model or treats someone else's folder as staging space.
     const folder = `${parsed.provider}-${parsed.externalId}-${job.id}`
     const download = (url: string, kind: SourceFileFormat | 'image') =>
-      deps.download(url, kind, { provider: parsed.provider, token: token ?? '' })
+      deps.download(url, kind, { provider: parsed.provider, token })
     const staged: { from: string; to: string }[] = []
     for (const file of model.files) {
       const fileId = 'profileId' in file ? file.profileId : file.id
@@ -520,12 +520,7 @@ async function runMakerWorldImport(
               modelId: imported.id,
               url: model.sourceUrl,
               host: new URL(model.sourceUrl).hostname,
-              title:
-                parsed.provider === 'makerworld'
-                  ? 'MakerWorld'
-                  : parsed.provider === 'printables'
-                    ? 'Printables'
-                    : 'Thingiverse',
+              title: parsed.provider === 'makerworld' ? 'MakerWorld' : 'Thingiverse',
             })
             .onConflictDoNothing()
         })

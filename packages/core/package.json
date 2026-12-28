@@ -11,6 +11,7 @@
     "./demo": "./src/config/demo.ts",
     "./requests": "./src/services/request-lines.ts",
     "./schedule": "./src/scan/schedule-presets.ts",
+    "./model-sources": "./src/import/source-router.ts",
     "./health": "./src/health/problem-kinds.ts",
     "./prints": "./src/services/print-fields.ts",
     "./bambu-cloud": "./src/services/bambu-cloud.ts",

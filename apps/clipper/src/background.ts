@@ -1,5 +1,11 @@
 import { browser } from './browser'
-import { errorMessage, modelSource, submitImport, type ImportInput } from './client'
+import {
+  errorMessage,
+  modelSource,
+  submitImport,
+  unsupportedSourceMessage,
+  type ImportInput,
+} from './client'
 import { addToHistory, finishSubmission, readConnection, rememberLibrary } from './storage'
 
 type SendMessage = ImportInput & { connectionId: string; title: string }
@@ -9,6 +15,9 @@ async function sendImport({ libraryId, url, connectionId, title }: SendMessage) 
   if (!connection || connection.id !== connectionId) {
     throw new Error('The PrintBench connection changed. Reopen the popup and try again.')
   }
+  // Recent imports can still offer to resend a link from a site that has since stopped working.
+  const unsupported = unsupportedSourceMessage(url)
+  if (unsupported) throw new Error(unsupported)
   const source = modelSource(url)
   if (!source || !libraryId) throw new Error('Choose a library and open a supported model page.')
   const input = { libraryId, url: source.sourceUrl }

@@ -40,26 +40,22 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 describe('external source transport', () => {
   it.each([
-    'http://media.printables.com/file.jpg',
-    'https://api.printables.com/graphql/other',
-    'https://user@media.printables.com/file',
-    'https://media.printables.com.evil.test/file',
-    'https://media.printables.com:8000/file',
-  ])('rejects unsupported Printables destination %s', (url) =>
-    expect(() => validateSourceRemoteUrl('printables', url, url.includes('/graphql'))).toThrow(),
+    'http://cdn.thingiverse.com/file.jpg',
+    'https://api.thingiverse.com/things/123',
+    'https://user@cdn.thingiverse.com/file',
+    'https://cdn.thingiverse.com.evil.test/file',
+    'https://cdn.thingiverse.com:8000/file',
+  ])('rejects unsupported download destination %s', (url) =>
+    expect(() => validateSourceRemoteUrl('thingiverse', url)).toThrow(),
   )
-  it('allows only Printables GraphQL POST and pins DNS', async () => {
+  it('pins DNS to the address it checked', async () => {
     serve([{ status: 200, body: '{}' }])
-    await requestSourceJson('printables', 'https://api.printables.com/graphql', {
-      ...options,
-      method: 'POST',
-      body: '{"query":"query{print(id:1){id}}"}',
-    })
+    await requestSourceJson('thingiverse', 'https://api.thingiverse.com/things/123', options)
     const args = mocks.request.mock.calls[0]!
-    expect(args[1].method).toBe('POST')
+    expect(args[1].method).toBe('GET')
     expect(args[1].rejectUnauthorized).toBeUndefined()
     const callback = vi.fn()
-    args[1].lookup('api.printables.com', { all: true }, callback)
+    args[1].lookup('api.thingiverse.com', { all: true }, callback)
     expect(callback).toHaveBeenCalledWith(null, [{ address: '8.8.8.8', family: 4 }])
   })
   it('rejects mixed public and private DNS results', async () => {
@@ -68,7 +64,7 @@ describe('external source transport', () => {
       { address: '10.0.0.1', family: 4 },
     ])
     await expect(
-      requestSourceJson('printables', 'https://api.printables.com/graphql', options),
+      requestSourceJson('thingiverse', 'https://api.thingiverse.com/things/123', options),
     ).rejects.toThrow('not public')
     expect(mocks.request).not.toHaveBeenCalled()
   })
@@ -87,14 +83,14 @@ describe('external source transport', () => {
   it('bounds streaming metadata bodies', async () => {
     serve([{ status: 200, body: 'x'.repeat(101) }])
     await expect(
-      requestSourceJson('printables', 'https://api.printables.com/graphql', options),
+      requestSourceJson('thingiverse', 'https://api.thingiverse.com/things/123', options),
     ).rejects.toThrow('limits')
   })
   it('bounds a stalled DNS lookup', async () => {
     vi.useFakeTimers()
     mocks.lookup.mockReturnValue(new Promise(() => undefined))
     const pending = expect(
-      requestSourceJson('printables', 'https://api.printables.com/graphql', options),
+      requestSourceJson('thingiverse', 'https://api.thingiverse.com/things/123', options),
     ).rejects.toThrow('timed out')
     await vi.advanceTimersByTimeAsync(1000)
     await pending

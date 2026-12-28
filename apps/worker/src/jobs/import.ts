@@ -8,7 +8,6 @@ import { getDb } from '@pb/db'
 import {
   processMakerWorldImport,
   fetchMakerWorldModel,
-  fetchPrintablesModel,
   fetchThingiverseModel,
   parseModelSourceUrl,
   downloadMakerWorldFile,
@@ -26,7 +25,6 @@ export async function handleMakerWorldImport(
     await processMakerWorldImport(getDb(), payload.importId, {
       fetchModel: (url, credential) => {
         const { provider } = parseModelSourceUrl(url)
-        if (provider === 'printables') return fetchPrintablesModel(url)
         if (provider === 'thingiverse') return fetchThingiverseModel(url, credential)
         return fetchMakerWorldModel(url, credential)
       },

@@ -1,4 +1,5 @@
 // @covers IMPORT-004
+// @bug #239
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const connection = { id: 'connection', origin: 'https://example.test', token: 'example' }
@@ -41,12 +42,16 @@ async function startClipper(
   return {
     store,
     history: () => readHistory(connection),
-    clip: (model: number, libraryId = 'library') =>
+    clip: (
+      model: number,
+      libraryId = 'library',
+      url = 'https://www.thingiverse.com/thing:' + model,
+    ) =>
       new Promise((resolve) =>
         listener(
           {
             libraryId,
-            url: 'https://www.printables.com/model/' + model,
+            url,
             title: 'Model ' + model,
             connectionId: connection.id,
           },
@@ -57,7 +62,7 @@ async function startClipper(
   }
 }
 
-const accept = (url: string) => Response.json({ id: 'import-' + url.split('/').at(-1) })
+const accept = (url: string) => Response.json({ id: 'import-' + url.split(':').at(-1) })
 
 beforeEach(() => vi.unstubAllGlobals())
 
@@ -89,7 +94,7 @@ describe('clipper history', () => {
 
   it('shows why a model was not accepted without losing the others', async () => {
     const clipper = await startClipper((url) =>
-      url.endsWith('/2')
+      url.endsWith(':2')
         ? Response.json({ detail: 'That library is read-only.' }, { status: 400 })
         : accept(url),
     )
@@ -100,19 +105,28 @@ describe('clipper history', () => {
     ])
   })
 
+  it('says what to do instead when an old Printables clip is sent again', async () => {
+    const clipper = await startClipper(accept)
+    const url = 'https://www.printables.com/model/9'
+    expect(await clipper.clip(9, 'library', url)).toEqual({
+      error: expect.stringContaining('Download the model from Printables, then upload it'),
+    })
+    expect(await clipper.history()).toEqual([])
+  })
+
   it('does not bring the history back when disconnected while sending', async () => {
     let answer!: (response: Response) => void
     const clipper = await startClipper(() => new Promise((resolve) => (answer = resolve)))
     const sent = clipper.clip(1)
     await vi.waitFor(() => expect(answer).toBeTypeOf('function'))
     clipper.store.clear()
-    answer(accept('/1'))
+    answer(accept(':1'))
     await sent
     expect(await clipper.history()).toEqual([])
   })
 
   it('carries over the import an older version was following', async () => {
-    const input = { libraryId: 'library', url: 'https://www.printables.com/model/9' }
+    const input = { libraryId: 'library', url: 'https://www.thingiverse.com/thing:9' }
     const clipper = await startClipper(accept, {
       latestImport: { connectionId: connection.id, input, id: 'import-9' },
     })

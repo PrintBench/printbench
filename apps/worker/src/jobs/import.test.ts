@@ -9,7 +9,6 @@ import type { MakerWorldImportDependencies } from '../../../../packages/core/src
 const mocks = vi.hoisted(() => ({
   process: vi.fn(),
   makerworld: vi.fn(),
-  printables: vi.fn(),
   thingiverse: vi.fn(),
   downloadMakerworld: vi.fn(),
   downloadSource: vi.fn(),
@@ -19,7 +18,6 @@ vi.mock('@pb/core', async (original) => ({
   ...(await original<typeof import('@pb/core')>()),
   processMakerWorldImport: mocks.process,
   fetchMakerWorldModel: mocks.makerworld,
-  fetchPrintablesModel: mocks.printables,
   fetchThingiverseModel: mocks.thingiverse,
   downloadMakerWorldFile: mocks.downloadMakerworld,
   downloadSourceFile: mocks.downloadSource,
@@ -31,7 +29,7 @@ vi.mock('@pb/jobs', async (original) => ({
 }))
 import { handleMakerWorldImport } from './import'
 
-const context = { provider: 'printables' as const, token: '' }
+const context = { provider: 'thingiverse' as const, token: 'own-token' }
 const triangle = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0])
 function threeMf(): Buffer {
   return Buffer.from(
@@ -69,22 +67,19 @@ function runWith(callback: (deps: MakerWorldImportDependencies) => Promise<void>
 beforeEach(() => {
   vi.resetAllMocks()
   mocks.makerworld.mockResolvedValue({ title: 'MakerWorld' })
-  mocks.printables.mockResolvedValue({ title: 'Printables' })
   mocks.thingiverse.mockResolvedValue({ title: 'Thingiverse' })
 })
 
 describe('model source import worker', () => {
-  it('dispatches each source to its own provider and never gives Printables an account credential', async () => {
+  it('dispatches each source to its own provider with its own credential', async () => {
     await runWith(async (deps) => {
       await deps.fetchModel('https://makerworld.com/en/models/123', 'mw-token')
-      await deps.fetchModel('https://www.printables.com/model/123-model', 'unrelated-token')
       await deps.fetchModel('https://www.thingiverse.com/thing:123', 'tv-token')
     })
     expect(mocks.makerworld).toHaveBeenCalledWith(
       'https://makerworld.com/en/models/123',
       'mw-token',
     )
-    expect(mocks.printables).toHaveBeenCalledWith('https://www.printables.com/model/123-model')
     expect(mocks.thingiverse).toHaveBeenCalledWith(
       'https://www.thingiverse.com/thing:123',
       'tv-token',
@@ -97,7 +92,6 @@ describe('model source import worker', () => {
       }),
     ).rejects.toThrow('model URL')
     expect(mocks.makerworld).not.toHaveBeenCalled()
-    expect(mocks.printables).not.toHaveBeenCalled()
     expect(mocks.thingiverse).not.toHaveBeenCalled()
   })
   it('validates a 3MF download and deletes its temporary file after consumption', async () => {
@@ -105,11 +99,14 @@ describe('model source import worker', () => {
     downloadBytes(bytes)
     await runWith(async (deps) => {
       expect(
-        await consume(await deps.download('https://files.printables.com/cube.3mf', '3mf', context)),
+        await consume(await deps.download('https://cdn.thingiverse.com/cube.3mf', '3mf', context)),
       ).toEqual(bytes)
     })
     expect(mocks.downloadMakerworld).not.toHaveBeenCalled()
-    expect(mocks.downloadSource.mock.calls[0]?.[3]).toEqual({ maxBytes: 536870912, token: '' })
+    expect(mocks.downloadSource.mock.calls[0]?.[3]).toEqual({
+      maxBytes: 536870912,
+      token: 'own-token',
+    })
     await expect(readFile(mocks.downloadSource.mock.calls[0]![2] as string)).rejects.toMatchObject({
       code: 'ENOENT',
     })
@@ -144,7 +141,7 @@ describe('model source import worker', () => {
       downloadBytes(Buffer.from('<html>Access denied</html>'))
       await expect(
         runWith(async (deps) => {
-          await deps.download('https://files.printables.com/model', format, context)
+          await deps.download('https://cdn.thingiverse.com/model', format, context)
         }),
       ).rejects.toThrow()
       await expect(
@@ -159,7 +156,7 @@ describe('model source import worker', () => {
     downloadBytes(bytes)
     await expect(
       runWith(async (deps) => {
-        await deps.download('https://files.printables.com/model.stl', 'stl', context)
+        await deps.download('https://cdn.thingiverse.com/model.stl', 'stl', context)
       }),
     ).rejects.toThrow('complete 3D geometry')
   })
@@ -185,7 +182,7 @@ describe('model source import worker', () => {
     downloadBytes(bytes)
     await runWith(async (deps) => {
       const image = await consume(
-        await deps.download('https://media.printables.com/image.png', 'image', context),
+        await deps.download('https://cdn.thingiverse.com/image.png', 'image', context),
       )
       expect(await sharp(image).metadata()).toMatchObject({
         width: 1200,
@@ -199,7 +196,7 @@ describe('model source import worker', () => {
     downloadBytes(Buffer.from('<svg></svg>'))
     await expect(
       runWith(async (deps) => {
-        await deps.download('https://media.printables.com/image.svg', 'image', context)
+        await deps.download('https://cdn.thingiverse.com/image.svg', 'image', context)
       }),
     ).rejects.toThrow('Unsupported artwork')
     await expect(readFile(mocks.downloadSource.mock.calls[0]![2] as string)).rejects.toMatchObject({
@@ -209,7 +206,7 @@ describe('model source import worker', () => {
   it('requires trusted source context before opening a download', async () => {
     await expect(
       runWith(async (deps) => {
-        await deps.download('https://files.printables.com/model.stl', 'stl')
+        await deps.download('https://cdn.thingiverse.com/model.stl', 'stl')
       }),
     ).rejects.toThrow('context')
     expect(mocks.downloadSource).not.toHaveBeenCalled()
