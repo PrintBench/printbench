@@ -1,5 +1,5 @@
 // @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 USER-003 API-001
-// @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f
+// @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247 c348b40
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -698,6 +698,69 @@ test('everyone manages their own API tokens on the API page, and an admin anyone
 })
 
 /*
+ * Browsers offer no clipboard on plain HTTP, except on localhost where these tests
+ * run, so take it away. The admin must still be able to get at what they came for.
+ */
+test('an invitation link and a webhook secret can be copied by hand over plain HTTP', async ({
+  page,
+}) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const email = `copy-${run}@example.test`
+  const password = randomUUID()
+  const selected = () =>
+    page.evaluate(() => {
+      const input = document.activeElement as HTMLInputElement
+      return input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0)
+    })
+  try {
+    await createThrowawayAccount(db, { name: 'Copy Admin', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'admin' WHERE email = ${email}`)
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Navigator.prototype, 'clipboard')
+    })
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.waitForURL('http://localhost:3000/')
+
+    await page.goto('/admin/users')
+    expect(await page.evaluate(() => 'clipboard' in navigator)).toBe(false)
+    await page.getByRole('button', { name: 'Invite someone' }).click()
+    await page.getByRole('button', { name: 'Create link', exact: true }).click()
+    // Reloaded, only the list of unused invitations can still give the link.
+    await expect(page.getByText('Invitation link', { exact: true })).toBeVisible()
+    await page.reload()
+    await page.getByRole('button', { name: 'Copy link', exact: true }).click()
+    await page.getByLabel('Link to copy').click()
+    const invite = await db.execute<{ token: string }>(sql`
+      SELECT i.token FROM invitations i JOIN "user" u ON u.id = i.created_by WHERE u.email = ${email}`)
+    expect(await selected()).toBe(`http://localhost:3000/invite/${invite.rows[0]!.token}`)
+
+    await page.goto('/admin/webhooks')
+    await page.getByRole('button', { name: 'Add a webhook' }).click()
+    await page.getByLabel('Address').fill(`https://example.com/${run}`)
+    await page.getByRole('button', { name: 'Add webhook', exact: true }).click()
+    const secret = page.getByLabel('Signing secret')
+    await expect(secret).not.toHaveValue('')
+    await page.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(page.getByText('Select the secret and copy it using your browser.')).toBeVisible()
+    await secret.click()
+    expect(await selected()).toBe(await secret.inputValue())
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM webhooks WHERE url = ${`https://example.com/${run}`}`)
+      await db.execute(sql`DELETE FROM invitations WHERE created_by IN
+        (SELECT id FROM "user" WHERE email = ${email})`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+/*
  * Pocket and the API save a filament before its first spool. The web list was
  * built from spools alone, so such a filament was missing until it had one.
  */
@@ -743,6 +806,85 @@ test('a filament saved without a spool is listed and can be given one', async ({
       await db.execute(sql`DELETE FROM filament_spools WHERE filament_id IN
         (SELECT id FROM filaments WHERE name = ${name})`)
       await db.execute(sql`DELETE FROM filaments WHERE name = ${name}`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+/*
+ * Most LAN installs are plain HTTP, where the browser has no crypto.randomUUID.
+ * These tests run on localhost, which does, so take it away before the page loads.
+ */
+test('a print can be logged and edited over plain HTTP', async ({ page }) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const library = randomUUID()
+  const email = `print-${run}@example.test`
+  const password = randomUUID()
+  try {
+    await createThrowawayAccount(db, { name: 'Print Member', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'member' WHERE email = ${email}`)
+    await db.insert(schema.libraries).values({
+      id: library,
+      name: 'Print history',
+      kind: 'managed',
+      backend: 'local',
+      path: path.join(process.env.SMOKE_ROOT!, `prints-${run}`),
+    })
+    await db.insert(schema.models).values({
+      libraryId: library,
+      path: 'Bracket',
+      name: 'Bracket',
+      slug: 'bracket',
+      publicId: run,
+    })
+
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Crypto.prototype, 'randomUUID')
+    })
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+    async function attemptSignIn() {
+      const response = page.waitForResponse(
+        (result) =>
+          result.request().method() === 'POST' &&
+          new URL(result.url()).pathname === '/api/auth/sign-in/email',
+      )
+      await signIn.click()
+      return response
+    }
+
+    let response = await attemptSignIn()
+    // The browser tests share one local IP and can fill Better Auth's sign-in window.
+    if (response.status() === 429) {
+      const seconds = Number(await response.headerValue('x-retry-after'))
+      expect(seconds).toBeGreaterThan(0)
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      response = await attemptSignIn()
+    }
+    expect(response.ok()).toBe(true)
+    await page.waitForURL('http://localhost:3000/')
+
+    await page.goto(`/models/${run}`)
+    expect(await page.evaluate(() => 'randomUUID' in crypto)).toBe(false)
+    await page.getByRole('button', { name: 'Log a print', exact: true }).click()
+    await page.getByLabel('Notes', { exact: true }).fill('Warped at one corner')
+    await page.getByRole('button', { name: 'Log print', exact: true }).click()
+    await expect(
+      page.getByRole('paragraph').filter({ hasText: 'Warped at one corner' }),
+    ).toBeVisible()
+
+    await page.getByRole('button', { name: 'Edit this print', exact: true }).click()
+    await page.getByLabel('Notes', { exact: true }).fill('Fixed with a brim')
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Fixed with a brim' })).toBeVisible()
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM libraries WHERE id = ${library}`)
       await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
     } finally {
       await pool.end()

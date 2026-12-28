@@ -59,6 +59,7 @@ function when(value: string) {
 /** A secret on screen: shown once after it is made, or on request. */
 function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
   return (
     <div className="grid gap-2 rounded-md border border-[var(--color-border)] p-3">
       <label className="grid gap-1 text-sm">
@@ -84,8 +85,11 @@ function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void 
             try {
               await navigator.clipboard.writeText(secret)
               setCopied(true)
+              setFailed(false)
             } catch {
+              // Clipboard access needs HTTPS or localhost; plenty of LAN installs have neither.
               setCopied(false)
+              setFailed(true)
             }
           }}
         >
@@ -95,6 +99,11 @@ function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void 
           Hide
         </Button>
       </div>
+      {failed && (
+        <p role="status" className="text-xs">
+          Select the secret and copy it using your browser.
+        </p>
+      )}
     </div>
   )
 }
