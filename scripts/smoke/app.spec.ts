@@ -1,5 +1,5 @@
 // @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 USER-003 API-001
-// @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f
+// @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -742,6 +742,66 @@ test('a filament saved without a spool is listed and can be given one', async ({
       await db.execute(sql`DELETE FROM filament_spools WHERE filament_id IN
         (SELECT id FROM filaments WHERE name = ${name})`)
       await db.execute(sql`DELETE FROM filaments WHERE name = ${name}`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+/*
+ * Most LAN installs are plain HTTP, where the browser has no crypto.randomUUID.
+ * These tests run on localhost, which does, so take it away before the page loads.
+ */
+test('a print can be logged and edited over plain HTTP', async ({ page }) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const library = randomUUID()
+  const email = `print-${run}@example.test`
+  const password = randomUUID()
+  try {
+    await createThrowawayAccount(db, { name: 'Print Member', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'member' WHERE email = ${email}`)
+    await db.insert(schema.libraries).values({
+      id: library,
+      name: 'Print history',
+      kind: 'managed',
+      backend: 'local',
+      path: path.join(process.env.SMOKE_ROOT!, `prints-${run}`),
+    })
+    await db.insert(schema.models).values({
+      libraryId: library,
+      path: 'Bracket',
+      name: 'Bracket',
+      slug: 'bracket',
+      publicId: run,
+    })
+
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(Crypto.prototype, 'randomUUID')
+    })
+    await page.goto('/login')
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.waitForURL('http://localhost:3000/')
+
+    await page.goto(`/models/${run}`)
+    expect(await page.evaluate(() => 'randomUUID' in crypto)).toBe(false)
+    await page.getByRole('button', { name: 'Log a print', exact: true }).click()
+    await page.getByLabel('Notes', { exact: true }).fill('Warped at one corner')
+    await page.getByRole('button', { name: 'Log print', exact: true }).click()
+    await expect(
+      page.getByRole('paragraph').filter({ hasText: 'Warped at one corner' }),
+    ).toBeVisible()
+
+    await page.getByRole('button', { name: 'Edit this print', exact: true }).click()
+    await page.getByLabel('Notes', { exact: true }).fill('Fixed with a brim')
+    await page.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await expect(page.getByRole('paragraph').filter({ hasText: 'Fixed with a brim' })).toBeVisible()
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM libraries WHERE id = ${library}`)
       await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
     } finally {
       await pool.end()

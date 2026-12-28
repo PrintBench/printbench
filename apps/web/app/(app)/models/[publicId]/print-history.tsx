@@ -36,6 +36,7 @@ import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/cn'
+import { randomKey } from '@/lib/random-key'
 import {
   editPrint,
   readSlicerSettings,
@@ -455,7 +456,7 @@ function PrintForm({
   const offerCamera = cameraJobs.length > 0 && !initial?.cameraPictures.length
   const [cameraJobId, setCameraJobId] = useState(offerCamera ? (suggestedCameraJobId ?? '') : '')
   const cameraJob = cameraJobs.find((job) => job.id === cameraJobId)
-  const [recordingKey] = useState(() => crypto.randomUUID())
+  const [recordingKey] = useState(randomKey)
   const [usageRows, setUsageRows] = useState(() =>
     (initial?.filamentUsage ?? []).map((row) => ({
       spoolId: row.spoolId,
