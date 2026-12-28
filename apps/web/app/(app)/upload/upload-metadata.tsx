@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import { X } from 'lucide-react'
 import type { UploadMetadata, uploadOptions } from '@pb/core'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { SuggestInput } from '@/components/ui/suggest-input'
 
 export type Options = Awaited<ReturnType<typeof uploadOptions>>
 
@@ -25,40 +25,64 @@ function useNames() {
       setNames(values)
       setDraft('')
     },
+    /** One chosen from the list, whatever part of it had been typed. */
+    pick(value: string) {
+      setNames([...names, value])
+      setDraft('')
+    },
     remove(value: string) {
       setNames(names.filter((n) => n !== value))
     },
   }
 }
 
+const willBeCreated = (typed: string, kind: string) => (
+  <>
+    &ldquo;{typed}&rdquo; will be added as a new {kind}.
+  </>
+)
+
 function Names({
   label,
+  kind,
+  isKnown,
   options,
   field,
   limit,
   maxLength,
 }: {
   label: string
+  /** One of them, as in "a new tag". */
+  kind: string
+  /** For a name that exists but is not offered under exactly that name. */
+  isKnown?: (name: string) => boolean
   options: string[]
   field: ReturnType<typeof useNames>
   limit: number
   maxLength: number
 }) {
   const id = useId()
+  const chosen = (name: string) => field.names.some((n) => n.toLowerCase() === name.toLowerCase())
   return (
     <div className="min-w-0 space-y-2">
       <label className="block font-medium" htmlFor={id}>
         {label}
       </label>
       <div className="flex gap-2">
-        <Input
+        <SuggestInput
           id={id}
-          list={id + '-options'}
+          options={options.filter((n) => !chosen(n))}
+          listLabel={`Existing ${label.toLowerCase()}`}
+          clearLabel={`Clear the ${kind}`}
+          newHint={(typed) =>
+            chosen(typed) ? 'Already added.' : isKnown?.(typed) ? null : willBeCreated(typed, kind)
+          }
           placeholder="Choose or type a name"
           value={field.draft}
           disabled={field.names.length >= limit}
           maxLength={maxLength}
-          onChange={(e) => field.setDraft(e.target.value)}
+          onChange={field.setDraft}
+          onPick={field.pick}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
               e.preventDefault()
@@ -66,13 +90,6 @@ function Names({
             }
           }}
         />
-        <datalist id={id + '-options'}>
-          {options
-            .filter((n) => !field.names.includes(n))
-            .map((n) => (
-              <option key={n} value={n} />
-            ))}
-        </datalist>
         <Button
           type="button"
           variant="secondary"
@@ -135,30 +152,43 @@ export function useUploadMetadata(options: Options, disabled: boolean) {
         Applies to every model in this upload or link. Choose existing names or type new ones. A
         creator here overrides the imported creator.
       </p>
-      <label className="block">
-        <span className="block pb-2 font-medium">Creator</span>
-        <Input
-          list="upload-creators"
+      <div>
+        <label className="block pb-2 font-medium" htmlFor="upload-creator">
+          Creator
+        </label>
+        <SuggestInput
+          id="upload-creator"
+          options={options.creators}
+          listLabel="Existing creators"
+          clearLabel="Clear the creator"
+          newHint={(typed) => willBeCreated(typed, 'creator')}
           value={creator}
-          onChange={(e) => setCreator(e.target.value)}
+          onChange={setCreator}
           maxLength={225}
           placeholder="Keep the imported creator"
         />
-      </label>
-      <datalist id="upload-creators">
-        {options.creators.map((n) => (
-          <option key={n} value={n} />
-        ))}
-      </datalist>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Names
           field={collections}
           options={[...groups.keys()]}
           label="Collections"
+          kind="collection"
+          // Two sharing a name are listed as "Name (slug)", but typing the name still finds one.
+          isKnown={(name) =>
+            options.collections.some((c) => c.name.toLowerCase() === name.toLowerCase())
+          }
           limit={50}
           maxLength={200}
         />
-        <Names field={tags} options={options.tags} label="Tags" limit={200} maxLength={120} />
+        <Names
+          field={tags}
+          options={options.tags}
+          label="Tags"
+          kind="tag"
+          limit={200}
+          maxLength={120}
+        />
       </div>
     </fieldset>
   )

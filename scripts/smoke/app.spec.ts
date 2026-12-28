@@ -227,10 +227,11 @@ f 4 1 5
     await page.getByLabel('Save to library').selectOption(uploadId)
     await page.getByLabel('Creator', { exact: true }).fill('Designer ' + run)
     const collections = page.getByLabel('Collections', { exact: true })
-    await collections.fill('Kits ' + run)
-    await collections.press('Enter')
+    await collections.fill('kits ' + run)
+    await page.getByRole('option', { name: 'Kits ' + run }).click()
     await collections.fill('New set ' + run)
     await page.getByLabel('Tags', { exact: true }).fill('print-' + run)
+    await page.getByLabel('Tags', { exact: true }).press('Enter')
     // Hold the first metadata ticket while removing both its row and the next
     // one. The remaining file must still reach the worker on its own.
     const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: mesh })

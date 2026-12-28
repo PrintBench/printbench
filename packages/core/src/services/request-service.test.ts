@@ -13,7 +13,7 @@ import {
   getRequest,
   linkRequest,
   listRequests,
-  matchPeople,
+  matchNames,
   openRequestsForModel,
   parseRequestLines,
   queueStats,
@@ -56,7 +56,7 @@ describe('offering people while a name is typed', () => {
     ['Pam', []],
     ['Rich Howell', []],
   ])('offers for %j', (typed, offered) => {
-    expect(matchPeople(people, typed)).toEqual(offered)
+    expect(matchNames(people, typed)).toEqual(offered)
   })
 })
 

@@ -478,6 +478,27 @@ describe('print history', { tags: ['integration'] }, () => {
       expect(printers).toContain('Bambu P1S')
     })
 
+    it('offers materials on the filament shelf after those printed with, each once', async () => {
+      const FILAMENT = '71f10000-0000-4000-8000-00000000000'
+      await logPrint(db, { modelId: MODEL_A, material: 'Shelf-PLA' })
+      try {
+        await db.execute(sql`
+          INSERT INTO filaments (id, name, material, archived_at) VALUES
+            (${FILAMENT + '1'}, 'Used', 'shelf-pla', NULL),
+            (${FILAMENT + '2'}, 'Unused', 'Shelf-ASA', NULL),
+            (${FILAMENT + '3'}, 'Unused again', 'Shelf-ASA', NULL),
+            (${FILAMENT + '4'}, 'Gone', 'Shelf-Nylon', now())`)
+
+        const { materials } = await printSuggestions(db)
+        expect(materials.filter((name) => /^shelf-/i.test(name))).toEqual([
+          'Shelf-PLA',
+          'Shelf-ASA',
+        ])
+      } finally {
+        await db.execute(sql`DELETE FROM filaments WHERE id::text LIKE ${FILAMENT + '%'}`)
+      }
+    })
+
     it('offers filament brands too', async () => {
       for (const brand of ['Prusament', 'Prusament', 'Polymaker']) {
         await logPrint(db, { modelId: MODEL_A, filamentBrand: brand })
