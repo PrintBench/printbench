@@ -917,6 +917,15 @@
       "deployments": ["compose"],
       "source": "#189",
       "bug": "#189"
+    },
+    {
+      "id": "BUG-247",
+      "title": "Logging or editing a print crashed when PrintBench was opened over plain HTTP at a LAN address",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "#247",
+      "bug": "#247"
     }
   ]
 }
