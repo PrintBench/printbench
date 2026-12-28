@@ -3,7 +3,7 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2, Plus, X } from 'lucide-react'
-import { MAX_NAME, MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
+import { MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
 import { materialLabel, type FilamentOnHand } from '@pb/core/filaments'
 import type { QueuePrinter } from '@pb/core'
 import { Button } from '@/components/ui/button'
