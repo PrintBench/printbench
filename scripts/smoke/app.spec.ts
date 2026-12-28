@@ -846,7 +846,26 @@ test('a print can be logged and edited over plain HTTP', async ({ page }) => {
     await page.goto('/login')
     await page.locator('input[name="email"]').fill(email)
     await page.locator('input[name="password"]').fill(password)
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
+    async function attemptSignIn() {
+      const response = page.waitForResponse(
+        (result) =>
+          result.request().method() === 'POST' &&
+          new URL(result.url()).pathname === '/api/auth/sign-in/email',
+      )
+      await signIn.click()
+      return response
+    }
+
+    let response = await attemptSignIn()
+    // The browser tests share one local IP and can fill Better Auth's sign-in window.
+    if (response.status() === 429) {
+      const seconds = Number(await response.headerValue('x-retry-after'))
+      expect(seconds).toBeGreaterThan(0)
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+      response = await attemptSignIn()
+    }
+    expect(response.ok()).toBe(true)
     await page.waitForURL('http://localhost:3000/')
 
     await page.goto(`/models/${run}`)
