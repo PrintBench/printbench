@@ -75,7 +75,7 @@ export const listQueue = defineContract({
     printerId: z.uuid().optional(),
     /** Open requests past their due date, or due in the next three days. */
     due: z.enum(['overdue', 'soon']).optional(),
-    /** Matches the reference, title, linked model or who asked. */
+    /** Matches the reference, title, linked model, who asked or the Shopify order number. */
     q: z.string().max(200).optional(),
   }),
   response: pageSchema(queueItemSchema),

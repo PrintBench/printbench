@@ -17,6 +17,7 @@ import {
   REQUEST_STATUSES,
   type PrintRequestPriority,
   type PrintRequestStatus,
+  type ShopifyChange,
 } from './request-lines'
 
 /**
@@ -100,6 +101,8 @@ export interface PrintRequest {
   closedAt: Date | null
   /** The print history entry this created when it was marked printed or failed. */
   printRunId: string | null
+  /** The Shopify order this came from, and how that has moved on without it. */
+  shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
   createdBy: string | null
   createdByName: string | null
   createdAt: Date
@@ -643,10 +646,26 @@ type Row = {
   due_at: string | null
   closed_at: string | null
   print_run_id: string | null
+  shopify_order: string | null
+  shopify_wanted: number | null
+  shopify_change: ShopifyChange | null
   created_by: string | null
   created_by_name: string | null
   created_at: string
 }
+
+/*
+ * Worked out rather than stored, so it clears itself once someone acts on it. A
+ * quantity changed by hand is not a difference: only the order moving since the
+ * two last agreed (`synced`) is.
+ */
+const SHOPIFY_CHANGE = sql.raw(`CASE
+    WHEN so.id IS NULL OR r.status = 'cancelled' THEN NULL
+    WHEN so.cancelled THEN 'cancelled'
+    WHEN r.status = 'done' THEN NULL
+    WHEN so.wanted = 0 THEN 'fulfilled'
+    WHEN so.wanted <> so.synced AND so.wanted <> r.quantity THEN 'quantity'
+  END`)
 
 const SELECT_REQUEST = sql`
   SELECT r.id, ${REFERENCE} AS reference, r.title, r.notes,
@@ -660,12 +679,15 @@ const SELECT_REQUEST = sql`
          r.quantity, r.priority, r.status, r.material, r.color_hex,
          r.print_host_id AS printer_id, coalesce(ph.name, r.printer_name) AS printer_name,
          r.due_at, r.closed_at, r.print_run_id,
+         so.order_name AS shopify_order, so.wanted AS shopify_wanted,
+         ${SHOPIFY_CHANGE} AS shopify_change,
          r.created_by, u.name AS created_by_name, r.created_at
   FROM print_requests r
   LEFT JOIN requesters p ON p.id = r.requester_id
   LEFT JOIN print_hosts ph ON ph.id = r.print_host_id
   LEFT JOIN models m ON m.id = r.model_id
   LEFT JOIN model_files mf ON mf.id = r.model_file_id
+  LEFT JOIN shopify_order_lines so ON so.request_id = r.id
   LEFT JOIN "user" u ON u.id = r.created_by`
 
 function toRequest(row: Row): PrintRequest {
@@ -693,6 +715,13 @@ function toRequest(row: Row): PrintRequest {
     dueAt: row.due_at ? new Date(row.due_at) : null,
     closedAt: row.closed_at ? new Date(row.closed_at) : null,
     printRunId: row.print_run_id,
+    shopify: row.shopify_order
+      ? {
+          orderName: row.shopify_order,
+          wanted: row.shopify_wanted ?? 0,
+          change: row.shopify_change,
+        }
+      : null,
     createdBy: row.created_by,
     createdByName: row.created_by_name,
     createdAt: new Date(row.created_at),
@@ -719,7 +748,7 @@ export async function listRequests(
     printerId?: string
     /** Open requests past their due date, or due within DUE_SOON_DAYS. */
     due?: 'overdue' | 'soon'
-    /** Matches the reference, what was asked for, the linked model or who asked. */
+    /** Matches the reference, what was asked for, the linked model, who asked or the Shopify order. */
     query?: string
     limit?: number
     offset?: number
@@ -743,7 +772,7 @@ export async function listRequests(
     // strpos rather than LIKE, so a % or _ in the search means itself.
     search
       ? sql`strpos(lower(concat_ws(' ', ${REFERENCE}, r.title, m.name,
-              coalesce(p.name, r.requested_by))), ${search}) > 0`
+              coalesce(p.name, r.requested_by), so.order_name)), ${search}) > 0`
       : null,
   ].filter(Boolean) as ReturnType<typeof sql>[]
 

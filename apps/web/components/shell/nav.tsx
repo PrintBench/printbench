@@ -17,6 +17,7 @@ import {
   Printer,
   Search,
   Settings,
+  ShoppingBag,
   Stethoscope,
   Tags,
   Upload,
@@ -69,6 +70,7 @@ const ICONS = {
   key: KeyRound,
   webhook: Webhook,
   maintenance: Wrench,
+  shop: ShoppingBag,
 }
 
 export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
@@ -118,6 +120,13 @@ export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
         requires: 'library:manage',
       },
       { href: '/admin/people', label: 'People', icon: 'people', requires: 'request:manage' },
+      {
+        href: '/admin/shopify',
+        label: 'Shopify orders',
+        icon: 'shop',
+        requires: 'shopify:manage',
+        countLabel: 'to review',
+      },
       { href: '/admin/users', label: 'Users', icon: 'users', requires: 'user:manage' },
       { href: '/admin/api', label: 'API', icon: 'key', requires: 'token:manage' },
       { href: '/admin/webhooks', label: 'Webhooks', icon: 'webhook', requires: 'webhook:manage' },

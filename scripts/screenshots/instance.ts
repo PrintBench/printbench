@@ -84,9 +84,9 @@ export async function startSampleInstance(hooks: StartHooks = {}): Promise<Sampl
   const { db, pool } = createDb()
   const browser = await chromium.launch()
   /*
-   * The worker's Bambu and Blink monitors only act while they hold these
+   * The worker's Bambu, Blink and Shopify monitors only act while they hold these
    * advisory locks. Holding them here keeps the sample instance from ever
-   * contacting Bambu Cloud or Blink with the seed's placeholder credentials,
+   * contacting Bambu Cloud, Blink or Shopify with the seed's placeholder credentials,
    * and leaves the printer status and cameras the seed writes untouched.
    */
   const monitorLease = new pg.Client({ connectionString: process.env.DATABASE_URL })
@@ -122,6 +122,7 @@ export async function startSampleInstance(hooks: StartHooks = {}): Promise<Sampl
     await monitorLease.connect()
     await monitorLease.query("SELECT pg_advisory_lock(hashtext('printbench:bambu-cloud-worker'))")
     await monitorLease.query("SELECT pg_advisory_lock(hashtext('printbench:blink-worker'))")
+    await monitorLease.query("SELECT pg_advisory_lock(hashtext('printbench:shopify-worker'))")
     start(['node', 'node_modules/next/dist/bin/next', 'start', 'apps/web', '--port', '3000'])
     start(['npm', 'run', 'start', '-w', '@pb/worker'])
     await healthy(`${origin}/api/health`)

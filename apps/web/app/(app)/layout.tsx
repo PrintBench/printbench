@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { getSessionUser } from '@pb/auth'
 import { can, getSettings, isDemoMode, queueStats } from '@pb/core'
+import { countShopifyReview } from '@pb/core/shopify-orders'
 import { getDb } from '@pb/db'
 import { countMaintenanceDue } from '@/lib/maintenance'
 import { needsFirstRunSetup } from '@/lib/setup'
@@ -32,14 +33,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
    * for a user who cannot see its link at all, and they run alongside the
    * settings read rather than after it.
    */
-  const [{ siteName }, queue, maintenanceDue] = await Promise.all([
+  const [{ siteName }, queue, maintenanceDue, toReview] = await Promise.all([
     getSettings(db),
     can(policyUser, 'request:create') ? queueStats(db) : null,
     can(policyUser, 'maintenance:log') ? countMaintenanceDue() : 0,
+    can(policyUser, 'shopify:manage') ? countShopifyReview(db) : 0,
   ])
 
   // What is still to come off a printer. Done and cancelled are finished with.
-  const counts = { ...(queue && { '/queue': queue.open }), '/maintenance': maintenanceDue }
+  const counts = {
+    ...(queue && { '/queue': queue.open }),
+    '/maintenance': maintenanceDue,
+    '/admin/shopify': toReview,
+  }
 
   return (
     <div className="flex min-h-dvh flex-col lg:flex-row">

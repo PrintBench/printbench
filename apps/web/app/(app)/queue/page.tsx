@@ -13,6 +13,7 @@ import {
   type PrintRequestStatus,
   type QueueStats,
 } from '@pb/core'
+import { countShopifyReview } from '@pb/core/shopify-orders'
 import { getSessionUser } from '@pb/auth'
 import { getDb } from '@pb/db'
 import { PageHeader } from '@/components/shell/page-header'
@@ -95,8 +96,10 @@ export default async function QueuePage({
   const printer = idOrNothing(params.printer)
   const narrowed = Boolean(query || person || printer)
 
+  // Working the queue is a member's job; asking is open to anyone signed in.
+  const canRun = can(policyUser, 'request:manage')
   const db = getDb()
-  const [requests, stats, people, printers, filaments] = await Promise.all([
+  const [requests, stats, people, printers, filaments, toReview] = await Promise.all([
     listRequests(db, {
       status: filter.status,
       due: filter.due,
@@ -109,10 +112,9 @@ export default async function QueuePage({
     listRequesters(db),
     listQueuePrinters(db),
     can(policyUser, 'filament:view') ? listFilamentsOnHand(db) : [],
+    canRun ? countShopifyReview(db) : 0,
   ])
 
-  // Working the queue is a member's job; asking is open to anyone signed in.
-  const canRun = can(policyUser, 'request:manage')
   const empty = stats.open + stats.done + stats.cancelled === 0
   const options = {
     people: people.map(({ name }) => name),
@@ -142,6 +144,7 @@ export default async function QueuePage({
       dueSoon: left !== null && left >= 0 && left < DUE_SOON_DAYS * DAY_MS,
       createdAt: request.createdAt.toISOString(),
       printRunId: request.printRunId,
+      shopify: request.shopify,
       model: request.modelId
         ? { id: request.modelId, name: request.modelName ?? request.title, libraryName: null }
         : null,
@@ -200,6 +203,20 @@ export default async function QueuePage({
             current={filter.key === 'printing'}
           />
         </div>
+      )}
+
+      {toReview > 0 && (
+        <p className="mb-6 text-sm">
+          <Link
+            href={'/admin/shopify' as Route}
+            className="text-[var(--color-accent)] hover:underline"
+          >
+            {toReview === 1
+              ? '1 item ordered on Shopify needs review'
+              : `${toReview} items ordered on Shopify need review`}
+          </Link>{' '}
+          before joining the queue.
+        </p>
       )}
 
       <div className="mb-6">
