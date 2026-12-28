@@ -33,6 +33,8 @@ const FIRST_REPORT_WAIT_MS = 15_000
 // than this can make it lag: https://github.com/Doridian/OpenBambuAPI/blob/main/mqtt.md
 const SNAPSHOT_INTERVAL_MS = 300_000
 const BASELINE_MAX_AGE_MS = 120_000
+// How long a finished print stays on show before the printer counts as idle.
+const FINISHED_SHOWN_MS = 30 * 60_000
 const FIRST_RETRY_MS = 30_000
 const LAST_RETRY_MS = 300_000
 // The jitter keeps installations that were cut off together from returning together.
@@ -46,6 +48,8 @@ export type Printer = Config['printers'][number] & {
   status: BambuPrintStatus | null
   reportAt: Date | null
   snapshotDue: number | null
+  /** The finished print being shown, until a later check confirms nothing has followed it. */
+  finished: { at: number; jobId: string | null; subtaskId: string | null; settled: boolean } | null
   changed: boolean
   /** Print events not yet recorded. */
   events: BambuPrintEvent[]
@@ -95,6 +99,48 @@ function requestSnapshotSoon(printer: Printer, now: Date) {
   printer.snapshotDue ??= now.getTime() + FIRST_REPORT_WAIT_MS
 }
 
+/**
+ * A Bambu printer goes on reporting its last print as finished until the next one
+ * starts or it is switched off, so it never says that it has become idle. One that
+ * still says so well after the finish is taken to be.
+ */
+function trackFinish(printer: Printer, status: BambuPrintStatus, now: Date) {
+  if (status.state !== 'finished') {
+    printer.finished = null
+    return
+  }
+  const { jobId, subtaskId } = status
+  const last = printer.finished
+  // The monitor can miss a whole print while it is out of touch.
+  const another =
+    (last?.jobId && jobId && last.jobId !== jobId) ||
+    (last?.subtaskId && subtaskId && last.subtaskId !== subtaskId)
+  if (!last || another) {
+    printer.finished = { at: now.getTime(), jobId, subtaskId, settled: false }
+  } else if (now.getTime() - last.at >= FINISHED_SHOWN_MS) last.settled = true
+}
+
+function finishNeedsCheck({ availability, status, finished }: Printer, now: number) {
+  return (
+    availability === 'online' &&
+    status?.state === 'finished' &&
+    finished !== null &&
+    !finished.settled &&
+    now - finished.at >= FINISHED_SHOWN_MS
+  )
+}
+
+/**
+ * What everyone else is told the printer is doing. `status` itself stays finished,
+ * because telling the next print from the last one depends on it.
+ */
+export function publishedSnapshot({ status, finished }: Printer): BambuSnapshot | null {
+  if (!status?.state) return null
+  if (status.state === 'finished' && finished?.settled)
+    return { state: 'idle', jobName: null, jobId: null, progress: null, minutesRemaining: null }
+  return snapshotOf(status)
+}
+
 export function handleReport(printer: Printer, payload: Buffer, now = new Date()) {
   // A report after a long gap needs a new baseline. A short reconnect can
   // recover immediately from progress-only deltas for the same job.
@@ -108,6 +154,8 @@ export function handleReport(printer: Printer, payload: Buffer, now = new Date()
   printer.offline = report.type === 'offline'
   if (report.type === 'status') {
     printer.status = report.status
+    // Only a state in this report counts, not one carried over from an earlier report.
+    if (report.fields.state) trackFinish(printer, report.status, now)
     printer.reportAt = now
     const snapshot = snapshotOf(report.status)
     if (snapshot) {
@@ -147,7 +195,8 @@ export function claimSnapshot(
   lastSnapshotBySerial: Map<string, number>,
   now: number,
 ): boolean {
-  if (printer.snapshotDue === null || printer.snapshotDue > now) return false
+  const due = printer.snapshotDue ?? (finishNeedsCheck(printer, now) ? now : null)
+  if (due === null || due > now) return false
   const last = lastSnapshotBySerial.get(printer.serial)
   if (last !== undefined && now - last < SNAPSHOT_INTERVAL_MS) return false
   // Ask again later unless a complete report arrives first. Either the request
@@ -255,7 +304,7 @@ export function startBambuMonitor(
           availability: printer.availability,
           // Only shown while the printer is online, so with no current status
           // it can hold the last known job for a restarted worker to go on from.
-          snapshot: snapshotOf(printer.status) ?? printer.job,
+          snapshot: publishedSnapshot(printer) ?? printer.job,
           reportAt: printer.reportAt,
           offline: printer.offline,
           updatedAt: stopping ? new Date(0) : now,
@@ -415,6 +464,7 @@ export function startBambuMonitor(
             status: null,
             reportAt: null,
             snapshotDue: null,
+            finished: null,
             changed: true,
             events: [],
           })
