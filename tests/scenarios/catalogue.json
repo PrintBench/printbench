@@ -910,6 +910,15 @@
       "bug": "2cb3789"
     },
     {
+      "id": "BUG-c348b40",
+      "title": "Copying an invitation link or a webhook secret did nothing when PrintBench was opened over plain HTTP",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["nas", "compose"],
+      "source": "c348b40",
+      "bug": "c348b40"
+    },
+    {
       "id": "BUG-189",
       "title": "An admin could not create a reset link unless APP_URL was set",
       "persona": "admin",
@@ -926,6 +935,24 @@
       "deployments": ["nas", "compose"],
       "source": "#247",
       "bug": "#247"
+    },
+    {
+      "id": "BUG-e605eef",
+      "title": "Blink sign-in failed if a second request for the same form was refused",
+      "persona": "admin",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "e605eef",
+      "bug": "e605eef"
+    },
+    {
+      "id": "BUG-2331a75",
+      "title": "A Thingiverse browser challenge tells me why the import stopped and how to upload manually",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/imports.md",
+      "bug": "2331a75"
     }
   ]
 }

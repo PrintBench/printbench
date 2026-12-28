@@ -662,6 +662,8 @@ export async function printStats(db: Database, modelId?: string): Promise<PrintS
 
 export interface PrintSuggestions {
   materials: string[]
+  /** The one to fill in to begin with. Null when there are several and none has been used. */
+  usualMaterial: string | null
   printers: string[]
   /** The one to fill in to begin with. Null when there are several and none has been used. */
   usualPrinter: string | null
@@ -677,9 +679,18 @@ export interface PrintSuggestions {
  */
 export async function printSuggestions(db: Database): Promise<PrintSuggestions> {
   const [materials, printers, brands] = await Promise.all([
-    db.execute<{ value: string }>(sql`
-      SELECT material AS value FROM print_runs WHERE material IS NOT NULL
-      GROUP BY material ORDER BY count(*) DESC LIMIT 30`),
+    // What has been printed with, then what is only on the filament shelf.
+    db.execute<{ value: string; used: boolean }>(sql`
+      SELECT value, uses > 0 AS used FROM (
+        SELECT material AS value, count(*) AS uses FROM print_runs
+        WHERE material IS NOT NULL GROUP BY material
+        UNION ALL
+        SELECT min(f.material), 0 FROM filaments f
+        WHERE f.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM print_runs p WHERE lower(p.material) = lower(f.material))
+        GROUP BY lower(f.material)
+      ) AS names
+      ORDER BY uses DESC, value LIMIT 100`),
     // Every printer on the list, used or not, then names only ever typed.
     db.execute<{ value: string; used: boolean }>(sql`
       SELECT value, uses > 0 AS used FROM (
@@ -699,11 +710,16 @@ export async function printSuggestions(db: Database): Promise<PrintSuggestions> 
 
   return {
     materials: materials.rows.map((row) => row.value),
+    usualMaterial: usual(materials.rows),
     printers: printers.rows.map((row) => row.value),
-    usualPrinter:
-      printers.rows[0]?.used || printers.rows.length === 1 ? printers.rows[0]!.value : null,
+    usualPrinter: usual(printers.rows),
     filamentBrands: brands.rows.map((row) => row.value),
   }
+}
+
+/** The most used, or the only one there is. Otherwise any choice would be a guess. */
+function usual(rows: { value: string; used: boolean }[]): string | null {
+  return rows[0]?.used || rows.length === 1 ? rows[0]!.value : null
 }
 
 /** Confirms a print belongs to the model it claims, before editing or deleting. */

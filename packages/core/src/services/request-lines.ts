@@ -125,21 +125,21 @@ export function clampQuantity(value: number): number {
 }
 
 /**
- * People to offer for what has been typed so far, in the order given.
+ * Names to offer for what has been typed so far, in the order given.
  *
  * Names containing it come first, then ones a slip or two away. Those matter
  * most: "Haley" is not found in "Hayley", and a list that goes empty there is
  * how one person ends up on it twice.
  */
-export function matchPeople(people: readonly string[], typed: string): string[] {
+export function matchNames(names: readonly string[], typed: string): string[] {
   const wanted = typed.trim().toLowerCase()
-  if (!wanted) return [...people]
+  if (!wanted) return [...names]
   // Nearly every short name is one letter from another, so those have to match.
   const slips = wanted.length < 4 ? 0 : wanted.length < 8 ? 1 : 2
 
   const containing: string[] = []
   const close: string[] = []
-  for (const name of people) {
+  for (const name of names) {
     const lower = name.toLowerCase()
     if (lower.includes(wanted)) containing.push(name)
     else if (slips > 0 && slipsFromStart(wanted, lower) <= slips) close.push(name)

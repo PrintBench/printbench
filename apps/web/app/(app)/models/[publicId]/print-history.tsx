@@ -32,6 +32,7 @@ import {
 } from '@pb/core/prints'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SuggestInput } from '@/components/ui/suggest-input'
 import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
 import { Card, CardContent } from '@/components/ui/card'
@@ -481,7 +482,7 @@ function PrintForm({
   const [printerName, setPrinterName] = useState(
     initial?.printerName ?? suggestions.usualPrinter ?? '',
   )
-  const [material, setMaterial] = useState(initial?.material ?? suggestions.materials[0] ?? '')
+  const [material, setMaterial] = useState(initial?.material ?? suggestions.usualMaterial ?? '')
   const [colorHex, setColorHex] = useState(initial?.colorHex ?? '')
   const [layerHeight, setLayerHeight] = useState(initial?.layerHeightMm?.toString() ?? '')
   const [nozzle, setNozzle] = useState(initial?.nozzleMm?.toString() ?? '')
@@ -811,32 +812,28 @@ function PrintForm({
         )}
 
         <Field label="Printer" htmlFor="print-printer" hint="One of yours, or any other name">
-          <Input
-            list="printer-suggestions"
+          <SuggestInput
+            id="print-printer"
+            options={suggestions.printers}
+            listLabel="Known printers"
+            clearLabel="Clear the printer"
             value={printerName}
-            onChange={(e) => setPrinterName(e.target.value)}
+            onChange={setPrinterName}
             placeholder="Bambu P1S"
           />
         </Field>
-        <datalist id="printer-suggestions">
-          {suggestions.printers.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
 
         <Field label="Material" htmlFor="print-material">
-          <Input
-            list="material-suggestions"
+          <SuggestInput
+            id="print-material"
+            options={suggestions.materials}
+            listLabel="Known materials"
+            clearLabel="Clear the material"
             value={material}
-            onChange={(e) => setMaterial(e.target.value)}
+            onChange={setMaterial}
             placeholder="PLA"
           />
         </Field>
-        <datalist id="material-suggestions">
-          {suggestions.materials.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
 
         {/*
          * Not a Field: it clones the id onto its single child, which here is
