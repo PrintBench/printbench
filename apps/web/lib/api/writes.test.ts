@@ -5,6 +5,9 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApiToken, revokeAnyApiToken } from '@pb/auth/api-tokens'
 import { getDb, schema } from '@pb/db'
+import { GET as listMaintenance } from '@/app/api/v1/maintenance/route'
+import { DELETE as undoMaintenance } from '@/app/api/v1/maintenance/records/[id]/route'
+import { POST as recordMaintenance } from '@/app/api/v1/maintenance/records/route'
 import { POST as moveModel } from '@/app/api/v1/models/[publicId]/move/route'
 import { POST as scanLibrary } from '@/app/api/v1/libraries/[id]/scans/route'
 import { PATCH as patchPrint } from '@/app/api/v1/prints/[id]/route'
@@ -12,6 +15,8 @@ import { POST as logPrint } from '@/app/api/v1/prints/route'
 import { DELETE as resetSetting } from '@/app/api/v1/settings/[key]/route'
 import { GET as listUsers } from '@/app/api/v1/users/route'
 import { GET as readSettings, PATCH as patchSettings } from '@/app/api/v1/settings/route'
+import { GET as listPrinters } from '@/app/api/v1/printers/route'
+import { GET as printerStatus } from '@/app/api/v1/printers/[id]/status/route'
 import { PATCH as patchRequest } from '@/app/api/v1/queue/[id]/route'
 import { POST as createRequest } from '@/app/api/v1/queue/route'
 import type { apiRoute } from './handler'
@@ -49,7 +54,12 @@ async function send(
     new Request('http://localhost/api/v1/test', { method, headers, body: JSON.stringify(body) }),
     { params: Promise.resolve(params) },
   )
-  return { status: response.status, headers: response.headers, body: await response.json() }
+  const text = await response.text()
+  return {
+    status: response.status,
+    headers: response.headers,
+    body: text ? JSON.parse(text) : null,
+  }
 }
 
 describe('API writes', { tags: ['integration'] }, () => {
@@ -74,6 +84,7 @@ describe('API writes', { tags: ['integration'] }, () => {
     tokens.editor = await mint(member, 'member', ['model:write'])
     tokens.scanOnly = await mint(admin, 'admin', ['library:scan'])
     tokens.settings = await mint(admin, 'admin', ['settings:read', 'settings:write'])
+    tokens.printers = await mint(member, 'member', ['printer:read', 'printer:send', 'print:write'])
     tokens.users = await mint(admin, 'admin', ['user:read'])
     tokens.demoted = await mint(demoted, 'admin', ['settings:read'])
   })
@@ -99,6 +110,100 @@ describe('API writes', { tags: ['integration'] }, () => {
     const refused = await send(moveModel, 'POST', tokens.editor!, body, { params })
     expect(refused.status).toBe(409)
     expect(refused.body.detail).toContain('already in that library')
+  })
+
+  it('lists a printer with no connection as one that takes no files', async () => {
+    const id = randomUUID()
+    await getDb()
+      .insert(schema.printHosts)
+      .values({ id, name: 'API ' + id, model: 'Ender 3' })
+    try {
+      const list = await listPrinters(
+        new Request('http://localhost/api/v1/printers?limit=100', {
+          headers: { Authorization: 'Bearer ' + tokens.printers },
+        }),
+        { params: Promise.resolve({}) },
+      )
+      const { data } = (await list.json()) as { data: { id: string }[] }
+      expect(data.find((printer) => printer.id === id)).toMatchObject({
+        model: 'Ender 3',
+        kind: 'reference',
+        protocol: 'none',
+        acceptedExtensions: [],
+      })
+      const status = await send(printerStatus, 'GET', tokens.printers!, undefined, {
+        params: { id },
+      })
+      expect(status.status).toBe(409)
+
+      const body = { modelPublicId: publicId, printerId: id }
+      const print = await send(logPrint, 'POST', tokens.printers!, body)
+      expect(print.body).toMatchObject({ printerId: id, printerName: 'API ' + id })
+    } finally {
+      await getDb().delete(schema.printHosts).where(eq(schema.printHosts.id, id))
+    }
+  })
+
+  it('lets a member record maintenance and undo only their own, and an admin anyone’s', async () => {
+    const db = getDb()
+    const id = randomUUID()
+    await db
+      .insert(schema.printHosts)
+      .values({ id, name: 'API ' + id, manufacturer: 'Bambu Lab', model: 'P1S' })
+    const mint = async (userId: string, role: string) =>
+      (
+        await createApiToken(db, {
+          userId,
+          role,
+          name: 'Pocket',
+          // What Pocket has always asked for: no scope of its own, so tokens in use keep working.
+          scopes: ['printer:read', 'print:write'].filter(
+            (scope) => role !== 'viewer' || scope === 'printer:read',
+          ),
+          expiresAt: null,
+        })
+      ).token
+    try {
+      const mine = await mint(member, 'member')
+      const boss = await mint(admin, 'admin')
+      const read = async (token: string) => {
+        const answer = await listMaintenance(
+          new Request('http://localhost/api/v1/maintenance?limit=100', {
+            headers: { Authorization: 'Bearer ' + token },
+          }),
+          { params: Promise.resolve({}) },
+        )
+        const body = (await answer.json()) as { data?: { id: string; tasks: any[] }[] }
+        return { status: answer.status, printer: body.data?.find((printer) => printer.id === id) }
+      }
+      expect((await read(await mint(viewer, 'viewer'))).status).toBe(403)
+
+      const [first, second] = (await read(mine)).printer!.tasks
+      const record = (token: string, taskIds: string[], doneAt?: string) =>
+        send(recordMaintenance, 'POST', token, { printerId: id, taskIds, doneAt })
+      const recorded = await record(mine, [first.id])
+      expect(recorded.status).toBe(201)
+      expect((await record(boss, [second.id])).status).toBe(201)
+      expect((await record(mine, ['no-such-task'])).status).toBe(422)
+      expect((await record(mine, [first.id], '2999-01-01T00:00:00Z')).status).toBe(422)
+
+      const lastDone = async (token: string, taskId: string) =>
+        (await read(token)).printer!.tasks.find((task) => task.id === taskId).lastDone
+      const own = await lastDone(mine, first.id)
+      const theirs = await lastDone(mine, second.id)
+      expect(own).toMatchObject({ userName: 'Write member', canUndo: true })
+      expect(theirs).toMatchObject({ userName: 'Write admin', canUndo: false })
+      expect((await lastDone(boss, first.id)).canUndo).toBe(true)
+
+      const undo = async (token: string, record: string) =>
+        (await send(undoMaintenance, 'DELETE', token, undefined, { params: { id: record } })).status
+      expect(await undo(mine, theirs.id)).toBe(404)
+      expect(await undo(mine, own.id)).toBe(204)
+      expect(await undo(boss, theirs.id)).toBe(204)
+      expect(await lastDone(mine, first.id)).toBeNull()
+    } finally {
+      await db.delete(schema.printHosts).where(eq(schema.printHosts.id, id))
+    }
   })
 
   describe('Idempotency-Key', () => {
@@ -233,6 +338,13 @@ describe('API writes', { tags: ['integration'] }, () => {
       )
       expect(finish.status).toBe(403)
       expect(finish.body.code).toBe('forbidden')
+
+      // Which printer it goes on is for whoever runs them, when asking and afterwards.
+      const printerId = randomUUID()
+      const chosen = { title: 'On that one', printerId }
+      expect((await send(createRequest, 'POST', tokens.viewer!, chosen)).status).toBe(403)
+      const moved = await send(patchRequest, 'PATCH', tokens.viewer!, { printerId }, { params })
+      expect(moved.status).toBe(403)
 
       const others = await send(createRequest, 'POST', tokens.member!, { title: 'Member asks' })
       const meddle = await send(

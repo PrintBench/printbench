@@ -204,8 +204,32 @@ export function shots(models: Record<string, string>): Shot[] {
     {
       file: 'guide/queue-add.png',
       url: '/queue',
+      height: 1000,
       act: async (page) => {
-        await click(page, 'Add requests')
+        await click(page, 'New request')
+        await page.getByRole('radio', { name: /Not in the library yet/ }).check()
+        await page.getByRole('textbox', { name: 'What is it?' }).fill('Lamp shade adapter')
+        await page.getByRole('textbox', { name: 'Notes' }).fill('E27 to E14, has to take 60 °C.')
+        await page.getByRole('combobox', { name: 'Requested by' }).first().fill('Priya')
+        await click(page, 'One more')
+        await page.getByRole('combobox', { name: 'Material' }).fill('esun pla+')
+        await page.getByRole('option', { name: /eSun PLA\+/ }).waitFor()
+      },
+    },
+    {
+      file: 'guide/queue-start.png',
+      url: '/queue?filter=requested',
+      act: async (page) => {
+        await click(page, /^Start printing/)
+        await see(page, 'Which printer is it going on?')
+      },
+    },
+    {
+      file: 'guide/queue-paste.png',
+      url: '/queue',
+      height: 900,
+      act: async (page) => {
+        await click(page, 'Paste a list')
         await page
           .getByRole('textbox', { name: 'What needs printing' })
           .fill('Bud Vase x2\n- cable clips x4\n3x heart keychain\nsomething to hold the pens')
@@ -222,8 +246,24 @@ export function shots(models: Record<string, string>): Shot[] {
       },
     },
 
-    { file: 'guide/upload.png', url: '/upload', height: 1000 },
+    { file: 'guide/upload.png', url: '/upload', height: 1250 },
     { file: 'guide/account.png', url: '/settings' },
+    {
+      file: 'guide/choose-slicers.png',
+      url: '/settings',
+      // Ticked but not saved, so the Open in slicer shot still lists them all.
+      act: async (page) => {
+        await page.getByRole('checkbox', { name: 'Bambu Studio' }).check()
+        await page.getByRole('checkbox', { name: 'PrusaSlicer' }).check()
+      },
+      element: (page) => page.locator('#slicers'),
+    },
+    {
+      file: 'guide/api-token-new.png',
+      url: '/admin/api',
+      height: 1000,
+      act: (page) => click(page, 'New token'),
+    },
 
     { file: 'admin/libraries.png', url: '/admin/libraries' },
     {
@@ -242,7 +282,64 @@ export function shots(models: Record<string, string>): Shot[] {
     {
       file: 'admin/printers-add.png',
       url: '/admin/printers',
-      act: (page) => click(page, 'Add a printer'),
+      act: async (page) => {
+        await click(page, 'Add a printer')
+        await page.getByLabel('Manufacturer').selectOption('Bambu Lab')
+        await page.getByLabel('Model').selectOption('P1S')
+        for (let more = 0; more < 5; more++) await click(page, 'One more')
+        await see(page, 'Adds P1S 1 to P1S 6. Rename any of them later.')
+      },
+    },
+    {
+      file: 'admin/printers-connect.png',
+      url: '/admin/printers',
+      height: 980,
+      act: (page) => click(page, 'Edit Workshop MK4S'),
+    },
+    {
+      file: 'admin/printers-bambu.png',
+      url: '/admin/printers',
+      act: async (page) => {
+        await page
+          .getByRole('heading', { name: 'Bambu Cloud', exact: false })
+          .first()
+          .evaluate((element) => {
+            element.scrollIntoView({ block: 'start' })
+            window.scrollBy(0, -32)
+          })
+      },
+    },
+    {
+      file: 'guide/maintenance.png',
+      url: '/maintenance',
+      height: 1000,
+      act: async (page) => {
+        await page.getByRole('button', { name: /^Clean and oil the X-axis linear rail/ }).click()
+        // The dates count from the real one, so they would differ in every capture.
+        await page.evaluate(() => {
+          const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            node.textContent = node
+              .textContent!.replace(/^(Due since) .+( · Every week)$/, '$1 5 Nov$2')
+              .replace(/^(Due since) .+( · Every month)$/, '$1 29 Nov$2')
+              .replace(/^\d{1,2} \w{3,4} \d{4}$/, '29 Oct 2026')
+          }
+        })
+      },
+    },
+    { file: 'admin/people.png', url: '/admin/people' },
+    {
+      file: 'admin/people-merge.png',
+      url: '/admin/people',
+      act: async (page) => {
+        await page
+          .getByRole('button', { name: /^Merge .* into someone else$/ })
+          .first()
+          .click()
+        await page.getByRole('combobox', { name: /^Merge / }).click()
+        await page.getByRole('option').first().click()
+        await see(page, /This cannot be undone/)
+      },
     },
     { file: 'admin/users.png', url: '/admin/users' },
     {
@@ -315,6 +412,32 @@ export function cameraShots(models: Record<string, string>): Shot[] {
         await click(page, 'Log a print')
         await see(page, /job’s name matches/)
         await historyToTop(page)
+      },
+    },
+  ]
+}
+
+/** Taken once the sample library accepts changes: see allowChanges. */
+export function combineShots(models: Record<string, string>): Shot[] {
+  const url = models['Phone Stand'] ?? '/models/missing-Phone Stand'
+  return [
+    {
+      file: 'guide/add-files.png',
+      url,
+      height: 600,
+      act: async (page) => {
+        await page.getByRole('link', { name: 'Add files' }).click()
+        await see(page, 'Add files to Phone Stand')
+      },
+    },
+    {
+      file: 'guide/merge-models.png',
+      url,
+      act: async (page) => {
+        await click(page, 'Merge')
+        await page.getByLabel('Find a model to merge').fill('cable')
+        await page.getByRole('checkbox', { name: 'Cable Clips' }).check()
+        await see(page, 'Merge 1 model into this one')
       },
     },
   ]

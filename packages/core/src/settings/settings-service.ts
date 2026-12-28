@@ -68,6 +68,11 @@ export interface Settings {
    * to a logged print. Pictures attached to a print stay with it.
    */
   cameraSnapshotRetentionDays: number
+  /**
+   * What new print requests are numbered with: PB gives PB-001. Requests that
+   * already have a reference keep it.
+   */
+  queueReferencePrefix: string
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -87,6 +92,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiRequestsPerMinute: 600,
   webhookAllowPrivateNetworks: true,
   cameraSnapshotRetentionDays: 14,
+  queueReferencePrefix: 'PB',
 }
 
 export class SettingsValidationError extends Error {
@@ -184,6 +190,20 @@ export function validate<K extends keyof Settings>(key: K, value: unknown): Sett
       }
       return Math.round(days) as Settings[K]
     }
+
+    case 'queueReferencePrefix': {
+      const prefix = String(value ?? '')
+        .trim()
+        .toUpperCase()
+      // No separators: the hyphen before the number is what tells them apart.
+      if (!/^[A-Z0-9]{1,8}$/.test(prefix)) {
+        throw new SettingsValidationError(
+          'The reference prefix must be 1 to 8 letters or numbers, like PB.',
+        )
+      }
+      return prefix as Settings[K]
+    }
+
     case 'viewerMaxBytes': {
       const bytes = Number(value)
       if (!Number.isFinite(bytes) || bytes < 1024 * 1024) {

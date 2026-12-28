@@ -1,7 +1,7 @@
 {
   "name": "printbench",
   "private": true,
-  "version": "0.14.0",
+  "version": "0.18.0",
   "description": "Self-hosted web app for managing and finding your 3D print files (STL, 3MF, OBJ, PLY). Postgres is the only dependency.",
   "keywords": [
     "3d-printing",
@@ -63,7 +63,9 @@
     "verify:s3": "tsx scripts/verify-s3.mts",
     "backup": "tsx scripts/backup.mts",
     "filaments:update": "tsx scripts/filament-catalog/update.mts",
+    "printers:update": "tsx scripts/printer-catalog/update.mts",
     "api:openapi": "tsx scripts/openapi.mts",
+    "api:bruno": "tsx scripts/bruno.mts",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:release && npm test",
     "test:unit": "vitest run --mode unit",
     "test:integration": "vitest run --mode integration",
@@ -75,17 +77,18 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@next/eslint-plugin-next": "^16.5.1",
-    "@playwright/test": "^1.65.2",
+    "@next/eslint-plugin-next": "^16.5.3",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "concurrently": "^10.1.0",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "prettier": "^3.10.2",
-    "tsx": "^4.23.15",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
     "typescript": "5.9.3",
-    "typescript-eslint": "^8.75.0",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2",
-    "wait-on": "^9.5.1"
+    "wait-on": "^9.5.1",
+    "yaml": "^2.9.1"
   }
 }

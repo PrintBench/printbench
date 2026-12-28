@@ -156,7 +156,10 @@ export async function writeBackup(options: ExportOptions): Promise<BackupManifes
    */
   const photos = { count: 0, bytes: 0 }
   const photoRoot = getPhotoStore().root
-  for await (const file of walk(photoRoot)) {
+  // The folder is made with the first photograph, so an instance that has none
+  // has no folder either. That is not the missing library walk() warns about.
+  const photoFiles = (await isMissing(photoRoot)) ? [] : walk(photoRoot)
+  for await (const file of photoFiles) {
     if (options.signal?.aborted) throw new Error('Backup cancelled')
     // Anything else under the root is not ours to carry, and would be
     // refused by the restore's key check anyway.
@@ -254,6 +257,16 @@ class RowCounter extends Transform {
     for (const byte of chunk) if (byte === 0x0a) this.rows++
     this.push(chunk)
     done()
+  }
+}
+
+/** True only when nothing exists at the path; any other failure is left for walk() to report. */
+async function isMissing(target: string): Promise<boolean> {
+  try {
+    await stat(target)
+    return false
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
   }
 }
 

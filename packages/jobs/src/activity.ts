@@ -3,7 +3,8 @@ import { JOB } from './names'
 
 export interface ActivityJob {
   id: string
-  name: typeof JOB.libraryScan | typeof JOB.healthDetect | typeof JOB.modelMove
+  name:
+    typeof JOB.libraryScan | typeof JOB.healthDetect | typeof JOB.modelMove | typeof JOB.modelMerge
   modelName: string | null
   waiting: boolean
   refusal: string | null
@@ -32,14 +33,14 @@ export async function activityJobs(
             CASE WHEN state = 'completed' THEN output->>'refusal' END AS refusal,
             started_on AS "startedOn", created_on AS "createdOn", completed_on AS "completedOn"
      FROM "${schema}".job
-     WHERE (name = ANY($1::text[]) OR (name = $3 AND data->>'requestedBy' = $4))
+     WHERE (name = ANY($1::text[]) OR (name = ANY($3::text[]) AND data->>'requestedBy' = $4))
        AND (state IN ('created', 'retry', 'active') OR completed_on > now() - interval '5 minutes'
             OR coalesce(data->>'moveId', id::text) = ANY($2::text[]))
      ORDER BY coalesce(data->>'moveId', id::text), created_on DESC, id DESC`,
     [
       includeOperations ? [JOB.libraryScan, JOB.healthDetect] : [],
       trackedIds,
-      JOB.modelMove,
+      [JOB.modelMove, JOB.modelMerge],
       moveOwner ?? null,
     ],
   )

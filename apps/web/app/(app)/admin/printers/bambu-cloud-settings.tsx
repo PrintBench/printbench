@@ -299,7 +299,8 @@ export function BambuCloudSettings({ settings }: { settings: Settings }) {
                 className="mb-2 text-xs text-[var(--color-ink-muted)]"
                 id="bambu-printer-visibility"
               >
-                Members and admins can see the selected printers and their current jobs.
+                Members and admins can see the selected printers and their current jobs. Each one is
+                also added to your printers above.
               </p>
               <ul className="divide-y divide-[var(--color-border)] rounded-[var(--radius-control)] border border-[var(--color-border)]">
                 {settings.devices.map((printer) => (

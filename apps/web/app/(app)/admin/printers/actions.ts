@@ -1,146 +1,107 @@
 'use server'
 
-import { eq } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
 import {
   PolicyError,
+  PrinterValidationError,
   assertCan,
-  encryptSecret,
-  isValidEndpoint,
+  createPrinters,
+  deletePrinter,
+  mergeMonitoredPrinter,
   probePrinter,
-  type PrintHostProtocol,
+  updatePrinter,
+  type PrinterInput,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
-import { getDb, schema } from '@pb/db'
+import { getDb } from '@pb/db'
 import { audit } from '@/lib/audit'
 
 type Result = { ok: true } | { ok: false; error: string }
 
-export interface PrintHostInput {
-  name: string
-  protocol: PrintHostProtocol
-  endpoint: string
-  /** Undefined leaves the stored key alone; empty string clears it. */
-  apiKey?: string
-}
+export type PrinterFormInput = PrinterInput
 
-async function requireAdmin() {
+const GONE = { ok: false, error: 'That printer no longer exists.' } as const
+
+/** 'printer:manage' is the list itself; anything that uses a connection is 'printhost:manage'. */
+async function requireAdmin(action: 'printer:manage' | 'printhost:manage') {
   const user = await requireUser()
-  assertCan(
-    { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
-    'printhost:manage',
-  )
+  assertCan({ id: user.id, role: user.role ?? null, banned: user.banned ?? false }, action)
   return user
 }
 
-function validate(input: PrintHostInput): string | null {
-  if (!input.name.trim()) return 'Give the printer a name.'
-  if (!isValidEndpoint(input.endpoint)) {
-    return 'The address must be a full http or https URL, such as http://octopi.local.'
-  }
-  return null
+function failure(error: unknown, fallback: string): { ok: false; error: string } {
+  if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
+  if (error instanceof PrinterValidationError) return { ok: false, error: error.message }
+  return { ok: false, error: fallback }
 }
 
-export async function createPrintHost(input: PrintHostInput): Promise<Result> {
+/** What the audit log says about a printer: never its key. */
+function described(input: PrinterInput) {
+  return {
+    manufacturer: input.manufacturer ?? undefined,
+    model: input.model ?? undefined,
+    protocol: input.protocol ?? undefined,
+  }
+}
+
+export async function addPrinters(input: PrinterFormInput, quantity: number): Promise<Result> {
   try {
-    const actor = await requireAdmin()
-
-    const problem = validate(input)
-    if (problem) return { ok: false, error: problem }
-
-    const [created] = await getDb()
-      .insert(schema.printHosts)
-      .values({
-        name: input.name.trim(),
-        protocol: input.protocol,
-        endpoint: input.endpoint.trim().replace(/\/+$/, ''),
-        // Encrypted at rest: a database dump should not hand over every printer.
-        credentials: input.apiKey ? encryptSecret(input.apiKey) : null,
-      })
-      .returning({ id: schema.printHosts.id })
-
-    await audit(
-      actor,
-      'printer.created',
-      { type: 'printer', id: created?.id, label: input.name.trim() },
-      {
-        protocol: input.protocol,
-      },
-    )
+    const actor = await requireAdmin('printer:manage')
+    const created = await createPrinters(getDb(), input, quantity)
+    for (const { id, name } of created) {
+      await audit(actor, 'printer.created', { type: 'printer', id, label: name }, described(input))
+    }
     revalidatePath('/admin/printers')
     return { ok: true }
   } catch (error) {
-    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
-    return { ok: false, error: 'Could not add the printer.' }
+    return failure(error, 'Could not add the printer.')
   }
 }
 
-export async function updatePrintHost(id: string, input: PrintHostInput): Promise<Result> {
+export async function savePrinter(id: string, input: PrinterFormInput): Promise<Result> {
   try {
-    const actor = await requireAdmin()
-
-    const problem = validate(input)
-    if (problem) return { ok: false, error: problem }
-
-    const updates: Record<string, unknown> = {
-      name: input.name.trim(),
-      protocol: input.protocol,
-      endpoint: input.endpoint.trim().replace(/\/+$/, ''),
-      updatedAt: new Date(),
-    }
-
-    /*
-     * The form never receives the stored key, so it cannot send it back. An
-     * undefined apiKey means "leave it"; an empty string means "remove it".
-     * Without that distinction, editing the name would wipe the credential.
-     */
-    if (input.apiKey !== undefined) {
-      updates.credentials = input.apiKey ? encryptSecret(input.apiKey) : null
-    }
-
-    const updated = await getDb()
-      .update(schema.printHosts)
-      .set(updates)
-      .where(eq(schema.printHosts.id, id))
-
-    if (updated.rowCount === 0) return { ok: false, error: 'That printer no longer exists.' }
-
+    const actor = await requireAdmin('printer:manage')
+    if (!(await updatePrinter(getDb(), id, input))) return GONE
     await audit(
       actor,
       'printer.updated',
       { type: 'printer', id, label: input.name.trim() },
       {
-        protocol: input.protocol,
+        ...described(input),
         // Whether the key changed, never the key.
         apiKeyChanged: input.apiKey !== undefined,
       },
     )
-
     revalidatePath('/admin/printers')
     return { ok: true }
   } catch (error) {
-    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
-    return { ok: false, error: 'Could not save the printer.' }
+    return failure(error, 'Could not save the printer.')
   }
 }
 
-export async function deletePrintHost(id: string): Promise<Result> {
+export async function removePrinter(id: string): Promise<Result> {
   try {
-    const actor = await requireAdmin()
-    const [removed] = await getDb()
-      .delete(schema.printHosts)
-      .where(eq(schema.printHosts.id, id))
-      .returning({ name: schema.printHosts.name })
-
-    if (!removed) return { ok: false, error: 'That printer no longer exists.' }
-
+    const actor = await requireAdmin('printer:manage')
+    const removed = await deletePrinter(getDb(), id)
+    if (!removed) return GONE
     await audit(actor, 'printer.deleted', { type: 'printer', id, label: removed.name })
-
     revalidatePath('/admin/printers')
     return { ok: true }
   } catch (error) {
-    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
-    return { ok: false, error: 'Could not remove the printer.' }
+    return failure(error, 'Could not remove the printer.')
+  }
+}
+
+/** Two entries for one machine: one added by hand, one that came from Bambu Cloud. */
+export async function mergePrinter(keepId: string, monitoredId: string): Promise<Result> {
+  try {
+    const actor = await requireAdmin('printhost:manage')
+    const { name, merged } = await mergeMonitoredPrinter(getDb(), keepId, monitoredId)
+    await audit(actor, 'printer.updated', { type: 'printer', id: keepId, label: name }, { merged })
+    revalidatePath('/admin/printers')
+    return { ok: true }
+  } catch (error) {
+    return failure(error, 'Could not combine the printers.')
   }
 }
 
@@ -153,13 +114,14 @@ type ProbeResult = { ok: true; version?: string; state?: string } | { ok: false;
  * whitespace otherwise only shows up when someone tries to send a real print,
  * at which point the failure looks like our fault.
  */
-export async function testPrintHost(id: string): Promise<ProbeResult> {
+export async function testPrinter(id: string): Promise<ProbeResult> {
   try {
-    await requireAdmin()
+    await requireAdmin('printhost:manage')
 
     // Also records when it last answered, so the list can show it without probing each one.
     const status = await probePrinter(getDb(), id)
-    if (!status) return { ok: false, error: 'That printer no longer exists.' }
+    if (!status) return GONE
+    if (status === 'no-connection') return { ok: false, error: 'It has no address to test.' }
 
     revalidatePath('/admin/printers')
 
@@ -167,7 +129,6 @@ export async function testPrintHost(id: string): Promise<ProbeResult> {
       ? { ok: true, version: status.version, state: status.state }
       : { ok: false, error: status.error ?? 'The printer did not answer.' }
   } catch (error) {
-    if (error instanceof PolicyError) return { ok: false, error: 'Not permitted.' }
-    return { ok: false, error: 'Could not reach the printer.' }
+    return failure(error, 'Could not reach the printer.')
   }
 }

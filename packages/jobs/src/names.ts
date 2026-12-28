@@ -14,6 +14,7 @@ export const JOB = {
   makerWorldImport: 'model.import-makerworld',
   modelIndex: 'model.index',
   modelMove: 'model.move',
+  modelMerge: 'model.merge',
   fileDigest: 'file.digest',
   fileAnalyze: 'file.analyze',
   fileThumbnail: 'file.thumbnail',
@@ -55,6 +56,17 @@ export const payloads = {
     /** Reservation for an inherited path. The worker verifies it against the model. */
     indexedPath: z.string().optional(),
     moveId: z.uuid().optional(),
+    requestedBy: z.string().optional(),
+    modelName: z.string().optional(),
+    waitingSince: z.number().int().nonnegative().optional(),
+  }),
+  [JOB.modelMerge]: z.object({
+    /** The listing that stays. */
+    modelId: z.string().uuid(),
+    /** The listings folded into it. */
+    sourceModelIds: z.array(z.string().uuid()).min(1).max(100),
+    /** Names the merge across its delayed retries, as a move's does. */
+    moveId: z.uuid(),
     requestedBy: z.string().optional(),
     modelName: z.string().optional(),
     waitingSince: z.number().int().nonnegative().optional(),
@@ -131,6 +143,8 @@ export const JOB_OPTIONS: Record<
    * and fails, which is safe but reports a failure for a move that worked.
    */
   [JOB.modelMove]: { concurrency: 1, priority: 12, policy: 'stately' },
+  // Moves files and waits on the same library locks as a move, so it runs like one.
+  [JOB.modelMerge]: { concurrency: 1, priority: 12, policy: 'stately' },
   // Analysis is cheap and drives visible badges, so it outranks thumbnails.
   [JOB.fileAnalyze]: { concurrency: 2, priority: 6, policy: 'standard' },
   [JOB.fileThumbnail]: { concurrency: 2, priority: 4, policy: 'standard' },

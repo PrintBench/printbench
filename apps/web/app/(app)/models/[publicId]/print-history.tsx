@@ -15,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react'
 import Link from 'next/link'
-import type { FilamentUsage, Spool, GcodeMetadata, PrintStatus } from '@pb/core'
+import type { FilamentUsage, Spool, GcodeMetadata, PrintStatus, PrintSuggestions } from '@pb/core'
 import type { AttachableCameraJob, PrintCameraPicture } from '@pb/core/camera-pictures'
 /*
  * Values come from the leaf export, not the package barrel. This is a client
@@ -32,10 +32,12 @@ import {
 } from '@pb/core/prints'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SuggestInput } from '@/components/ui/suggest-input'
 import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/cn'
+import { randomKey } from '@/lib/random-key'
 import {
   editPrint,
   readSlicerSettings,
@@ -106,7 +108,7 @@ interface Props {
   prints: PrintRunView[]
   stats: PrintStatsView
   files: { id: string; filename: string }[]
-  suggestions: { materials: string[]; printers: string[]; filamentBrands: string[] }
+  suggestions: PrintSuggestions
   canLog: boolean
   /** Camera jobs no print has claimed yet, offered in the form. */
   cameraJobs: AttachableCameraJob[]
@@ -443,7 +445,7 @@ function PrintForm({
   initial: PrintRunView | null
   spools: Spool[]
   files: { id: string; filename: string }[]
-  suggestions: { materials: string[]; printers: string[]; filamentBrands: string[] }
+  suggestions: PrintSuggestions
   cameraJobs: AttachableCameraJob[]
   suggestedCameraJobId: string | null
   pending: boolean
@@ -455,7 +457,7 @@ function PrintForm({
   const offerCamera = cameraJobs.length > 0 && !initial?.cameraPictures.length
   const [cameraJobId, setCameraJobId] = useState(offerCamera ? (suggestedCameraJobId ?? '') : '')
   const cameraJob = cameraJobs.find((job) => job.id === cameraJobId)
-  const [recordingKey] = useState(() => crypto.randomUUID())
+  const [recordingKey] = useState(randomKey)
   const [usageRows, setUsageRows] = useState(() =>
     (initial?.filamentUsage ?? []).map((row) => ({
       spoolId: row.spoolId,
@@ -478,9 +480,9 @@ function PrintForm({
   const [status, setStatus] = useState<PrintStatus>(initial?.status ?? 'success')
   const [modelFileId, setModelFileId] = useState(initial?.filename ? findFile(files, initial) : '')
   const [printerName, setPrinterName] = useState(
-    initial?.printerName ?? suggestions.printers[0] ?? '',
+    initial?.printerName ?? suggestions.usualPrinter ?? '',
   )
-  const [material, setMaterial] = useState(initial?.material ?? suggestions.materials[0] ?? '')
+  const [material, setMaterial] = useState(initial?.material ?? suggestions.usualMaterial ?? '')
   const [colorHex, setColorHex] = useState(initial?.colorHex ?? '')
   const [layerHeight, setLayerHeight] = useState(initial?.layerHeightMm?.toString() ?? '')
   const [nozzle, setNozzle] = useState(initial?.nozzleMm?.toString() ?? '')
@@ -809,33 +811,29 @@ function PrintForm({
           </Field>
         )}
 
-        <Field label="Printer" htmlFor="print-printer">
-          <Input
-            list="printer-suggestions"
+        <Field label="Printer" htmlFor="print-printer" hint="One of yours, or any other name">
+          <SuggestInput
+            id="print-printer"
+            options={suggestions.printers}
+            listLabel="Known printers"
+            clearLabel="Clear the printer"
             value={printerName}
-            onChange={(e) => setPrinterName(e.target.value)}
+            onChange={setPrinterName}
             placeholder="Bambu P1S"
           />
         </Field>
-        <datalist id="printer-suggestions">
-          {suggestions.printers.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
 
         <Field label="Material" htmlFor="print-material">
-          <Input
-            list="material-suggestions"
+          <SuggestInput
+            id="print-material"
+            options={suggestions.materials}
+            listLabel="Known materials"
+            clearLabel="Clear the material"
             value={material}
-            onChange={(e) => setMaterial(e.target.value)}
+            onChange={setMaterial}
             placeholder="PLA"
           />
         </Field>
-        <datalist id="material-suggestions">
-          {suggestions.materials.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
 
         {/*
          * Not a Field: it clones the id onto its single child, which here is

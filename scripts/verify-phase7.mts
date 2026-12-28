@@ -326,7 +326,7 @@ try {
 
   section('Open in slicer')
   const forStl = slicersFor('stl')
-  check('every slicer offered for a mesh', forStl.length === 5, `${forStl.length}`)
+  check('every slicer offered for a mesh', forStl.length === 7, `${forStl.length}`)
   check('no slicer offered for gcode', slicersFor('gcode').length === 0)
 
   const secret = process.env.BETTER_AUTH_SECRET!

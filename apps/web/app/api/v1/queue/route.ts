@@ -1,5 +1,6 @@
 import { ApiError, createQueueItem, listQueue, positionOf, positionPage } from '@pb/api'
 import {
+  assertCan,
   createRequest,
   getRequest,
   listRequests,
@@ -16,6 +17,10 @@ export const GET = apiRoute(listQueue, async ({ db, query }) => {
   const rows = await listRequests(db, {
     status: query.status,
     modelId,
+    requesterId: query.requesterId,
+    printerId: query.printerId,
+    due: query.due,
+    query: query.q,
     // One extra row says whether another page follows.
     limit: query.limit + 1,
     offset,
@@ -34,6 +39,9 @@ export const POST = apiRoute(createQueueItem, async ({ db, body, user, audit, se
     throw new ApiError('validation_failed', 'A fileId needs the modelPublicId it belongs to.')
   }
 
+  // Choosing a printer is working the queue, which asking for a print is not.
+  if (body.printerId) assertCan(user, 'request:manage')
+
   const requestedBy = body.requestedBy?.trim() || null
   const { id } = await createRequest(
     db,
@@ -50,6 +58,7 @@ export const POST = apiRoute(createQueueItem, async ({ db, body, user, audit, se
       material: body.material,
       colorHex: body.colorHex,
       dueAt: body.dueAt ? new Date(body.dueAt) : null,
+      printerId: body.printerId,
     },
     user!.id,
   )

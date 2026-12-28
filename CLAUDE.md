@@ -22,6 +22,7 @@ packages/mesh   STL/3MF/OBJ/PLY parsers and deterministic thumbnail rasteriser
 packages/jobs   pg-boss queue wrapper
 packages/auth   better-auth wrapper, roles and API tokens
 packages/filament-catalog  Bundled Open Filament Database snapshot + normaliser (worker-only)
+packages/printer-catalog   Bundled printer makes and models + normaliser
 scripts/        verify-phase*.mts end-to-end checks, smoke (Playwright), screenshots, test-map, agent-guards,
                 backup, release metadata, filament-catalog refresh
 docs/           Contributor/operator notes, release notes (docs/releases), OpenAPI spec (docs/api)
@@ -49,6 +50,7 @@ npm run build                      # run too when touching build-affecting code
 npm run format                     # Prettier (no semicolons, single quotes, width 100)
 npm run db:generate                # regenerate migration after editing the Drizzle schema
 npm run api:openapi                # refresh docs/api/openapi.json after changing an API contract
+npm run api:bruno -- --out <dir>   # write the Bruno collection (printbench-bruno repo) from that document
 npm run build:clipper              # browser extension packages in apps/clipper/dist
 npm run screenshots                # docs screenshots; needs a web build and an empty DB (CONTRIBUTING.md)
 ```
@@ -145,6 +147,7 @@ real checkpoint, not to get past the hook.
 
 `docs/deployment.md`, `docs/s3-storage.md`, `docs/model-imports.md`, `docs/model-packages.md`,
 `docs/worker-memory.md`, `docs/filament-catalog.md` (bundled offline filament data; refreshed per release),
+`docs/printer-catalog.md` (bundled printer makes and models),
 `docs/testing.md`, `docs/search-notes.md`. `docs/plans/public-rest-api.md` is the design record for the
 REST API; the contract itself is `docs/api/openapi.json`, checked against `openapi.baseline.json`.
 User-facing docs live at https://docs.printbench.app (the `printbench-docs` repo).

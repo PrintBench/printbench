@@ -1,13 +1,18 @@
 import { sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
 import { emitEvent } from '../webhooks/emit'
-import { deletePrint, logPrint } from './print-service'
+import { getSetting } from '../settings/settings-service'
+import { deletePrint, logPrint, type PrintStatus } from './print-service'
+import { resolveQueuePrinter, type QueuePrinter } from './request-printers'
+import { rememberRequester } from './requester-service'
 import {
+  DUE_SOON_DAYS,
   MAX_BULK_REQUESTS,
   MAX_NAME,
   MAX_NOTES,
   MAX_QUANTITY,
   MAX_TITLE,
+  OPEN_REQUEST_STATUSES,
   REQUEST_PRIORITIES,
   REQUEST_STATUSES,
   type PrintRequestPriority,
@@ -49,6 +54,8 @@ export interface RequestInput {
   material?: string | null
   colorHex?: string | null
   dueAt?: Date | null
+  /** Any printer on the list; see request-printers. */
+  printerId?: string | null
 }
 
 export class RequestValidationError extends Error {
@@ -60,9 +67,13 @@ export class RequestValidationError extends Error {
 
 export interface PrintRequest {
   id: string
+  /** PB-001: what people quote. Never changes and is never reused. */
+  reference: string
   title: string
   notes: string | null
   requestedBy: string | null
+  /** Null when nobody was named, or once that person has been removed. */
+  requesterId: string | null
   requestedByUserId: string | null
 
   modelId: string | null
@@ -82,9 +93,12 @@ export interface PrintRequest {
   material: string | null
   colorHex: string | null
 
+  /** `id` is null when the printer has since been removed. */
+  printer: { id: string | null; name: string } | null
+
   dueAt: Date | null
   closedAt: Date | null
-  /** The print history entry this created when it was marked printed. */
+  /** The print history entry this created when it was marked printed or failed. */
   printRunId: string | null
   createdBy: string | null
   createdByName: string | null
@@ -92,12 +106,18 @@ export interface PrintRequest {
 }
 
 export interface QueueStats {
+  /** Everything still to come off a printer. */
+  open: number
   waiting: number
   printing: number
+  failed: number
+  reprint: number
   done: number
   cancelled: number
   /** Open requests whose due date has passed. */
   overdue: number
+  /** Open requests due within DUE_SOON_DAYS, not counting the overdue ones. */
+  dueSoon: number
 }
 
 /* ------------------------------------------------------------------ *
@@ -194,7 +214,7 @@ export async function createRequest(
   db: Database,
   input: RequestInput,
   createdBy: string | null,
-): Promise<{ id: string; autoLinked: boolean }> {
+): Promise<{ id: string; reference: string; autoLinked: boolean }> {
   const title = cleanTitle(input.title)
 
   /*
@@ -214,21 +234,31 @@ export async function createRequest(
     throw new RequestValidationError('That file does not belong to the linked model.')
   }
 
-  const rows = await db.execute<{ id: string }>(sql`
-    INSERT INTO print_requests
-      (title, notes, requested_by, requested_by_user_id, model_id, model_file_id,
-       quantity, priority, material, color_hex, due_at, created_by)
-    VALUES (${title}, ${trimTo(input.notes, MAX_NOTES)}, ${trimTo(input.requestedBy, MAX_NAME)},
-            ${input.requestedByUserId ?? null}, ${modelId}, ${modelFileId},
-            ${cleanQuantity(input.quantity)},
-            ${cleanPriority(input.priority)}::print_request_priority,
-            ${trimTo(input.material, MAX_NAME)}, ${cleanColor(input.colorHex)},
-            ${input.dueAt ?? null}, ${createdBy})
-    RETURNING id`)
+  // Everything that can be refused is checked before the person is remembered.
+  const quantity = cleanQuantity(input.quantity)
+  const priority = cleanPriority(input.priority)
+  const colorHex = cleanColor(input.colorHex)
+  const printer = await printerFor(db, input.printerId)
+  const prefix = await getSetting(db, 'queueReferencePrefix')
+  const requester = await rememberRequester(db, trimTo(input.requestedBy, MAX_NAME))
 
-  const id = rows.rows[0]!.id
-  await emitEvent(db, 'queue.created', { id, href: queueHref(id), title })
-  return { id, autoLinked }
+  const rows = await db.execute<{ id: string; reference: string }>(sql`
+    INSERT INTO print_requests AS r
+      (reference_prefix, title, notes, requester_id, requested_by, requested_by_user_id,
+       model_id, model_file_id, quantity, priority, material, color_hex, due_at,
+       print_host_id, printer_name, created_by)
+    VALUES (${prefix}, ${title}, ${trimTo(input.notes, MAX_NOTES)},
+            ${requester?.id ?? null}, ${requester?.name ?? null},
+            ${input.requestedByUserId ?? null}, ${modelId}, ${modelFileId},
+            ${quantity}, ${priority}::print_request_priority,
+            ${trimTo(input.material, MAX_NAME)}, ${colorHex},
+            ${input.dueAt ?? null},
+            ${printer?.id ?? null}, ${printer?.name ?? null}, ${createdBy})
+    RETURNING id, ${REFERENCE} AS reference`)
+
+  const { id, reference } = rows.rows[0]!
+  await emitEvent(db, 'queue.created', { id, href: queueHref(id), title, reference })
+  return { id, reference, autoLinked }
 }
 
 /**
@@ -276,7 +306,15 @@ export async function createRequests(
 export type RequestPatch = Partial<
   Pick<
     RequestInput,
-    'title' | 'notes' | 'requestedBy' | 'quantity' | 'priority' | 'material' | 'colorHex' | 'dueAt'
+    | 'title'
+    | 'notes'
+    | 'requestedBy'
+    | 'quantity'
+    | 'priority'
+    | 'material'
+    | 'colorHex'
+    | 'dueAt'
+    | 'printerId'
   >
 >
 
@@ -289,9 +327,6 @@ export async function updateRequest(
 
   if (patch.title !== undefined) sets.push(sql`title = ${cleanTitle(patch.title)}`)
   if (patch.notes !== undefined) sets.push(sql`notes = ${trimTo(patch.notes, MAX_NOTES)}`)
-  if (patch.requestedBy !== undefined) {
-    sets.push(sql`requested_by = ${trimTo(patch.requestedBy, MAX_NAME)}`)
-  }
   if (patch.quantity !== undefined) sets.push(sql`quantity = ${cleanQuantity(patch.quantity)}`)
   if (patch.priority !== undefined) {
     sets.push(sql`priority = ${cleanPriority(patch.priority)}::print_request_priority`)
@@ -299,6 +334,26 @@ export async function updateRequest(
   if (patch.material !== undefined) sets.push(sql`material = ${trimTo(patch.material, MAX_NAME)}`)
   if (patch.colorHex !== undefined) sets.push(sql`color_hex = ${cleanColor(patch.colorHex)}`)
   if (patch.dueAt !== undefined) sets.push(sql`due_at = ${patch.dueAt ?? null}`)
+  if (patch.printerId !== undefined) {
+    const printer = await printerFor(db, patch.printerId)
+    sets.push(...assignPrinter(printer))
+    /*
+     * The print this request logged said which printer it came from. Correcting
+     * the request corrects that too, unless somebody has edited the print since.
+     */
+    await db.execute(sql`
+      UPDATE print_runs SET print_host_id = ${printer?.id ?? null},
+        printer_name = ${printer?.name ?? null}, updated_at = now()
+      FROM print_requests r
+      WHERE r.id = ${requestId} AND print_runs.id = r.print_run_id
+        AND print_runs.printer_name IS NOT DISTINCT FROM r.printer_name`)
+  }
+  // Last, so a patch refused above does not leave a new name on the list of people.
+  if (patch.requestedBy !== undefined) {
+    const requester = await rememberRequester(db, trimTo(patch.requestedBy, MAX_NAME))
+    sets.push(sql`requester_id = ${requester?.id ?? null}`)
+    sets.push(sql`requested_by = ${requester?.name ?? null}`)
+  }
 
   // Nothing to change is not an error — it is a form submitted untouched.
   if (sets.length === 0) return
@@ -322,17 +377,28 @@ export async function updateRequest(
  * cosmetic — the never-printed facet and the per-model success rate are both
  * built on print_runs. A request with no model linked logs nothing, because
  * print history is per-model and there is nothing to file it under.
+ *
+ * Marking one failed logs a failed print, for the same reason. What happens to
+ * a logged print afterwards depends on what the next status claims. Going back
+ * to pending says the last step was a mistake, so the entry is withdrawn.
+ * Moving on from it (another attempt, or a re-print of something already
+ * printed) leaves it standing, because that print did happen, and the next one
+ * gets an entry of its own.
  */
 export async function setRequestStatus(
   db: Database,
   requestId: string,
   status: PrintRequestStatus,
-  options: { userId?: string | null } = {},
+  /** `printerId` assigns it at the same time, as Start does. Left out, it is unchanged. */
+  options: { userId?: string | null; printerId?: string | null } = {},
 ): Promise<void> {
   const next = cleanStatus(status)
   const closed = CLOSED.includes(next)
+  const assigned =
+    options.printerId === undefined ? undefined : await printerFor(db, options.printerId)
 
   const rows = await db.execute<{
+    reference: string
     status: PrintRequestStatus
     model_id: string | null
     model_file_id: string | null
@@ -341,52 +407,65 @@ export async function setRequestStatus(
     quantity: number
     requested_by: string | null
     notes: string | null
+    print_host_id: string | null
+    printer_name: string | null
     print_run_id: string | null
   }>(sql`
-    SELECT status, model_id, model_file_id, material, color_hex, quantity,
-           requested_by, notes, print_run_id
-    FROM print_requests WHERE id = ${requestId} LIMIT 1`)
+    SELECT ${REFERENCE} AS reference, r.status, r.model_id, r.model_file_id, r.material,
+           r.color_hex, r.quantity, coalesce(p.name, r.requested_by) AS requested_by,
+           r.notes, r.print_host_id, r.printer_name, r.print_run_id
+    FROM print_requests r LEFT JOIN requesters p ON p.id = r.requester_id
+    WHERE r.id = ${requestId} LIMIT 1`)
 
   const current = rows.rows[0]
   if (!current) throw new RequestValidationError('That request is no longer in the queue.')
 
   let printRunId = current.print_run_id
+  const printer =
+    assigned === undefined
+      ? { id: current.print_host_id, name: current.printer_name }
+      : { id: assigned?.id ?? null, name: assigned?.name ?? null }
 
-  if (next === 'done' && current.status !== 'done') {
-    /*
-     * Only when a model is linked, and only once — marking something printed
-     * twice is a double click, not a second print.
-     */
-    if (current.model_id && !printRunId) {
+  if (next !== current.status) {
+    const was = LOGGED_AS[current.status]
+    const becomes = LOGGED_AS[next]
+
+    if (was && printRunId && !keepsLoggedPrint(current.status, next)) {
+      /*
+       * Withdrawn, unless someone has since filled it in. A run carrying a
+       * rating or a filament weight has been adopted as a real record of a real
+       * print, and deleting it would throw away work the queue never owned.
+       */
+      if (await isUntouchedRun(db, printRunId, was, current.printer_name)) {
+        await deletePrint(db, printRunId)
+      }
+      printRunId = null
+    } else if (was) {
+      // It stays in the history, but this request may go on to log another.
+      printRunId = null
+    }
+
+    // Only with a model linked: print history is per-model.
+    if (becomes && current.model_id) {
       const run = await logPrint(db, {
         modelId: current.model_id,
         modelFileId: current.model_file_id,
         userId: options.userId ?? null,
+        // By id where there is one: the name alone may be shared or since reused.
+        ...(printer.id ? { printerId: printer.id } : { printerName: printer.name }),
         material: current.material,
         colorHex: current.color_hex,
-        status: 'success',
+        status: becomes,
         /*
          * Finished now, started unknown. Guessing a start time would invent a
          * duration, and an invented duration pollutes the totals the print
          * history exists to report.
          */
         finishedAt: new Date(),
-        notes: historyNote(current.requested_by, current.quantity, current.notes),
+        notes: historyNote(next, current),
       })
       printRunId = run.id
     }
-  } else if (current.status === 'done' && next !== 'done' && printRunId) {
-    /*
-     * Leaving `done` withdraws the entry this created — the history said the
-     * print happened only because the request did, and that claim has been
-     * taken back.
-     *
-     * Unless someone has since filled it in. A run carrying a rating, a
-     * filament weight or a printer name has been adopted as a real record of a
-     * real print, and deleting it would throw away work the queue never owned.
-     */
-    if (await isUntouchedRun(db, printRunId)) await deletePrint(db, printRunId)
-    printRunId = null
   }
 
   await db.execute(sql`
@@ -394,39 +473,62 @@ export async function setRequestStatus(
     SET status = ${next}::print_request_status,
         closed_at = ${closed ? sql`coalesce(closed_at, now())` : sql`NULL`},
         print_run_id = ${printRunId},
+        ${assigned === undefined ? sql`` : sql`${sql.join(assignPrinter(assigned), sql`, `)},`}
         updated_at = now()
     WHERE id = ${requestId}`)
   if (next !== current.status) {
     await emitEvent(db, 'queue.status_changed', {
       id: requestId,
       href: queueHref(requestId),
+      reference: current.reference,
       from: current.status,
       to: next,
     })
   }
 }
 
+/** The print history status a request logs when it reaches this state, if it logs one. */
+const LOGGED_AS: Partial<Record<PrintRequestStatus, PrintStatus>> = {
+  done: 'success',
+  failed: 'failed',
+}
+
+/**
+ * Whether a print the request logged still happened, given where it went next.
+ *
+ * A re-print means there was a first print. Leaving `failed` for anything but
+ * pending means the failure was real and something was done about it.
+ */
+function keepsLoggedPrint(from: PrintRequestStatus, to: PrintRequestStatus): boolean {
+  return from === 'failed' ? to !== 'requested' : to === 'reprint'
+}
+
 /**
  * The note on an auto-created history entry.
  *
- * Enough for the row to explain itself months later — a bare print against a
- * model, with no printer and no settings, is otherwise a mystery.
+ * Enough for the row to explain itself months later: a bare print against a
+ * model, with no settings, is otherwise a mystery.
  */
 function historyNote(
-  requestedBy: string | null,
-  quantity: number,
-  notes: string | null,
+  status: PrintRequestStatus,
+  request: {
+    reference: string
+    requested_by: string | null
+    quantity: number
+    notes: string | null
+  },
 ): string | null {
   const provenance = [
-    'Marked printed from the queue',
-    requestedBy ? `requested by ${requestedBy}` : null,
+    status === 'failed' ? 'Marked failed in the queue' : 'Marked printed from the queue',
+    request.reference,
+    request.requested_by ? `requested by ${request.requested_by}` : null,
     // One run, not one per copy: four clips on a plate is a single print.
-    quantity > 1 ? `×${quantity}` : null,
+    request.quantity > 1 ? `×${request.quantity}` : null,
   ]
     .filter(Boolean)
     .join(' · ')
 
-  return [provenance, notes].filter(Boolean).join('\n')
+  return [provenance, request.notes].filter(Boolean).join('\n')
 }
 
 /**
@@ -434,18 +536,44 @@ function historyNote(
  *
  * Checks the fields only a person would fill in. Material and colour are
  * excluded deliberately: the queue sets those itself from the request, so
- * their presence says nothing about whether anyone has been here since.
+ * their presence says nothing about whether anyone has been here since. The
+ * printer and the outcome are the queue's too, so they only count once they
+ * differ from what it wrote.
  */
-async function isUntouchedRun(db: Database, printRunId: string): Promise<boolean> {
+async function isUntouchedRun(
+  db: Database,
+  printRunId: string,
+  status: PrintStatus,
+  printerName: string | null,
+): Promise<boolean> {
   const rows = await db.execute<{ untouched: boolean }>(sql`
     SELECT (rating IS NULL AND filament_used_g IS NULL AND duration_min IS NULL
-            AND printer_name IS NULL AND layer_height_mm IS NULL AND nozzle_mm IS NULL
-            AND photo_key IS NULL AND started_at IS NULL AND status = 'success'
+            AND printer_name IS NOT DISTINCT FROM ${printerName}::text
+            AND layer_height_mm IS NULL AND nozzle_mm IS NULL
+            AND photo_key IS NULL AND started_at IS NULL AND status = ${status}::print_status
             AND NOT EXISTS (SELECT 1 FROM print_filament_usage WHERE print_run_id = print_runs.id)) AS untouched
     FROM print_runs WHERE id = ${printRunId} LIMIT 1`)
 
-  // Already gone — deleted from the model page. Nothing to withdraw.
+  // Already gone: deleted from the model page. Nothing to withdraw.
   return rows.rows[0]?.untouched === true
+}
+
+/* ------------------------------------------------------------------ *
+ * Printers
+ * ------------------------------------------------------------------ */
+
+async function printerFor(
+  db: Database,
+  printerId: string | null | undefined,
+): Promise<QueuePrinter | null> {
+  if (!printerId) return null
+  const printer = await resolveQueuePrinter(db, printerId)
+  if (!printer) throw new RequestValidationError('That printer is no longer set up.')
+  return printer
+}
+
+function assignPrinter(printer: QueuePrinter | null): ReturnType<typeof sql>[] {
+  return [sql`print_host_id = ${printer?.id ?? null}`, sql`printer_name = ${printer?.name ?? null}`]
 }
 
 /** Attaches the request to a model, or clears the link when modelId is null. */
@@ -485,11 +613,18 @@ function queueHref(id: string): string {
  * Reads
  * ------------------------------------------------------------------ */
 
+/** PB-001. Three digits at least, and as many as it takes after 999. */
+const REFERENCE = sql.raw(
+  `r.reference_prefix || '-' || lpad(r.number::text, greatest(3, length(r.number::text)), '0')`,
+)
+
 type Row = {
   id: string
+  reference: string
   title: string
   notes: string | null
   requested_by: string | null
+  requester_id: string | null
   requested_by_user_id: string | null
   model_id: string | null
   model_public_id: string | null
@@ -503,6 +638,8 @@ type Row = {
   status: PrintRequestStatus
   material: string | null
   color_hex: string | null
+  printer_id: string | null
+  printer_name: string | null
   due_at: string | null
   closed_at: string | null
   print_run_id: string | null
@@ -512,17 +649,21 @@ type Row = {
 }
 
 const SELECT_REQUEST = sql`
-  SELECT r.id, r.title, r.notes, r.requested_by, r.requested_by_user_id,
+  SELECT r.id, ${REFERENCE} AS reference, r.title, r.notes,
+         r.requester_id, coalesce(p.name, r.requested_by) AS requested_by, r.requested_by_user_id,
          r.model_id, m.public_id AS model_public_id, m.name AS model_name,
          (m.missing_at IS NOT NULL) AS model_missing,
          (SELECT f.id FROM model_files f
            WHERE f.model_id = m.id AND f.thumb_state = 'ok' AND f.missing_at IS NULL
-           ORDER BY f.size DESC LIMIT 1) AS thumb_file_id,
+           ORDER BY f.size DESC, f.filename COLLATE "C", f.id LIMIT 1) AS thumb_file_id,
          r.model_file_id, mf.filename,
          r.quantity, r.priority, r.status, r.material, r.color_hex,
+         r.print_host_id AS printer_id, coalesce(ph.name, r.printer_name) AS printer_name,
          r.due_at, r.closed_at, r.print_run_id,
          r.created_by, u.name AS created_by_name, r.created_at
   FROM print_requests r
+  LEFT JOIN requesters p ON p.id = r.requester_id
+  LEFT JOIN print_hosts ph ON ph.id = r.print_host_id
   LEFT JOIN models m ON m.id = r.model_id
   LEFT JOIN model_files mf ON mf.id = r.model_file_id
   LEFT JOIN "user" u ON u.id = r.created_by`
@@ -530,9 +671,11 @@ const SELECT_REQUEST = sql`
 function toRequest(row: Row): PrintRequest {
   return {
     id: row.id,
+    reference: row.reference,
     title: row.title,
     notes: row.notes,
     requestedBy: row.requested_by,
+    requesterId: row.requester_id,
     requestedByUserId: row.requested_by_user_id,
     modelId: row.model_id,
     modelPublicId: row.model_public_id,
@@ -546,6 +689,7 @@ function toRequest(row: Row): PrintRequest {
     status: row.status,
     material: row.material,
     colorHex: row.color_hex,
+    printer: row.printer_name ? { id: row.printer_id, name: row.printer_name } : null,
     dueAt: row.due_at ? new Date(row.due_at) : null,
     closedAt: row.closed_at ? new Date(row.closed_at) : null,
     printRunId: row.print_run_id,
@@ -554,6 +698,11 @@ function toRequest(row: Row): PrintRequest {
     createdAt: new Date(row.created_at),
   }
 }
+
+const OPEN = sql.raw(`r.status NOT IN ('done', 'cancelled')`)
+const OVERDUE = sql`(${OPEN} AND r.due_at < now())`
+const DUE_SOON = sql`(${OPEN} AND r.due_at >= now()
+  AND r.due_at < now() + make_interval(days => ${DUE_SOON_DAYS}::int))`
 
 export async function getRequest(db: Database, requestId: string): Promise<PrintRequest | null> {
   const rows = await db.execute<Row>(sql`${SELECT_REQUEST} WHERE r.id = ${requestId} LIMIT 1`)
@@ -566,10 +715,17 @@ export async function listRequests(
     /** Empty or absent means every status. */
     status?: PrintRequestStatus[]
     modelId?: string
+    requesterId?: string
+    printerId?: string
+    /** Open requests past their due date, or due within DUE_SOON_DAYS. */
+    due?: 'overdue' | 'soon'
+    /** Matches the reference, what was asked for, the linked model or who asked. */
+    query?: string
     limit?: number
     offset?: number
   } = {},
 ): Promise<PrintRequest[]> {
+  const search = options.query?.trim().toLowerCase()
   const limit = Math.min(Math.max(options.limit ?? 100, 1), 200)
 
   const conditions = [
@@ -581,6 +737,14 @@ export async function listRequests(
       ? sql`r.status = ANY(${sql.param(options.status)}::print_request_status[])`
       : null,
     options.modelId ? sql`r.model_id = ${options.modelId}` : null,
+    options.requesterId ? sql`r.requester_id = ${options.requesterId}` : null,
+    options.printerId ? sql`r.print_host_id = ${options.printerId}` : null,
+    options.due === 'overdue' ? OVERDUE : options.due === 'soon' ? DUE_SOON : null,
+    // strpos rather than LIKE, so a % or _ in the search means itself.
+    search
+      ? sql`strpos(lower(concat_ws(' ', ${REFERENCE}, r.title, m.name,
+              coalesce(p.name, r.requested_by))), ${search}) > 0`
+      : null,
   ].filter(Boolean) as ReturnType<typeof sql>[]
 
   const where = conditions.length > 0 ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``
@@ -614,40 +778,22 @@ export async function listRequests(
 
 /** Open requests against one model, for the "someone is waiting for this" note. */
 export async function openRequestsForModel(db: Database, modelId: string): Promise<PrintRequest[]> {
-  return listRequests(db, { modelId, status: ['requested', 'printing'], limit: 20 })
+  return listRequests(db, { modelId, status: [...OPEN_REQUEST_STATUSES], limit: 20 })
 }
 
 export async function queueStats(db: Database): Promise<QueueStats> {
-  const result = await db.execute<{
-    waiting: number
-    printing: number
-    done: number
-    cancelled: number
-    overdue: number
-  }>(sql`
-    SELECT count(*) FILTER (WHERE status = 'requested')::int AS waiting,
-           count(*) FILTER (WHERE status = 'printing')::int  AS printing,
-           count(*) FILTER (WHERE status = 'done')::int      AS done,
-           count(*) FILTER (WHERE status = 'cancelled')::int AS cancelled,
-           count(*) FILTER (
-             WHERE status IN ('requested', 'printing') AND due_at IS NOT NULL AND due_at < now()
-           )::int AS overdue
-    FROM print_requests`)
+  const result = await db.execute<{ [K in keyof QueueStats]: number }>(sql`
+    SELECT count(*) FILTER (WHERE ${OPEN})::int                 AS open,
+           count(*) FILTER (WHERE r.status = 'requested')::int AS waiting,
+           count(*) FILTER (WHERE r.status = 'printing')::int  AS printing,
+           count(*) FILTER (WHERE r.status = 'failed')::int    AS failed,
+           count(*) FILTER (WHERE r.status = 'reprint')::int   AS reprint,
+           count(*) FILTER (WHERE r.status = 'done')::int      AS done,
+           count(*) FILTER (WHERE r.status = 'cancelled')::int AS cancelled,
+           count(*) FILTER (WHERE ${OVERDUE})::int             AS overdue,
+           count(*) FILTER (WHERE ${DUE_SOON})::int            AS "dueSoon"
+    FROM print_requests r`)
 
-  const row = result.rows[0]
-  return {
-    waiting: row?.waiting ?? 0,
-    printing: row?.printing ?? 0,
-    done: row?.done ?? 0,
-    cancelled: row?.cancelled ?? 0,
-    overdue: row?.overdue ?? 0,
-  }
-}
-
-/** Names already used, so the "requested by" field can suggest rather than ask. */
-export async function requesterSuggestions(db: Database): Promise<string[]> {
-  const rows = await db.execute<{ value: string }>(sql`
-    SELECT requested_by AS value FROM print_requests WHERE requested_by IS NOT NULL
-    GROUP BY requested_by ORDER BY count(*) DESC, requested_by ASC LIMIT 30`)
-  return rows.rows.map((row) => row.value)
+  // An aggregate with no GROUP BY always returns its one row.
+  return result.rows[0]!
 }

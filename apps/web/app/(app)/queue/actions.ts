@@ -17,6 +17,7 @@ import {
   setRequestStatus,
   updateRequest,
   type PrintRequest,
+  type PrintRequestPriority,
   type PrintRequestStatus,
   type RequestNeed,
   type RequestPatch,
@@ -54,9 +55,9 @@ async function authorize(requestId: string, need: Need): Promise<Authorized> {
 /**
  * Adds a whole message at once.
  *
- * The bulk box is the reason this feature exists: requests arrive as "the
- * dragon, two cable clips and a phone stand", and retyping that into six
- * separate forms is exactly the friction that keeps the list on a sticky note.
+ * Requests sometimes arrive as "the dragon, two cable clips and a phone stand",
+ * and retyping that into the form three times is exactly the friction that
+ * keeps the list on a sticky note.
  */
 export async function addRequests(input: RequestTextInput): Promise<AddResult> {
   try {
@@ -95,56 +96,77 @@ export async function addRequests(input: RequestTextInput): Promise<AddResult> {
   }
 }
 
-/** Queues one model straight from its own page. */
-export async function addModelToQueue(input: {
-  modelId: string
-  modelPublicId: string
+/** Everything one request can say, as the form sends it. */
+export interface RequestFields {
   title: string
-  quantity?: number
-  requestedBy?: string | null
-}): Promise<Result> {
+  /** Null for something that is not in the library yet. */
+  modelId: string | null
+  notes: string
+  requestedBy: string
+  quantity: number
+  priority: PrintRequestPriority
+  material: string
+  colorHex: string | null
+  /** ISO timestamp; the browser decides when the day it is due ends. */
+  dueAt: string | null
+  /** Left out by anyone who may not choose the printer. */
+  printerId?: string | null
+}
+
+/** Adds one request, from the queue or from a model's own page. */
+export async function addRequest(
+  input: Partial<RequestFields> & { title: string },
+): Promise<
+  { ok: true; reference: string; linkedTo: string | null } | { ok: false; error: string }
+> {
   try {
     const user = await requireUser()
-    assertCan(
-      { id: user.id, role: user.role ?? null, banned: user.banned ?? false },
-      'request:create',
-    )
+    const policyUser = { id: user.id, role: user.role ?? null, banned: user.banned ?? false }
+    assertCan(policyUser, 'request:create')
+    if (input.printerId) assertCan(policyUser, 'request:manage')
 
     const requestedBy = input.requestedBy?.trim() || null
-
-    await createRequest(
+    const created = await createRequest(
       getDb(),
       {
-        title: input.title,
-        modelId: input.modelId,
-        quantity: input.quantity ?? 1,
+        ...input,
         requestedBy,
         requestedByUserId: requestedByUserIdFor(user, requestedBy),
+        dueAt: input.dueAt ? new Date(input.dueAt) : null,
       },
       user.id,
     )
     await audit(
       user,
       'request.created',
-      { type: 'request', label: input.title },
+      { type: 'request', id: created.id, label: input.title },
       {
+        reference: created.reference,
         quantity: input.quantity ?? 1,
         requestedFor: requestedBy ?? undefined,
       },
     )
 
-    revalidatePath('/queue')
-    revalidatePath('/')
-    revalidatePath(`/models/${input.modelPublicId}`)
-    return { ok: true }
+    const request = await getRequest(getDb(), created.id)
+    if (request) revalidateFor(request)
+    return {
+      ok: true,
+      reference: created.reference,
+      linkedTo: created.autoLinked ? (request?.modelName ?? null) : null,
+    }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not add that to the queue.') }
   }
 }
 
-export async function setStatus(requestId: string, status: PrintRequestStatus): Promise<Result> {
+/** `printerId` assigns the printer in the same step, which is how Start asks for one. */
+export async function setStatus(
+  requestId: string,
+  status: PrintRequestStatus,
+  printerId?: string | null,
+): Promise<Result> {
   try {
-    const need = requestNeedForStatus(status)
+    const need = printerId === undefined ? requestNeedForStatus(status) : 'run'
 
     const authorized = await authorize(requestId, need)
     if (!authorized.ok) return authorized
@@ -153,7 +175,10 @@ export async function setStatus(requestId: string, status: PrintRequestStatus): 
      * The user is passed through so a print logged from here is attributed to
      * whoever marked it printed, exactly as it would be from the model page.
      */
-    await setRequestStatus(getDb(), requestId, status, { userId: authorized.user.id })
+    await setRequestStatus(getDb(), requestId, status, {
+      userId: authorized.user.id,
+      printerId,
+    })
     await audit(
       authorized.user,
       status === 'done' ? 'request.completed' : 'request.status_changed',
@@ -167,50 +192,54 @@ export async function setStatus(requestId: string, status: PrintRequestStatus): 
   }
 }
 
-export async function editRequest(requestId: string, patch: RequestPatch): Promise<Result> {
-  try {
-    const authorized = await authorize(requestId, 'edit')
-    if (!authorized.ok) return authorized
+/** Moves a request to another printer, or takes it off the one it had. */
+export async function assignPrinter(requestId: string, printerId: string | null): Promise<Result> {
+  return change(requestId, 'run', { printerId })
+}
 
-    await updateRequest(getDb(), requestId, patch)
+export async function editRequest(requestId: string, fields: RequestFields): Promise<Result> {
+  const { modelId, dueAt, ...rest } = fields
+  return change(
+    requestId,
+    fields.printerId === undefined ? 'edit' : 'run',
+    { ...rest, dueAt: dueAt ? new Date(dueAt) : null },
+    modelId,
+  )
+}
+
+/** `modelId` left out keeps the link; null clears it. */
+async function change(
+  requestId: string,
+  need: Need,
+  patch: RequestPatch,
+  modelId?: string | null,
+): Promise<Result> {
+  try {
+    const authorized = await authorize(requestId, need)
+    if (!authorized.ok) return authorized
+    const db = getDb()
+
+    await updateRequest(db, requestId, patch)
+    // Only when it moved: linking again would forget which of the model's files was asked for.
+    if (modelId !== undefined && modelId !== authorized.request.modelId) {
+      await linkRequest(db, requestId, modelId)
+    }
     await audit(
       authorized.user,
       'request.updated',
-      {
-        type: 'request',
-        id: requestId,
-        label: authorized.request.title,
-      },
-      { changed: Object.keys(patch).join(', ') },
+      { type: 'request', id: requestId, label: authorized.request.title },
+      { reference: authorized.request.reference, changed: Object.keys(patch).join(', ') },
     )
-    revalidateFor(authorized.request)
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: describe(error, 'Could not save that change.') }
-  }
-}
-
-/** Points a request at a model in the library, or clears the link. */
-export async function setRequestModel(
-  requestId: string,
-  modelId: string | null,
-  modelFileId: string | null = null,
-): Promise<Result> {
-  try {
-    const authorized = await authorize(requestId, 'edit')
-    if (!authorized.ok) return authorized
-
-    await linkRequest(getDb(), requestId, modelId, modelFileId)
 
     /*
      * Both ends of the link move: the model page shows what is queued against
      * it, so the model it just left and the one it just joined are each stale.
      */
     revalidateFor(authorized.request)
-    if (modelId) revalidateFor((await getRequest(getDb(), requestId)) ?? authorized.request)
+    if (modelId) revalidateFor((await getRequest(db, requestId)) ?? authorized.request)
     return { ok: true }
   } catch (error) {
-    return { ok: false, error: describe(error, 'Could not link that request.') }
+    return { ok: false, error: describe(error, 'Could not save that change.') }
   }
 }
 

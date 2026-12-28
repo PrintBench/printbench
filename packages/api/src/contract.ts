@@ -41,6 +41,12 @@ export interface RouteContract<
   params?: Params
   query?: Query
   body?: Body
+  /**
+   * A small, valid request body, shown in the OpenAPI document and the Bruno
+   * collection. People send these as they are, so prefer few fields and
+   * harmless values. Required with `body` (the contract tests check it).
+   */
+  bodyExample?: Record<string, unknown>
   /** Absent for 204 responses, redirects and binary bodies. */
   response?: Response
   /** Success status. Defaults to 200, or 204 without a response schema. */

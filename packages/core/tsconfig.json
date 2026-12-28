@@ -2,5 +2,9 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": { "outDir": "dist", "rootDir": "src" },
   "include": ["src/**/*.ts"],
-  "references": [{ "path": "../db" }, { "path": "../filament-catalog" }]
+  "references": [
+    { "path": "../db" },
+    { "path": "../filament-catalog" },
+    { "path": "../printer-catalog" }
+  ]
 }

@@ -247,6 +247,7 @@ export const updateModel = defineContract({
     'the change is also written to the sidecar file beside the model.',
   access: { scope: 'model:write', action: 'model:edit' },
   params: publicIdParam,
+  bodyExample: { creator: 'Jo Maker', tags: ['dragon', 'articulated'] },
   body: z
     .object({
       name: z.string().trim().min(1).max(300),
@@ -327,6 +328,7 @@ export const moveModel = defineContract({
     'Queues a worker job. The relative path is preserved unless destinationPath is supplied. Read the model again to confirm its libraryId changed.',
   access: { scope: 'model:write', action: 'model:edit' },
   params: publicIdParam,
+  bodyExample: { destinationLibraryId: 'd0b1b7f3-0ada-4709-8a29-d8a296f6515f' },
   body: z.object({
     destinationLibraryId: z.uuid(),
     destinationPath: z.string().trim().min(1).max(1000).optional(),

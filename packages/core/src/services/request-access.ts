@@ -23,11 +23,11 @@ import {
 export type RequestNeed = 'edit' | 'run'
 
 /**
- * Starting or finishing a print is a claim about the printer; cancelling and
- * reopening are things the person who asked may do to their own.
+ * Starting, finishing or failing a print is a claim about the printer;
+ * cancelling, reopening and asking for a re-print are things the person who asked may do to their own.
  */
 export function requestNeedForStatus(status: PrintRequestStatus): RequestNeed {
-  return status === 'printing' || status === 'done' ? 'run' : 'edit'
+  return status === 'printing' || status === 'done' || status === 'failed' ? 'run' : 'edit'
 }
 
 /** Throws PolicyError unless `user` may change `request` at the level `need`. */

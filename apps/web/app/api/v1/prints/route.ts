@@ -18,6 +18,7 @@ export const GET = apiRoute(listPrints, async ({ db, query }) => {
   const after = query.cursor ? decodeCursor(query.cursor, printKey) : undefined
   const rows = await readPrints(db, {
     modelId,
+    printerId: query.printerId,
     status: query.status,
     after: after && {
       sortAt: new Date(after[0]),

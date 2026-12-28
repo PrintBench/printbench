@@ -12,6 +12,7 @@ import { decryptSecret, encryptSecret } from '../security/secret-box'
 import { WEBHOOK_CHANNEL, forgetWebhookInterest } from './emit'
 import { isWebhookEventType } from './event-types'
 import { checkWebhookUrl } from './address-guard'
+import { discordBody, eventSubject, isDiscordWebhook } from './discord'
 import { generateWebhookSecret } from './signing'
 
 export class WebhookValidationError extends Error {
@@ -343,6 +344,15 @@ export function deliveryBody(event: DueDelivery['event']): string {
     timestamp: event.occurredAt.toISOString(),
     data: event.data,
   })
+}
+
+/** The body this delivery's receiver understands: a message for Discord, the event otherwise. */
+export async function deliveryBodyFor(
+  db: Database,
+  { url, event }: Pick<DueDelivery, 'url' | 'event'>,
+): Promise<string> {
+  if (!isDiscordWebhook(url)) return deliveryBody(event)
+  return discordBody(event, await eventSubject(db, event))
 }
 
 export interface DeliveryResult {

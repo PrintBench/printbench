@@ -10,6 +10,11 @@ import { createStorageAdapter } from '../storage/factory'
 import { resolveLibraryLocation } from '../services/s3-connection-service'
 import { scanLibraryUnderLock } from '../scan/scan-service'
 import { withLibraryScanLock } from '../scan/library-scan-lock'
+import {
+  applyUploadMetadata,
+  uploadMetadataSchema,
+  type UploadMetadata,
+} from '../services/upload-metadata'
 import { updateModel, syncSidecar } from '../services/model-service'
 import type { StorageAdapter } from '../storage/types'
 import {
@@ -179,6 +184,7 @@ export async function createMakerWorldImport(
 export async function createModelSourceImport(
   db: Database,
   input: {
+    metadata?: UploadMetadata
     userId: string
     libraryId: string
     url: string
@@ -189,9 +195,11 @@ export async function createModelSourceImport(
   let parsed: ReturnType<typeof parseModelSourceUrl>
   try {
     parsed = parseModelSourceUrl(input.url)
-  } catch {
+  } catch (error) {
     throw new MakerWorldImportError(
-      'Enter a MakerWorld, Printables, or Thingiverse model-page URL.',
+      error instanceof ImportProviderError && error.code === 'UNSUPPORTED_SOURCE'
+        ? error.message
+        : 'Enter a MakerWorld or Thingiverse model-page URL.',
     )
   }
   const [library] = await db
@@ -213,6 +221,7 @@ export async function createModelSourceImport(
       'Save your Thingiverse API token in Account settings before importing.',
     )
   }
+  const uploadMetadata = input.metadata ? uploadMetadataSchema.parse(input.metadata) : null
   const sourceUrl = parsed.sourceUrl
   const [created] = await db
     .insert(schema.modelImports)
@@ -220,6 +229,7 @@ export async function createModelSourceImport(
       userId: input.userId,
       libraryId: input.libraryId,
       sourceUrl,
+      uploadMetadata,
     })
     .onConflictDoNothing()
     .returning({ id: schema.modelImports.id })
@@ -240,8 +250,12 @@ export async function createModelSourceImport(
   if (existing.state === 'failed' || (existing.state === 'complete' && !existing.modelId)) {
     await db
       .update(schema.modelImports)
-      .set({ state: 'queued', error: null, updatedAt: new Date() })
+      .set({ state: 'queued', uploadMetadata, error: null, updatedAt: new Date() })
       .where(eq(schema.modelImports.id, existing.id))
+  } else if (uploadMetadata) {
+    throw new MakerWorldImportError(
+      'This link was already submitted. Edit metadata on the model after it finishes importing.',
+    )
   }
   return { id: existing.id }
 }
@@ -349,14 +363,12 @@ async function runMakerWorldImport(
     const token =
       parsed.provider === 'makerworld'
         ? decryptSecret(credential?.makerWorldCookieEncrypted)
-        : parsed.provider === 'thingiverse'
-          ? decryptSecret(credential?.thingiverseTokenEncrypted)
-          : ''
-    if (!token && parsed.provider !== 'printables')
+        : decryptSecret(credential?.thingiverseTokenEncrypted)
+    if (!token)
       throw new MakerWorldImportError(
         `Your ${parsed.provider === 'makerworld' ? 'MakerWorld cookie' : 'Thingiverse API token'} is unavailable. Save it again.`,
       )
-    const model = await deps.fetchModel(job.sourceUrl, token ?? '')
+    const model = await deps.fetchModel(job.sourceUrl, token)
     const identity = parseModelSourceUrl(model.sourceUrl)
     if (
       identity.provider !== parsed.provider ||
@@ -375,7 +387,7 @@ async function runMakerWorldImport(
     // existing library model or treats someone else's folder as staging space.
     const folder = `${parsed.provider}-${parsed.externalId}-${job.id}`
     const download = (url: string, kind: SourceFileFormat | 'image') =>
-      deps.download(url, kind, { provider: parsed.provider, token: token ?? '' })
+      deps.download(url, kind, { provider: parsed.provider, token })
     const staged: { from: string; to: string }[] = []
     for (const file of model.files) {
       const fileId = 'profileId' in file ? file.profileId : file.id
@@ -444,9 +456,14 @@ async function runMakerWorldImport(
         // preserves an edit made after an interrupted attempt, even without a link.
         await db.transaction(async (transaction) => {
           const tx = transaction as unknown as Database
-          const locked = await tx.execute<{ embedded_metadata_state: string }>(sql`
-        SELECT embedded_metadata_state FROM models WHERE id = ${imported.id} FOR UPDATE
-      `)
+          const locked = await tx.execute<{
+            embedded_metadata_state: string
+            creator: string | null
+          }>(sql`
+            SELECT m.embedded_metadata_state, c.name AS creator
+            FROM models m LEFT JOIN creators c ON c.id = m.creator_id
+            WHERE m.id = ${imported.id} FOR UPDATE OF m
+          `)
           if (!locked.rows[0])
             throw new MakerWorldImportError('The downloaded model no longer exists.')
           const [previousSource] = await tx
@@ -459,6 +476,9 @@ async function runMakerWorldImport(
               ),
             )
             .limit(1)
+          const metadata = job.uploadMetadata
+            ? uploadMetadataSchema.parse(job.uploadMetadata)
+            : null
           if (!previousSource && locked.rows[0].embedded_metadata_state === 'pending') {
             const saved = await updateModel(
               tx,
@@ -467,13 +487,32 @@ async function runMakerWorldImport(
                 name: model.title,
                 notes: model.description,
                 license: model.license?.slice(0, 120) ?? null,
-                creator: model.creator?.name ?? null,
+                creator: metadata?.creator ?? model.creator?.name ?? null,
                 tags: model.tags,
               },
               { deferSidecar: true },
             )
             if (!saved.ok)
               throw new MakerWorldImportError('The downloaded model metadata could not be saved.')
+          } else if (
+            metadata?.creator &&
+            metadata.creator.toLowerCase() !== locked.rows[0].creator?.toLowerCase()
+          ) {
+            throw new MakerWorldImportError(
+              'This model already has saved details. Clear the Creator field and retry, then change the creator on the model page.',
+            )
+          }
+          if (metadata) {
+            // The source link guards provider defaults. Explicit retry selections
+            // are additive, and committing them consumes them even if queueing fails.
+            await applyUploadMetadata(tx, [imported.id], {
+              tags: metadata.tags,
+              collections: metadata.collections,
+            })
+            await tx
+              .update(schema.modelImports)
+              .set({ uploadMetadata: null })
+              .where(eq(schema.modelImports.id, id))
           }
           await tx
             .insert(schema.modelLinks)
@@ -481,12 +520,7 @@ async function runMakerWorldImport(
               modelId: imported.id,
               url: model.sourceUrl,
               host: new URL(model.sourceUrl).hostname,
-              title:
-                parsed.provider === 'makerworld'
-                  ? 'MakerWorld'
-                  : parsed.provider === 'printables'
-                    ? 'Printables'
-                    : 'Thingiverse',
+              title: parsed.provider === 'makerworld' ? 'MakerWorld' : 'Thingiverse',
             })
             .onConflictDoNothing()
         })

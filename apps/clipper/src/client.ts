@@ -1,4 +1,9 @@
-import { parseModelSourceUrl } from '../../../packages/core/src/import/source-router'
+import {
+  parseModelSourceUrl,
+  unsupportedSourceMessage,
+} from '../../../packages/core/src/import/source-router'
+
+export { unsupportedSourceMessage }
 
 export interface Connection {
   id: string
@@ -50,6 +55,17 @@ export function modelSource(url: string | undefined) {
   } catch {
     return null
   }
+}
+
+/** Names a clip after its page, without what the site adds for search engines. */
+export function clipTitle(pageTitle: string | undefined, sourceUrl: string): string {
+  const title = (pageTitle ?? '')
+    .replace(
+      /\s+[-–|]\s+(?:(?:download\s+)?free\b|makerworld\b|printables\b|thingiverse\b).*$/i,
+      '',
+    )
+    .trim()
+  return title || sourceUrl.replace(/^https:\/\/(www\.)?/, '')
 }
 
 export class ApiError extends Error {

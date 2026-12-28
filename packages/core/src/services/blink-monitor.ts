@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
 import { assertCan, type PolicyUser } from '../policy/policy'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
-import { workerSeenRecently } from './bambu-monitor'
+import { bambuPrinterName, workerSeenRecently } from './bambu-monitor'
 import type { BlinkCamera, BlinkTokens } from './blink-cloud'
 import { MIN_ATTEMPT_GAP_MS } from './blink-schedule'
 
@@ -273,10 +273,10 @@ export async function readBlinkSettings(db: Database) {
       .from(cameras)
       .orderBy(asc(cameras.name), asc(cameras.id)),
     db
-      .select({ id: printers.id, name: printers.name })
+      .select({ id: printers.id, name: bambuPrinterName })
       .from(printers)
       .where(eq(printers.selected, true))
-      .orderBy(asc(printers.name)),
+      .orderBy(asc(bambuPrinterName)),
   ])
   let status: CameraConnectionStatus | null = null
   if (account) {
@@ -316,7 +316,10 @@ export async function readBlinkWorkerConfig(db: Database) {
       kind: cameras.kind,
       intervalMin: cameras.intervalMin,
       printerId: cameras.bambuPrinterId,
-      printerName: printers.name,
+      // Null, not a name, for a camera with no printer.
+      printerName: sql<
+        string | null
+      >`case when ${printers.id} is not null then ${bambuPrinterName} end`,
       snapRequestedAt: cameras.snapRequestedAt,
       lastAttemptAt: cameras.lastAttemptAt,
     })

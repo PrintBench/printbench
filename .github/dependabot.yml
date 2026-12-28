@@ -4,7 +4,7 @@ updates:
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     open-pull-requests-limit: 5
     # One PR per ecosystem-wide bump rather than per package. A monorepo with
     # eight workspaces otherwise produces a wall of near-identical PRs.
@@ -27,9 +27,15 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'Europe/London'
 
   - package-ecosystem: docker
     directory: /docker
     schedule:
-      interval: weekly
+      interval: 'weekly'
+      day: 'monday'
+      time: '06:00'
+      timezone: 'Europe/London'

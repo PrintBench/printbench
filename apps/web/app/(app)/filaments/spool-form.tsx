@@ -152,6 +152,7 @@ export function SpoolForm({
   materials,
   initialPick = null,
   initialSizeUuid = null,
+  initialFilamentId = '',
   onCancel,
 }: {
   filaments: Filament[]
@@ -160,10 +161,12 @@ export function SpoolForm({
   materials?: string[]
   initialPick?: CatalogPick | null
   initialSizeUuid?: string | null
+  /** A filament you already have, to add a spool of it. */
+  initialFilamentId?: string
   onCancel: () => void
 }) {
   const router = useRouter()
-  const [filamentId, setFilamentId] = useState(initial?.filamentId ?? '')
+  const [filamentId, setFilamentId] = useState(initial?.filamentId ?? initialFilamentId)
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState<CatalogPick | null>(initialPick)

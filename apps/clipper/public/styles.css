@@ -163,10 +163,72 @@ a {
   outline-offset: 2px;
 }
 
-#latest {
+#history {
   margin-top: 14px;
   border-top: 1px solid var(--border);
   padding-top: 12px;
+}
+
+/* Browsers cap a popup at 600px, so the list scrolls and the form stays in reach. */
+#imports {
+  max-height: 320px;
+  margin: 8px -16px -16px;
+  padding: 0 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+#imports li {
+  padding: 10px 0;
+}
+
+#imports li + li {
+  border-top: 1px solid var(--surface);
+}
+
+#imports p {
+  margin: 2px 0 0;
+}
+
+#imports .title {
+  display: block;
+  overflow: hidden;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#imports .title:hover {
+  text-decoration: underline;
+}
+
+/* A finished import has one action, so it sits beside the name and saves a line. */
+#imports li[data-state='complete'] {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 12px;
+}
+
+#imports li[data-state='complete'] .actions {
+  grid-area: 1 / 2 / span 2;
+  margin: 0;
+}
+
+#imports li[data-state='failed'] .status {
+  color: var(--error);
+}
+
+#imports .actions:has(> :not([hidden])) {
+  margin-top: 6px;
+}
+
+#imports .actions button,
+#imports .model-action {
+  padding: 4px 10px;
+  font-size: inherit;
 }
 
 [role='alert'] {

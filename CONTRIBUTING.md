@@ -211,6 +211,7 @@ packages/mesh              STL/3MF/OBJ/PLY parsers and the thumbnail rasteriser
 packages/jobs              pg-boss wrapper
 packages/auth              better-auth wrapper, roles and API tokens
 packages/filament-catalog  The bundled filament catalogue (see docs/filament-catalog.md)
+packages/printer-catalog   The bundled printer catalogue (see docs/printer-catalog.md)
 ```
 
 Changing a REST API contract means running `npm run api:openapi` and committing

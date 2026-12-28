@@ -104,7 +104,9 @@ describe('interrupted scan recovery', { tags: ['integration'] }, () => {
       .from(schema.libraries)
       .where(eq(schema.libraries.id, libraryId))
 
-    const recoveryStarted = new Date()
+    // Postgres stamps finishedAt, so Postgres says when this began: its clock can trail this machine's.
+    const clock = await db.execute<{ now: string }>(sql`SELECT clock_timestamp()::text AS now`)
+    const recoveryStarted = new Date(clock.rows[0]!.now)
 
     await handleMaintReconcile()
 

@@ -100,6 +100,20 @@ export default tseslint.config(
       ...next.configs['core-web-vitals'].rules,
 
       'react-hooks/set-state-in-effect': 'warn',
+
+      /*
+       * Browsers leave this out on plain HTTP, except on localhost, so it works in
+       * development and throws on a LAN install. Server code imports it from
+       * node:crypto, which this does not affect.
+       */
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'crypto',
+          property: 'randomUUID',
+          message: 'Missing on plain-HTTP installs. Use randomKey from @/lib/random-key.',
+        },
+      ],
     },
   },
 

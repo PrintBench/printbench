@@ -42,6 +42,11 @@ export const createUpload = defineContract({
     'Authorization header. Uploads resume after a dropped connection. A `.zip` is unpacked ' +
     'into a folder named after it. Follow progress at `/uploads/{id}`.',
   access: upload,
+  bodyExample: {
+    libraryId: 'd0b1b7f3-0ada-4709-8a29-d8a296f6515f',
+    path: 'dragons/red-dragon.stl',
+    size: 5_242_880,
+  },
   body: z.object({
     libraryId: z.uuid(),
     /** File name, optionally under folders, e.g. `dragons/red-dragon.stl`. */
@@ -92,10 +97,14 @@ export const createImport = defineContract({
   tag: 'Uploads',
   summary: 'Import a model from a link',
   description:
-    'MakerWorld, Printables and Thingiverse model pages. MakerWorld and Thingiverse need the ' +
-    "credentials saved in the token owner's account settings. Importing the same link into " +
-    'the same library again returns the existing import.',
+    'MakerWorld and Thingiverse model pages. Both need the credentials saved in the token ' +
+    "owner's account settings. Importing the same link into the same library again returns " +
+    'the existing import.',
   access: upload,
+  bodyExample: {
+    libraryId: 'd0b1b7f3-0ada-4709-8a29-d8a296f6515f',
+    url: 'https://www.thingiverse.com/thing:763622',
+  },
   body: z.object({ libraryId: z.uuid(), url: z.url().max(2000) }),
   response: importSchema,
   status: 202,

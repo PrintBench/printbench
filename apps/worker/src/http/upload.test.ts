@@ -126,6 +126,23 @@ describe('upload tokens', () => {
   })
 
   /*
+   * A ticket for adding to a model names that model. Neither swapping it, nor
+   * passing it off as an API upload record, may verify.
+   */
+  it('binds a ticket to the model it adds files to', () => {
+    const expires = future()
+    const model = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const other = 'ffffffff-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+    const token = signUploadToken(LIBRARY, expires, SECRET, undefined, model)
+    const verify = (record?: string, named?: string) =>
+      verifyUploadToken(LIBRARY, expires, token, SECRET, record, named)
+    expect(verify(undefined, model)).toBe(true)
+    expect(verify(undefined, other)).toBe(false)
+    expect(verify(model)).toBe(false)
+    expect(verify()).toBe(false)
+  })
+
+  /*
    * An API ticket also names its upload record, which says where the file goes
    * and whose it is. Swapping the record, or dropping it to get a plain ticket
    * that files the upload wherever the client's metadata says, must not verify.

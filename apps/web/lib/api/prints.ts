@@ -15,6 +15,7 @@ export function printEntryFromBody(body: PrintBody): Partial<PrintEntry> {
   return {
     status: body.status,
     modelFileId: body.fileId,
+    printerId: body.printerId,
     printerName: body.printerName,
     startedAt: date(body.startedAt),
     finishedAt: date(body.finishedAt),

@@ -104,16 +104,13 @@ per import. Optional remote artwork is limited to 16 MiB and 16 megapixels;
 embedded artwork remains limited to 4 MiB. Raster previews preserve source
 resolution up to 2048 pixels without enlarging smaller images.
 
-## Importing Printables and Thingiverse links
+## Importing a Thingiverse link
 
-On **Upload**, paste a MakerWorld, Printables, or Thingiverse model-page URL into
+On **Upload**, paste a MakerWorld or Thingiverse model-page URL into
 the model-link field. **Save to library** is shared by local uploads and link
 imports and cannot be changed while either is running. PrintBench detects the
 provider from the URL and shows only that provider's connection help and settings
 link; credentials are entered only in settings.
-
-Public free Printables models do not require a saved cookie or API token.
-Paid or private content is not supported by this importer.
 
 For Thingiverse, open **Account settings → Thingiverse** and save your own App
 Token/access token. PrintBench does not use the Client ID or Client Secret and
@@ -123,21 +120,31 @@ after saving, only its saved status is displayed. **Remove API token** removes
 the connection for your own PrintBench account.
 
 Then paste a `https://www.thingiverse.com/thing:…` model URL on **Upload**.
-Printables model URLs use `https://www.printables.com/model/…`. The form follows
-background import progress and links to the indexed model when complete. Imports
+The form follows background import progress and links to the indexed model when complete. Imports
 bring in the title, creator, description, tags, license, cover, source link, and
 supported STL/3MF/OBJ/PLY files. Original filenames are preserved with a source
 file ID prefix to avoid collisions.
 
-Printables uses its public website GraphQL endpoint, which is not a documented
-stable API contract. Thingiverse uses its documented authenticated API. Requests
+Thingiverse uses its documented authenticated API. Requests
 are restricted to each provider's API and documented download/image hosts;
 credentials are never forwarded to CDN hosts. Removing one provider's credentials
 preserves the other connection.
 
-A local Printables or Thingiverse file cannot be identified from its filename
+A local Thingiverse file cannot be identified from its filename
 alone. Generic embedded 3MF metadata still imports, but website metadata requires
 a model-page link. This importer does not guess a source or search by filename.
+
+## Printables links
+
+PrintBench cannot import from Printables. Its website only gives out download
+links after a Cloudflare Turnstile check in a browser, even for public, free
+models, and the worker has no browser to pass it with. PrintBench does not try to
+get around that check. A Printables link is refused with a message saying to
+download the model there and upload it instead, and imports queued by an earlier
+version fail with the same message.
+
+Models imported before this keep their files, details and source link, and Library
+health still uses Printables links to find duplicates.
 
 ## Browser clipper
 
@@ -162,22 +169,26 @@ Approve browser access to that host. Use HTTPS for remote installations. Plain
 HTTP is supported on `localhost`, `127.0.0.1`, and `[::1]`.
 
 On a supported model page, open the toolbar popup, choose the destination library,
-and select **Send to PrintBench**. Reopen the popup for progress or **Open model**.
+and select **Send to PrintBench**. You can move on to the next model straight away:
+**Recent imports** in the popup lists the last ten models sent from this browser
+with their status. Finished ones have **Open model**; failed ones say why and have
+**Send again**.
 MakerWorld and Thingiverse use the provider connections already saved in
 PrintBench. If a library is missing, ask an administrator whether writes, storage,
 and scanning are configured for it.
 
 ### Clipper privacy and connection tokens
 
-The extension reads the active tab’s URL when you open the toolbar popup. It
+The extension reads the active tab’s URL and title when you open the toolbar popup. It
 sends the canonical model URL and selected library to your configured PrintBench
 server when you choose **Send to PrintBench**. It sends the connection token to
 that same server for authentication and stores the token locally in the browser
-profile. It does not collect telemetry, read provider cookies, or send data to a
+profile. The last ten model URLs and page titles you sent are kept there too, for
+**Recent imports**; titles are never sent anywhere. It does not collect telemetry, read provider cookies, or send data to a
 PrintBench-operated service.
 
 Tokens expire after 90 days. Generate a new token and reconnect when needed.
-**Disconnect** removes the connection from this browser. **Revoke** in PrintBench
+**Disconnect** removes the connection and recent imports from this browser. **Revoke** in PrintBench
 Account settings invalidates the token immediately across browsers. PrintBench
 portable backups exclude clipper tokens, so reconnect after restoring one.
 

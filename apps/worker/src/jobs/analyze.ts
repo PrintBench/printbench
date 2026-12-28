@@ -93,7 +93,7 @@ export async function handleFileAnalyze(
 
   if (
     format === '3mf' &&
-    context.model.embeddedMetadataState === 'pending' &&
+    context.model.embeddedMetadataState !== 'done' &&
     (await isEmbeddedMetadataSource(db, file.modelId, file.id))
   ) {
     // Descriptive metadata does not depend on geometry succeeding. A designer's

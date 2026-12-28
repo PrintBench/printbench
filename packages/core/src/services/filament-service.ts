@@ -5,8 +5,10 @@ import type { FilamentSnapshot } from '@pb/db'
 import {
   combineUsage,
   FilamentValidationError,
+  materialLabel,
   weight,
   type FilamentInput,
+  type FilamentOnHand,
   type FilamentUsageInput,
   type SpoolInput,
 } from './filament-fields'
@@ -181,6 +183,31 @@ export async function listSpools(db: FilamentDb): Promise<Spool[]> {
     spoolArchived: row.archivedAt != null,
     archived: row.archivedAt != null || byId.get(row.filamentId)!.archived,
   }))
+}
+/**
+ * What there is to print with now: nothing archived, nothing used up.
+ *
+ * Adding a second spool from the catalogue makes a second filament row, so
+ * these are merged by what they are rather than by id; otherwise ten rolls of
+ * the same black PLA+ would be ten identical choices.
+ */
+export async function listFilamentsOnHand(db: FilamentDb): Promise<FilamentOnHand[]> {
+  const onHand = new Map<string, FilamentOnHand>()
+  for (const { archived, remainingG, filament } of await listSpools(db)) {
+    if (archived || remainingG <= 0) continue
+    const { name, brand = null, material, colorName = null, colorHex = null } = filament
+    const key = JSON.stringify([name, brand, material, colorName, colorHex]).toLowerCase()
+    const same = onHand.get(key)
+    if (same) {
+      same.spools += 1
+      same.remainingG += remainingG
+    } else {
+      onHand.set(key, { name, brand, material, colorName, colorHex, spools: 1, remainingG })
+    }
+  }
+  const sortKey = (filament: FilamentOnHand) =>
+    `${materialLabel(filament)} ${filament.colorName ?? ''}`
+  return [...onHand.values()].sort((a, b) => sortKey(a).localeCompare(sortKey(b)))
 }
 export async function countEmptySpools(db: FilamentDb): Promise<number> {
   const result = await db.execute<{ count: number }>(sql`
