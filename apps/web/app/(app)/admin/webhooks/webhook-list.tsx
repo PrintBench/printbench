@@ -59,6 +59,7 @@ function when(value: string) {
 /** A secret on screen: shown once after it is made, or on request. */
 function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
   return (
     <div className="grid gap-2 rounded-md border border-[var(--color-border)] p-3">
       <label className="grid gap-1 text-sm">
@@ -84,8 +85,11 @@ function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void 
             try {
               await navigator.clipboard.writeText(secret)
               setCopied(true)
+              setFailed(false)
             } catch {
+              // Clipboard access needs HTTPS or localhost; plenty of LAN installs have neither.
               setCopied(false)
+              setFailed(true)
             }
           }}
         >
@@ -95,6 +99,11 @@ function SecretPanel({ secret, onClose }: { secret: string; onClose: () => void 
           Hide
         </Button>
       </div>
+      {failed && (
+        <p role="status" className="text-xs">
+          Select the secret and copy it using your browser.
+        </p>
+      )}
     </div>
   )
 }
@@ -169,7 +178,7 @@ export function WebhookList({
         <EmptyState
           icon={<Webhook className="size-6" />}
           title="No webhooks yet"
-          description="Add an address, such as a Home Assistant or n8n webhook, and choose which events to send it."
+          description="Add an address, such as a Home Assistant, n8n or Discord webhook, and choose which events to send it."
         />
       ) : (
         <div className="grid gap-3">
@@ -425,13 +434,9 @@ function WebhookForm({
         {!all && (
           <div className="grid gap-3 sm:grid-cols-2">
             {[...groups.entries()].map(([area, items]) => (
-              <div key={area} className="grid gap-1">
+              <div key={area} className="grid content-start gap-2">
                 {items.map((item) => (
-                  <label
-                    key={item.type}
-                    className="flex items-start gap-2 text-sm"
-                    title={item.description}
-                  >
+                  <label key={item.type} className="flex items-start gap-2 text-sm">
                     <input
                       type="checkbox"
                       className="mt-1"
@@ -443,7 +448,12 @@ function WebhookForm({
                         setChosen(next)
                       }}
                     />
-                    <span className="font-mono text-xs leading-6">{item.type}</span>
+                    <span className="min-w-0">
+                      <span className="font-mono text-xs leading-6 break-words">{item.type}</span>
+                      <span className="block text-xs text-[var(--color-ink-muted)]">
+                        {item.description}
+                      </span>
+                    </span>
                   </label>
                 ))}
               </div>

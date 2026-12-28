@@ -48,19 +48,24 @@ export function createDb(connectionString = process.env.DATABASE_URL) {
     throw new Error('DATABASE_URL is not set. Copy .env.example to .env and fill it in.')
   }
 
+  const settings = sessionSettingsSql()
   const pool = new pg.Pool({
     connectionString,
     max: Number(process.env.DATABASE_POOL_MAX ?? 10),
     idleTimeoutMillis: 30_000,
-  })
-
-  // pg queues a client's queries in order, and the pool emits `connect` before
-  // handing a new client out, so this runs ahead of the first real query.
-  const settings = sessionSettingsSql()
-  pool.on('connect', (client) => {
-    client.query(settings).catch((err: unknown) => {
-      console.error('Failed to apply database session settings', err)
-    })
+    /*
+     * The pool waits for this before handing a new connection out, so the
+     * settings are in place before the first real query and nothing queues
+     * behind them. Firing the SET from the `connect` event instead left it
+     * running when that first query arrived: pg logs a deprecation warning for
+     * that at every startup, and pg 9 stops queueing such queries at all.
+     * If the SET fails, the connection is closed and the error goes to
+     * whoever asked for it, rather than a connection serving search without
+     * its threshold.
+     */
+    onConnect: async (client) => {
+      await client.query(settings)
+    },
   })
 
   return { pool, db: drizzle(pool, { schema }) }

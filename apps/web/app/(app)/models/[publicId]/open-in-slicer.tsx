@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { ChevronLeft, ExternalLink, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -38,7 +39,7 @@ interface Props {
   compactLabel?: boolean
 }
 
-type Link = { id: string; label: string; url: string; hint: string }
+type SlicerLink = { id: string; label: string; url: string; hint: string }
 
 export function OpenInSlicer({
   files,
@@ -47,8 +48,9 @@ export function OpenInSlicer({
   compactLabel = false,
 }: Props) {
   const [chosen, setChosen] = useState<SlicerFile | null>(null)
-  const [links, setLinks] = useState<Link[]>([])
+  const [links, setLinks] = useState<SlicerLink[]>([])
   const [note, setNote] = useState<string | null>(null)
+  const [canChoose, setCanChoose] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -69,6 +71,7 @@ export function OpenInSlicer({
       return
     }
     setLinks(result.links)
+    setCanChoose(result.canChoose ?? false)
 
     /*
      * Said out loud, because the slicer will show a .3mf and the file on this
@@ -167,6 +170,14 @@ export function OpenInSlicer({
           <div className="border-t border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-ink-faint)]">
             {note && <p className="mb-1">{note}</p>}
             <p>Nothing happens? The slicer is not installed, or your browser blocked the link.</p>
+            {canChoose && (
+              <Link
+                href="/settings#slicers"
+                className="mt-1 inline-block underline underline-offset-2 hover:text-[var(--color-ink)]"
+              >
+                Choose which slicers to show
+              </Link>
+            )}
           </div>
         )}
       </PopoverContent>

@@ -27,6 +27,7 @@ export type ProblemKind =
   | 'no_tags'
   | 'nested_model'
   | 'unparseable'
+  | 'duplicate_model'
 
 export type ProblemSeverity = 'info' | 'warning' | 'danger'
 
@@ -82,6 +83,11 @@ export const PROBLEM_META: Record<
     severity: 'warning',
     label: 'Model inside another model',
     hint: 'One model folder sits inside another. Usually the grouping mode needs changing, or the two should be merged.',
+  },
+  duplicate_model: {
+    severity: 'info',
+    label: 'Duplicate model',
+    hint: 'Another model has exactly the same 3D files, or came from the same page. The older one is treated as the original.',
   },
   duplicate_digest: {
     severity: 'info',

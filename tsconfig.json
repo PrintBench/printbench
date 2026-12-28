@@ -8,6 +8,7 @@
     { "path": "./packages/auth" },
     { "path": "./packages/api" },
     { "path": "./packages/filament-catalog" },
+    { "path": "./packages/printer-catalog" },
     { "path": "./apps/worker" }
   ],
   "exclude": ["reference"]

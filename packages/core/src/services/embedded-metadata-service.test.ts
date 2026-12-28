@@ -1,4 +1,5 @@
 // @covers UPLOAD-003
+// @bug db999b1
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import { createDb, schema } from '@pb/db'
 import { LocalAdapter } from '../storage/local-adapter'
 import { scanLibrary } from '../scan/scan-service'
 import { applyEmbeddedModelMetadata, isEmbeddedMetadataSource } from './embedded-metadata-service'
+import { finishUploadMetadata } from './upload-metadata'
 import { updateModel } from './model-service'
 
 const LIBRARY_ID = 'e3b00000-0000-4000-8000-000000000001'
@@ -138,6 +140,84 @@ describe('embedded metadata persistence', { tags: ['integration'] }, () => {
       await db.select().from(schema.modelTags).where(eq(schema.modelTags.modelId, model.id)),
     ).toHaveLength(0)
   })
+
+  it.each([
+    ['upload first', 'MakerWorld'],
+    ['analysis first', 'MakerWorld'],
+    ['upload first', 'empty project'],
+    ['analysis first', 'empty project'],
+    ['upload first', 'creator only'],
+    ['analysis first', 'creator only'],
+  ])(
+    'persists 3MF upload details in the database and sidecar (%s, %s)',
+    async (order, scenario) => {
+      const creatorOnly = scenario === 'creator only'
+      const withSource = scenario === 'MakerWorld'
+      const { model, files } = await scanned()
+      const fileId = files[0]!.id
+      const userId = crypto.randomUUID()
+      await db.insert(schema.user).values({
+        id: userId,
+        name: 'Uploader',
+        email: userId + '@example.test',
+        emailVerified: true,
+        role: 'member',
+      })
+      try {
+        const [upload] = await db
+          .insert(schema.apiUploads)
+          .values({
+            userId,
+            libraryId: LIBRARY_ID,
+            relativePath: '104/a.3mf',
+            storedPath: '104/a.3mf',
+            size: files[0]!.size,
+            state: 'processing',
+            expiresAt: new Date(Date.now() + 3600000),
+            uploadMetadata: creatorOnly
+              ? { creator: metadata.designer, tags: [], collections: [] }
+              : { tags: ['custom', 'shared'], collections: [] },
+          })
+          .returning()
+        const finish = () => finishUploadMetadata(db, [upload!.id], { status: 'succeeded' })
+        const analyze = async () => {
+          expect(await isEmbeddedMetadataSource(db, model.id, fileId)).toBe(true)
+          if (!withSource) {
+            const result = await applyEmbeddedModelMetadata(db, model.id, fileId, {})
+            expect(result.applied).toBe(false)
+            return
+          }
+          await applyEmbeddedModelMetadata(db, model.id, fileId, metadata, {
+            sourceUrl: 'https://makerworld.com/en/models/123',
+            tags: ['provider', 'shared'],
+          })
+        }
+        if (order === 'upload first') {
+          await finish()
+          await analyze()
+        } else {
+          await analyze()
+          await finish()
+        }
+        const tags = await db.execute<{ name: string }>(sql`
+          SELECT t.name FROM tags t JOIN model_tags mt ON mt.tag_id = t.id
+          WHERE mt.model_id = ${model.id} ORDER BY t.name`)
+        const expected = withSource
+          ? ['custom', 'provider', 'shared']
+          : creatorOnly
+            ? []
+            : ['custom', 'shared']
+        expect(tags.rows.map((t) => t.name)).toEqual(expected)
+        const sidecar = JSON.parse(
+          await readFile(path.join(root, '104', '.printbench.json'), 'utf8'),
+        )
+        expect(sidecar.tags.sort()).toEqual(expected)
+        if (creatorOnly) expect(sidecar.creator).toBe(metadata.designer)
+      } finally {
+        await db.delete(schema.user).where(eq(schema.user.id, userId))
+      }
+    },
+  )
 
   it('preserves pending model tags supplied by another authoritative source', async () => {
     const { model, files } = await scanned()

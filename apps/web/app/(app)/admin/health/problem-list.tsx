@@ -209,6 +209,16 @@ function Detail({ kind, detail }: { kind: ProblemKind; detail: unknown }) {
       </p>
     )
   }
+  if (kind === 'duplicate_model' && typeof data.originalPublicId === 'string') {
+    return (
+      <p className="truncate text-xs text-[var(--color-ink-muted)]">
+        {data.reason === 'source' ? 'From the same page as ' : 'Same 3D files as '}
+        <Link href={`/models/${data.originalPublicId}`} className="font-medium hover:underline">
+          {String(data.originalName)}
+        </Link>
+      </p>
+    )
+  }
   if (kind === 'nested_model' && typeof data.parentPath === 'string') {
     return (
       <p className="truncate font-mono text-xs text-[var(--color-ink-muted)]">

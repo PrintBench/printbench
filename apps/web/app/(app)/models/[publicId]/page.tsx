@@ -2,7 +2,16 @@ import Link from 'next/link'
 import type { Route } from 'next'
 import { notFound } from 'next/navigation'
 import { headers } from 'next/headers'
-import { Box, Boxes, FileStack, FolderOpen, HardDrive, Layers, Package } from 'lucide-react'
+import {
+  Box,
+  Boxes,
+  FilePlus,
+  FileStack,
+  FolderOpen,
+  HardDrive,
+  Layers,
+  Package,
+} from 'lucide-react'
 import { getDb } from '@pb/db'
 import { getSessionUser } from '@pb/auth'
 import {
@@ -20,12 +29,14 @@ import {
   modelNameByPublicId,
   type ModelFileRow,
   openRequestsForModel,
+  requesterSuggestions,
   printStats,
   printSuggestions,
   slicersFor,
   MAX_PHOTOS_PER_MODEL,
 } from '@pb/core'
 import { PageHeader } from '@/components/shell/page-header'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { formatBytes, formatDimensions } from '@/components/model/model-card'
@@ -43,6 +54,7 @@ import {
 import { ShareButton } from './share-button'
 import { DeleteButton } from './delete-button'
 import { MoveButton } from './move-button'
+import { MergeButton } from './merge-button'
 import { LikeButton } from './like-button'
 import { CollectionPicker } from './collection-picker'
 import { QueueButton } from './queue-button'
@@ -120,19 +132,31 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [prints, stats, suggestions, settings, memberships, liked, queued, spools, notes, photos] =
-    await Promise.all([
-      listPrints(db, { modelId: model.id, limit: 50 }),
-      printStats(db, model.id),
-      printSuggestions(db),
-      getSettings(db),
-      collectionsForModel(db, model.id),
-      user ? isLiked(db, user.id, model.id) : Promise.resolve(false),
-      canQueue ? openRequestsForModel(db, model.id) : Promise.resolve([]),
-      canLogPrints ? listSpools(db) : Promise.resolve([]),
-      listNotes(db, model.id),
-      listPhotos(db, model.id),
-    ])
+  const [
+    prints,
+    stats,
+    suggestions,
+    settings,
+    memberships,
+    liked,
+    queued,
+    people,
+    spools,
+    notes,
+    photos,
+  ] = await Promise.all([
+    listPrints(db, { modelId: model.id, limit: 50 }),
+    printStats(db, model.id),
+    printSuggestions(db),
+    getSettings(db),
+    collectionsForModel(db, model.id),
+    user ? isLiked(db, user.id, model.id) : Promise.resolve(false),
+    canQueue ? openRequestsForModel(db, model.id) : Promise.resolve([]),
+    canQueue ? requesterSuggestions(db) : Promise.resolve([]),
+    canLogPrints ? listSpools(db) : Promise.resolve([]),
+    listNotes(db, model.id),
+    listPhotos(db, model.id),
+  ])
 
   // Camera jobs are only offered to someone who can log a print.
   const cameraJobs = canLogPrints ? await listAttachableCameraJobs(db) : []
@@ -294,9 +318,9 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
               {canQueue && !model.is_package && (
                 <QueueButton
                   modelId={model.id}
-                  modelPublicId={model.public_id}
                   modelName={model.name}
                   openCount={queued.length}
+                  people={people}
                 />
               )}
               {canCollect && (
@@ -312,6 +336,19 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                   shared={model.share_token != null}
                   shareUrl={model.share_token ? `${appOrigin}/share/${model.share_token}` : null}
                 />
+              )}
+              {canEdit && !model.is_package && model.library_writable && (
+                <>
+                  {can(policyUser, 'file:upload') && (
+                    <Button asChild variant="ghost" size="sm">
+                      <Link href={`/upload?model=${model.public_id}` as Route}>
+                        <FilePlus />
+                        Add files
+                      </Link>
+                    </Button>
+                  )}
+                  <MergeButton publicId={model.public_id} name={model.name} />
+                </>
               )}
               {canEdit && !model.is_package && (
                 <MoveButton

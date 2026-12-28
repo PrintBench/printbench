@@ -21,6 +21,10 @@
 </p>
 
 <p align="center">
+<a href="https://www.producthunt.com/products/printbench?embed=true&amp;utm_source=badge-featured&amp;utm_medium=badge&amp;utm_campaign=badge-printbench" target="_blank" rel="noopener noreferrer"><img alt="PrintBench - Turn your 3D print folders into a searchable library | Product Hunt" width="250" height="54" src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1370182&amp;theme=neutral&amp;t=1797623341582"></a>
+</p>
+
+<p align="center">
   <img src="screenshots/models.png" alt="The PrintBench model library" width="860">
 </p>
 
@@ -40,8 +44,9 @@ See the [PrintBench roadmap](https://printbench.app/roadmap/) for planned, in-pr
 - **Keep a print log.** Record printer, material, settings, rating and notes, and see a success rate per model.
 - **A print queue for the household.** Paste a list of things people asked for, one per line, and PrintBench links the ones it recognises.
 - **Hand files to your slicer.** Open in Bambu Studio, Creality Print, OrcaSlicer, PrusaSlicer, Cura or Lychee, and send sliced files to OctoPrint, Moonraker or PrusaLink printers.
+- **List every printer you own.** Pick from over 300 models or add your own, connected or not, then queue work for them and see what each has printed.
 - **Follow a Bambu print.** Opt in to Bambu Cloud monitoring in Manage → Printers to see job progress on the Dashboard (beta).
-- **Import from model sites.** Paste a MakerWorld, Printables or Thingiverse link, or drop in a 3MF and let its embedded details fill in the blanks.
+- **Import from model sites.** Paste a MakerWorld or Thingiverse link, or drop in a 3MF and let its embedded details fill in the blanks.
 - **Send a model from your browser.** The [PrintBench browser clipper](docs/model-imports.md#browser-clipper) imports the current model page into a library you choose.
 - **Share one model by link**, or invite people as viewers, members or admins.
 - **Automate it.** A REST API with scoped personal access tokens and signed webhooks, described by a published [OpenAPI document](docs/api/openapi.json).

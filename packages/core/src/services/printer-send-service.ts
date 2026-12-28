@@ -6,13 +6,14 @@
  * 'printhost:send' and records the audit event.
  */
 
-import { eq } from 'drizzle-orm'
+import { eq, isNotNull } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
 import { emitEvent } from '../webhooks/emit'
 import { decryptSecret } from '../security/secret-box'
 import { createStorageAdapter } from '../storage/factory'
 import type { StorageAdapter } from '../storage/types'
 import { canSendToPrinter, probeHost, sendToPrinter, type HostStatus } from './print-hosts'
+import { byPrinterName } from './printer-fields'
 import { resolveLibraryLocation } from './s3-connection-service'
 
 /**
@@ -21,28 +22,14 @@ import { resolveLibraryLocation } from './s3-connection-service'
  */
 export const MAX_SEND_BYTES = 256 * 1024 * 1024
 
-/** Printers reachable from this instance, by name. Never their endpoints or credentials. */
+/** Printers that can be sent a file, by name. Never their endpoints or credentials. */
 export async function listPrinterChoices(db: Database): Promise<{ id: string; name: string }[]> {
-  return db
+  const printers = await db
     .select({ id: schema.printHosts.id, name: schema.printHosts.name })
     .from(schema.printHosts)
-    .orderBy(schema.printHosts.name)
-}
-
-/**
- * Printers as anyone who can browse may see them: never the address or the
- * credentials, which stay with the admin who added the printer.
- */
-export async function listPrinterSummaries(db: Database) {
-  return db
-    .select({
-      id: schema.printHosts.id,
-      name: schema.printHosts.name,
-      protocol: schema.printHosts.protocol,
-      lastSeenOk: schema.printHosts.lastSeenOk,
-    })
-    .from(schema.printHosts)
-    .orderBy(schema.printHosts.name)
+    .where(isNotNull(schema.printHosts.endpoint))
+    .orderBy(schema.printHosts.id)
+  return printers.sort(byPrinterName)
 }
 
 export type PrinterSendResult =
@@ -76,6 +63,12 @@ export async function sendModelFileToPrinter(
     .where(eq(schema.printHosts.id, input.hostId))
     .limit(1)
   if (!host) return { attempted: false, error: 'That printer is no longer configured.' }
+  if (!host.endpoint || !host.protocol) {
+    return {
+      attempted: false,
+      error: `${host.name} has no network address, so nothing can be sent.`,
+    }
+  }
 
   const [row] = await db
     .select({ file: schema.modelFiles, model: schema.models, library: schema.libraries })
@@ -166,21 +159,24 @@ async function readAll(
 }
 
 /**
- * Asks a configured printer whether it is there, and records when it last
- * answered so lists can show it without probing every printer on each view.
- * Null when no printer has that id.
+ * Asks a printer whether it is there, and records when it last answered so
+ * lists can show it without probing every printer on each view.
+ *
+ * Null when no printer has that id, and 'no-connection' when it has no
+ * address. For a Bambu printer, `readBambuPrinterReport` can still answer.
  */
 export async function probePrinter(
   db: Database,
   id: string,
   probe: typeof probeHost = probeHost,
-): Promise<HostStatus | null> {
+): Promise<HostStatus | 'no-connection' | null> {
   const [host] = await db
     .select()
     .from(schema.printHosts)
     .where(eq(schema.printHosts.id, id))
     .limit(1)
   if (!host) return null
+  if (!host.endpoint || !host.protocol) return 'no-connection'
 
   const status = await probe({
     id: host.id,

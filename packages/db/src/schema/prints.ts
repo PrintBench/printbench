@@ -1,9 +1,12 @@
+import { sql } from 'drizzle-orm'
 import {
   boolean,
+  check,
   index,
   integer,
   numeric,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -26,6 +29,12 @@ export const printRuns = pgTable(
     modelFileId: uuid('model_file_id'),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
 
+    /**
+     * The printer it came off, when that is one PrintBench knows. The name is kept
+     * beside it, and kept up to date with it, so a print still says where it was
+     * made after the printer has been removed.
+     */
+    printHostId: uuid('print_host_id').references(() => printHosts.id, { onDelete: 'set null' }),
     printerName: text('printer_name'),
     material: text('material'),
     colorHex: text('color_hex'),
@@ -74,19 +83,83 @@ export const printRuns = pgTable(
   (t) => [
     index('print_runs_model_idx').on(t.modelId, t.startedAt),
     index('print_runs_user_idx').on(t.userId),
+    index('print_runs_print_host_idx').on(t.printHostId),
     uniqueIndex('print_runs_recording_key_idx').on(t.recordingKey),
   ],
 )
 
-/** A networked printer we can push a sliced file to. */
-export const printHosts = pgTable('print_hosts', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  name: text('name').notNull(),
-  protocol: printHostProtocol('protocol').notNull(),
-  endpoint: text('endpoint').notNull(),
-  /** Encrypted at rest by packages/core/crypto. */
-  credentials: text('credentials'),
-  lastSeenOk: timestamp('last_seen_ok', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-})
+/**
+ * A printer someone owns.
+ *
+ * Only the name is required. Most printers cannot be sent a file, because they
+ * have no network connection or speak something PrintBench does not, but people
+ * still queue work for them and log what came off them.
+ */
+export const printHosts = pgTable(
+  'print_hosts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    name: text('name').notNull(),
+    /** As in the bundled printer catalogue, or typed in for one it does not list. */
+    manufacturer: text('manufacturer'),
+    model: text('model'),
+
+    /** How to send it files. All three are empty for a printer kept only as a record. */
+    protocol: printHostProtocol('protocol'),
+    endpoint: text('endpoint'),
+    /** Encrypted at rest by packages/core/crypto. */
+    credentials: text('credentials'),
+    lastSeenOk: timestamp('last_seen_ok', { withTimezone: true }),
+
+    /**
+     * The Bambu Cloud printer this is. A serial rather than a foreign key: the
+     * cloud rows are deleted when the account is disconnected, and the same
+     * printer has to be recognised when it is connected again.
+     */
+    bambuSerial: text('bambu_serial').unique(),
+
+    /**
+     * What a maintenance task nobody has recorded is counted from. Not
+     * `created_at`: a printer listed long before PrintBench kept track, or one
+     * whose model was only filled in today, would have everything due at once.
+     */
+    maintenanceSince: timestamp('maintenance_since', { withTimezone: true }).notNull().defaultNow(),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('print_hosts_connection', sql`(${t.endpoint} IS NULL) = (${t.protocol} IS NULL)`)],
+)
+
+/**
+ * Maintenance people have done. The task is the bundled schedule's id, and its
+ * name is kept beside it so a record still reads if a refresh drops the task.
+ */
+export const printerMaintenanceLog = pgTable(
+  'printer_maintenance_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    printHostId: uuid('print_host_id')
+      .notNull()
+      .references(() => printHosts.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').notNull(),
+    taskName: text('task_name').notNull(),
+    userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+    doneAt: timestamp('done_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('printer_maintenance_log_task_idx').on(t.printHostId, t.taskId, t.doneAt)],
+)
+
+/** Tasks a printer does not need, such as cleaning a camera it was sold without. */
+export const printerMaintenanceSkips = pgTable(
+  'printer_maintenance_skips',
+  {
+    printHostId: uuid('print_host_id')
+      .notNull()
+      .references(() => printHosts.id, { onDelete: 'cascade' }),
+    taskId: text('task_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.printHostId, t.taskId] })],
+)

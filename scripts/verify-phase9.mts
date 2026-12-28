@@ -59,6 +59,7 @@ async function get(path: string, cookie?: string) {
 
 async function cleanup() {
   await db.execute(sql`DELETE FROM print_requests`)
+  await db.execute(sql`DELETE FROM requesters`)
   await db.execute(sql`DELETE FROM models WHERE library_id = ${LIBRARY_ID}`)
   await db.execute(sql`DELETE FROM libraries WHERE id = ${LIBRARY_ID}`)
   await db.execute(sql`DELETE FROM "user" WHERE email = ${EMAIL}`)

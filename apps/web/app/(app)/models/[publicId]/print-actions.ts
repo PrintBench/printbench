@@ -10,6 +10,7 @@ import {
   assertCan,
   buildSlicerLinks,
   deletePrint,
+  isDemoMode,
   logPrint,
   modelIdByPublicId,
   modelNameByPublicId,
@@ -179,7 +180,9 @@ export async function readSlicerSettings(
  * to the tab, and the failure would be silent (the slicer would simply open
  * empty).
  */
-export async function createSlicerLinks(fileId: string): Promise<SlicerLinksResult> {
+export async function createSlicerLinks(
+  fileId: string,
+): Promise<SlicerLinksResult & { canChoose?: boolean }> {
   try {
     const user = await requireUser()
     assertCan(
@@ -196,10 +199,13 @@ export async function createSlicerLinks(fileId: string): Promise<SlicerLinksResu
      * address; the request Host is the fallback, which is what makes this work
      * on a LAN address nobody set.
      */
-    return await buildSlicerLinks(getDb(), fileId, {
+    const result = await buildSlicerLinks(getDb(), fileId, {
+      userId: user.id,
       secret,
       resolveOrigin: async () => process.env.APP_URL ?? (await originFromRequest()),
     })
+    // The demo account is shared, so it has no settings to send anyone to.
+    return { ...result, canChoose: !isDemoMode() }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not prepare the slicer link.') }
   }

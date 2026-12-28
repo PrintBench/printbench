@@ -36,6 +36,7 @@ export type Action =
   | 'creator:edit'
   | 'file:upload'
   | 'print:log'
+  | 'maintenance:log'
   | 'note:create'
   | 'note:manage'
   | 'photo:create'
@@ -45,6 +46,7 @@ export type Action =
   | 'list:manage'
   | 'like:toggle'
   | 'request:create'
+  | 'token:manage'
   // Operations
   | 'scan:trigger'
   | 'problem:resolve'
@@ -53,6 +55,7 @@ export type Action =
   | 'printhost:view-status'
   // Administration
   | 'library:manage'
+  | 'printer:manage'
   | 'printhost:manage'
   | 'user:manage'
   | 'settings:manage'
@@ -74,6 +77,12 @@ const MINIMUM: Record<Action, Role> = {
    * least access. Working through it is 'request:manage' and needs a member.
    */
   'request:create': ROLES.viewer,
+  /*
+   * API tokens belong to whoever made them and never exceed that person's
+   * role, so every role may manage their own. Seeing or revoking anyone
+   * else's is 'user:manage'.
+   */
+  'token:manage': ROLES.viewer,
 
   'model:create': ROLES.member,
   'model:edit': ROLES.member,
@@ -83,6 +92,9 @@ const MINIMUM: Record<Action, Role> = {
   'creator:edit': ROLES.member,
   'file:upload': ROLES.member,
   'print:log': ROLES.member,
+  // Seeing what printers are due and saying it was done. Whoever stands at the
+  // printer does the work, so it is not kept to admins as the list itself is.
+  'maintenance:log': ROLES.member,
   /*
    * Writing a note about a shared model is curation, like logging a print, so
    * it needs a member. Editing one is further scoped to its author below: a
@@ -103,6 +115,9 @@ const MINIMUM: Record<Action, Role> = {
   'printhost:view-status': ROLES.member,
 
   'library:manage': ROLES.admin,
+  // The list of printers. Connecting one, by address, Bambu Cloud or a camera,
+  // is 'printhost:manage', so a demo can offer the first without the second.
+  'printer:manage': ROLES.admin,
   'printhost:manage': ROLES.admin,
   'user:manage': ROLES.admin,
   'settings:manage': ROLES.admin,
@@ -133,9 +148,12 @@ export interface PolicyUser {
  * Users and invitations would let one visitor lock out the next; backups hold
  * every credential; diagnostics show how the host is run; print hosts make the
  * server connect to any address a stranger types. The rest of the admin UI
- * stays open, because showing it is the point of a demo.
+ * stays open, because showing it is the point of a demo. That includes the list
+ * of printers ('printer:manage'): printer-service refuses an address there.
  */
 const DEMO_DENIED: ReadonlySet<Action> = new Set([
+  // A bearer token outlives the visitor who made it; the demo account is everyone's.
+  'token:manage',
   'user:manage',
   'instance:backup',
   'diagnostics:view',

@@ -53,7 +53,8 @@ export function SendToPrinter({ fileId, filename }: { fileId: string; filename: 
           <p className="p-3 text-xs text-[var(--color-ink-muted)]">Looking for printers…</p>
         ) : hosts.length === 0 ? (
           <p className="p-3 text-xs text-[var(--color-ink-muted)]">
-            No printers configured. An admin can add one under Manage → Printers.
+            No printer can be sent files yet. An admin can give one an address under Manage →
+            Printers.
           </p>
         ) : (
           <>

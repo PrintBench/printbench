@@ -7,7 +7,7 @@ import { audit } from '@/lib/audit'
 
 type SendResult = { ok: true; message: string } | { ok: false; error: string }
 
-/** Printers reachable from this instance, for the send menu. */
+/** Printers that can be sent files, for the send menu. */
 export async function listPrintHosts(): Promise<{ id: string; name: string }[]> {
   try {
     const user = await requireUser()

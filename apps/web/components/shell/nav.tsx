@@ -6,6 +6,7 @@ import {
   Boxes,
   ClipboardList,
   Cloud,
+  Contact,
   DatabaseBackup,
   FolderTree,
   HardDrive,
@@ -21,6 +22,7 @@ import {
   Upload,
   Users,
   Webhook,
+  Wrench,
 } from 'lucide-react'
 import type { Route } from 'next'
 import type { Action } from '@pb/core/policy'
@@ -52,6 +54,7 @@ const ICONS = {
   search: Search,
   boxes: Boxes,
   users: Users,
+  people: Contact,
   folder: FolderTree,
   tags: Tags,
   heart: Heart,
@@ -65,6 +68,7 @@ const ICONS = {
   backup: DatabaseBackup,
   key: KeyRound,
   webhook: Webhook,
+  maintenance: Wrench,
 }
 
 export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
@@ -99,15 +103,23 @@ export const NAV_SECTIONS: { title?: string; items: NavItem[] }[] = [
     items: [
       { href: '/admin/libraries', label: 'Libraries', icon: 'drive', requires: 'library:manage' },
       { href: '/admin/storage', label: 'Storage', icon: 'cloud', requires: 'library:manage' },
-      { href: '/admin/printers', label: 'Printers', icon: 'printer', requires: 'printhost:manage' },
+      { href: '/admin/printers', label: 'Printers', icon: 'printer', requires: 'printer:manage' },
+      {
+        href: '/maintenance',
+        label: 'Maintenance',
+        icon: 'maintenance',
+        requires: 'maintenance:log',
+        countLabel: 'tasks due',
+      },
       {
         href: '/admin/health',
         label: 'Diagnostics',
         icon: 'health',
         requires: 'library:manage',
       },
+      { href: '/admin/people', label: 'People', icon: 'people', requires: 'request:manage' },
       { href: '/admin/users', label: 'Users', icon: 'users', requires: 'user:manage' },
-      { href: '/admin/api', label: 'API', icon: 'key', requires: 'user:manage' },
+      { href: '/admin/api', label: 'API', icon: 'key', requires: 'token:manage' },
       { href: '/admin/webhooks', label: 'Webhooks', icon: 'webhook', requires: 'webhook:manage' },
       { href: '/admin/backup', label: 'Backup', icon: 'backup', requires: 'instance:backup' },
       {

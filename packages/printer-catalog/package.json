@@ -1,0 +1,17 @@
+{
+  "name": "@pb/printer-catalog",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./maintenance": "./src/maintenance.ts",
+    "./normalise": "./src/normalise.ts"
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "test": "vitest run"
+  }
+}

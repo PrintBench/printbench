@@ -39,7 +39,8 @@ const target = (request: PrintRequest) => ({
 
 export const PATCH = apiRoute(updateQueueItem, async (context) => {
   const { db, body, user, audit } = context
-  const need = body.status ? requestNeedForStatus(body.status) : 'edit'
+  const need =
+    body.printerId !== undefined ? 'run' : body.status ? requestNeedForStatus(body.status) : 'edit'
   const request = await changeable(context, need)
 
   // Each field goes to the service that owns it, in an order where a failure leaves no half-edit.
@@ -73,6 +74,7 @@ export const PATCH = apiRoute(updateQueueItem, async (context) => {
     material: body.material,
     colorHex: body.colorHex,
     dueAt: body.dueAt === undefined ? undefined : body.dueAt ? new Date(body.dueAt) : null,
+    printerId: body.printerId,
   }
   const changed = Object.entries(patch)
     .filter(([, value]) => value !== undefined)

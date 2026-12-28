@@ -5,10 +5,11 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Check, ClipboardList, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { addModelToQueue } from '../../queue/actions'
+import { QuantityStepper } from '@/components/ui/quantity-stepper'
+import { addRequest } from '../../queue/actions'
+import { PersonInput } from '../../queue/person-input'
 
 /**
  * Queues this model from its own page.
@@ -20,31 +21,31 @@ import { addModelToQueue } from '../../queue/actions'
  */
 export function QueueButton({
   modelId,
-  modelPublicId,
   modelName,
   openCount,
+  people,
 }: {
   modelId: string
-  modelPublicId: string
   modelName: string
   /** Requests already open against this model. */
   openCount: number
+  /** Names already used, to pick from. */
+  people: string[]
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [requestedBy, setRequestedBy] = useState('')
-  const [quantity, setQuantity] = useState('1')
+  const [quantity, setQuantity] = useState(1)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
   function submit() {
     setError(null)
     startTransition(async () => {
-      const result = await addModelToQueue({
+      const result = await addRequest({
         modelId,
-        modelPublicId,
         title: modelName,
-        quantity: Number(quantity) || 1,
+        quantity,
         requestedBy,
       })
 
@@ -55,7 +56,7 @@ export function QueueButton({
 
       setOpen(false)
       setRequestedBy('')
-      setQuantity('1')
+      setQuantity(1)
       router.refresh()
     })
   }
@@ -95,30 +96,21 @@ export function QueueButton({
             </p>
           )}
 
-          <div className="grid grid-cols-[1fr_5rem] gap-2">
+          <div className="grid grid-cols-[1fr_7.5rem] gap-2">
             <Field label="Requested by" htmlFor="queue-model-requester">
-              <Input
+              <PersonInput
                 id="queue-model-requester"
                 autoFocus
+                people={people}
                 value={requestedBy}
-                onChange={(event) => setRequestedBy(event.target.value)}
+                onChange={setRequestedBy}
                 onKeyDown={(event) => event.key === 'Enter' && submit()}
                 placeholder="Optional"
-                className="h-9"
               />
             </Field>
 
             <Field label="How many" htmlFor="queue-model-quantity">
-              <Input
-                id="queue-model-quantity"
-                type="number"
-                min={1}
-                max={999}
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-                onKeyDown={(event) => event.key === 'Enter' && submit()}
-                className="h-9"
-              />
+              <QuantityStepper id="queue-model-quantity" value={quantity} onChange={setQuantity} />
             </Field>
           </div>
 

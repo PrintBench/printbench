@@ -103,6 +103,7 @@ export const createLibrary = defineContract({
     'written to. `managed` is a folder PrintBench owns for uploads and imports. A first scan ' +
     'is queued straight away.',
   access: manage,
+  bodyExample: { name: 'Uploads', kind: 'managed' },
   body: z.object({
     name: z.string().trim().min(1).max(200),
     kind: z.enum(['in_place', 'managed']),
@@ -131,6 +132,7 @@ export const updateLibrary = defineContract({
     'scans only. Watching picks up changes on disk within a minute of them happening.',
   access: manage,
   params: uuidParam,
+  bodyExample: { scanCron: '0 3 * * *', scanEnabled: true },
   body: z
     .object({
       name: z.string().trim().min(1).max(200),
@@ -193,6 +195,7 @@ export const deleteLibrary = defineContract({
     "library's name, so a wrong id cannot remove the wrong library.",
   access: manage,
   params: uuidParam,
+  bodyExample: { mode: 'forget', confirmName: 'The name of the library' },
   body: z.discriminatedUnion('mode', [
     z.object({ mode: z.literal('forget'), confirmName: z.string() }),
     z.object({ mode: z.literal('delete_files'), confirmName: z.string() }),
@@ -241,6 +244,7 @@ export const startLibraryScan = defineContract({
     '`restoreSidecars` need an admin and a token holding `library:write` too.',
   access: { scope: 'library:scan', action: 'scan:trigger' },
   params: uuidParam,
+  bodyExample: { mode: 'fast' },
   body: z.object({
     mode: z.enum(['fast', 'deep']).default('fast'),
     force: z.boolean().default(false),

@@ -86,6 +86,16 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
   /** Lets the next picture through the minimum gap between attempts. */
   const rest = () =>
     db.update(schema.blinkCameras).set({ lastAttemptAt: new Date(Date.now() - 5 * 60_000) })
+  /**
+   * Waits for the worker to write down its latest attempt, which it does after
+   * calling the camera and storing the picture. Seeing either of those is not
+   * enough: the record may still be on its way, and would undo a rest().
+   */
+  const attemptRecorded = () =>
+    vi.waitFor(async () => {
+      const [camera] = await db.select().from(schema.blinkCameras)
+      expect(camera?.lastAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() - 60_000)
+    }, patience)
   const jobs = () =>
     db
       .select()
@@ -190,6 +200,7 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
       async () => expect((await pictures()).map((p) => p.moment)).toEqual(['paused']),
       patience,
     )
+    await attemptRecorded()
     expect(refreshes).toEqual(['old-refresh'])
     expect(snaps).toEqual(['fresh-access'])
     expect((await readBlinkWorkerConfig(db))?.tokens?.refreshToken).toBe('rotated-refresh')
@@ -219,8 +230,10 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
     await rest()
     await report('paused', 'job-2')
     await vi.waitFor(() => expect(snaps).toHaveLength(1), patience)
+    await attemptRecorded()
     await rest()
     await vi.waitFor(() => expect(snaps).toHaveLength(2), patience)
+    await attemptRecorded()
     await rest()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(snaps).toHaveLength(2)

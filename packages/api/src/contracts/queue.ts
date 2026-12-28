@@ -7,22 +7,29 @@ import type { PrintRequestPriority, PrintRequestStatus } from '@pb/core/requests
 import { allOf, defineContract } from '../contract'
 import { pageQuerySchema, pageSchema } from '../pagination'
 import { queryList, uuidParam } from './common'
+import { printerKinds } from './printers'
 
 export const requestStatuses = allOf<PrintRequestStatus>()([
   'requested',
   'printing',
   'done',
   'cancelled',
+  'failed',
+  'reprint',
 ])
 export const requestPriorities = allOf<PrintRequestPriority>()(['low', 'normal', 'high'])
 
 export const queueItemSchema = z
   .object({
     id: z.uuid(),
+    /** What people quote, such as PB-001. Never changes and is never reused. */
+    reference: z.string(),
     title: z.string(),
     notes: z.string().nullable(),
     /** Who it is for, as typed when it was asked for. */
     requestedBy: z.string().nullable(),
+    /** The person of that name in `/queue/requesters`. Null once they are removed from the list. */
+    requesterId: z.uuid().nullable(),
     /** The account it is for, when it is for one. */
     requestedByUserId: z.string().nullable(),
     model: z
@@ -39,9 +46,11 @@ export const queueItemSchema = z
     status: z.enum(requestStatuses),
     material: z.string().nullable(),
     colorHex: z.string().nullable(),
+    /** The printer it is assigned to. `id` is null once that printer has been removed. */
+    printer: z.object({ id: z.uuid().nullable(), name: z.string() }).nullable(),
     dueAt: z.iso.datetime().nullable(),
     closedAt: z.iso.datetime().nullable(),
-    /** The logged print that fulfilled it. */
+    /** The print its current status logged: a success when `done`, a failure when `failed`. */
     printId: z.uuid().nullable(),
     createdBy: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
     createdAt: z.iso.datetime(),
@@ -57,11 +66,17 @@ export const listQueue = defineContract({
   description:
     'Open requests come first, most urgent first: by priority, then due date, then how long they ' +
     'have waited. Asking only for `done` and `cancelled` lists them newest first instead. ' +
-    'Pages follow queue order, which changes as work is done.',
+    '`failed` and `reprint` count as open. Pages follow queue order, which changes as work is done.',
   access: { scope: 'queue:read', action: 'model:view' },
   query: pageQuerySchema.extend({
     status: queryList(z.enum(requestStatuses)).optional(),
     modelPublicId: z.string().max(64).optional(),
+    requesterId: z.uuid().optional(),
+    printerId: z.uuid().optional(),
+    /** Open requests past their due date, or due in the next three days. */
+    due: z.enum(['overdue', 'soon']).optional(),
+    /** Matches the reference, title, linked model or who asked. */
+    q: z.string().max(200).optional(),
   }),
   response: pageSchema(queueItemSchema),
 })
@@ -74,13 +89,66 @@ export const getQueueStats = defineContract({
   summary: 'How many requests are in each state',
   access: { scope: 'queue:read', action: 'model:view' },
   response: z.object({
+    /** Everything still to come off a printer: waiting, printing, failed and re-print. */
+    open: z.number().int(),
     waiting: z.number().int(),
     printing: z.number().int(),
+    failed: z.number().int(),
+    reprint: z.number().int(),
     done: z.number().int(),
     cancelled: z.number().int(),
     /** Open and past their due date. */
     overdue: z.number().int(),
+    /** Open and due in the next three days, not counting the overdue. */
+    dueSoon: z.number().int(),
   }),
+})
+
+export const requesterSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    requestCount: z.number().int(),
+    /** How many of those are still open. */
+    openCount: z.number().int(),
+    lastRequestedAt: z.iso.datetime().nullable(),
+  })
+  .meta({ id: 'Requester' })
+
+export const listQueueRequesters = defineContract({
+  id: 'listQueueRequesters',
+  method: 'GET',
+  path: '/queue/requesters',
+  tag: 'Queue',
+  summary: 'List the people who have asked for prints',
+  description:
+    'Ordered by name. Someone is added the first time a request names them in `requestedBy`. ' +
+    'Adding, renaming and removing people is done in PrintBench, under Manage → People.',
+  access: { scope: 'queue:read', action: 'model:view' },
+  query: pageQuerySchema,
+  response: pageSchema(requesterSchema),
+})
+
+export const queuePrinterSchema = z
+  .object({
+    id: z.uuid(),
+    name: z.string(),
+    /** What PrintBench can do with it; see `/printers`. */
+    kind: z.enum(printerKinds),
+  })
+  .meta({ id: 'QueuePrinter' })
+
+export const listQueuePrinters = defineContract({
+  id: 'listQueuePrinters',
+  method: 'GET',
+  path: '/queue/printers',
+  tag: 'Queue',
+  summary: 'List the printers a request can be assigned to',
+  description:
+    'Ordered by name. The same printers as `/printers`, for tokens that only have `queue:read`.',
+  access: { scope: 'queue:read', action: 'model:view' },
+  query: pageQuerySchema,
+  response: pageSchema(queuePrinterSchema),
 })
 
 export const getQueueItem = defineContract({
@@ -106,6 +174,8 @@ const queueFields = {
   material: z.string().max(120).nullable(),
   colorHex: colorHex.nullable(),
   dueAt: z.iso.datetime({ offset: true }).nullable(),
+  /** From `/queue/printers`. Needs a member. This records the assignment; nothing is sent. */
+  printerId: z.uuid().nullable(),
 }
 
 export const createQueueItem = defineContract({
@@ -118,6 +188,13 @@ export const createQueueItem = defineContract({
     'Without `modelPublicId`, a model whose name matches the title exactly is linked ' +
     'automatically. One request per call; send several calls for a batch.',
   access: { scope: 'queue:write', action: 'request:create' },
+  bodyExample: {
+    title: 'Cable clips',
+    quantity: 4,
+    priority: 'normal',
+    material: 'PETG',
+    notes: 'Any colour',
+  },
   body: z
     .object(queueFields)
     .partial()
@@ -141,10 +218,13 @@ export const updateQueueItem = defineContract({
   summary: 'Change a queue request, move it along, or link it to a model',
   description:
     'Fields left out are unchanged; `null` clears. Anyone may change their own open request; ' +
-    "marking one `printing` or `done`, or changing someone else's, needs a member. Marking a " +
-    'linked request `done` logs a print of its model. `modelPublicId: null` unlinks it.',
+    "marking one `printing`, `done` or `failed`, assigning a printer, or changing someone else's, " +
+    'needs a member. Marking a linked request `done` or `failed` logs a print of its model. ' +
+    'Going back to `requested` withdraws that print; `reprint` keeps it. ' +
+    '`modelPublicId: null` unlinks it.',
   access: { scope: 'queue:write', action: 'request:create' },
   params: uuidParam,
+  bodyExample: { status: 'printing' },
   body: z
     .object(queueFields)
     .extend({

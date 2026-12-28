@@ -13,7 +13,13 @@ import { createHash } from 'node:crypto'
 import { asc, eq, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { schema, type Database } from '@pb/db'
-import { createSpool, encryptSecret, getPreviewStore, reconcilePrintUsage } from '@pb/core'
+import {
+  createSpool,
+  encryptSecret,
+  ensureBambuPrinter,
+  getPreviewStore,
+  reconcilePrintUsage,
+} from '@pb/core'
 import { seedCameraJob, storeCameraPicture } from '@pb/core/camera-pictures'
 import { renderPhoto } from '@pb/mesh'
 import { createThrowawayAccount } from '../lib/throwaway-account'
@@ -153,20 +159,87 @@ export async function seed(db: Database, userId: string) {
     })
   }
 
+  await db.insert(schema.printHosts).values([
+    {
+      name: 'Voron 2.4',
+      manufacturer: 'Voron',
+      model: '2.4 350',
+      protocol: 'moonraker',
+      endpoint: 'http://voron.local:7125',
+    },
+    // Two with no connection, which is most of what people own.
+    { name: 'Ender 3 V3', manufacturer: 'Creality', model: 'Ender 3 V3' },
+    { name: 'Resin corner', manufacturer: 'Elegoo', model: 'Saturn 4 Ultra' },
+    {
+      name: 'Workshop MK4S',
+      manufacturer: 'Prusa',
+      model: 'MK4S',
+      protocol: 'prusalink',
+      endpoint: 'http://192.168.1.42',
+      // Never read: the page only says that a key is stored.
+      credentials: 'placeholder',
+    },
+  ])
+  // Adding a printer claims the prints already logged under its name.
+  await db.execute(sql`
+    UPDATE print_runs SET print_host_id = h.id FROM print_hosts h
+    WHERE h.name = print_runs.printer_name`)
+
   const requests = [
-    ['Rocket', 'Rocket Shelf Ornament', 2, 'printing'],
-    ['cable clips', 'Cable Clips', 4, 'requested'],
-    ['gears for the fidget toy', 'Fidget Gear Set', 3, 'requested'],
-    ['something to hold the kitchen roll', null, 1, 'requested'],
-    ['Phone Stand', 'Phone Stand', 1, 'requested'],
+    ['Rocket', 'Rocket Shelf Ornament', 2, 'printing', 'Sam', 'Voron 2.4', '2099-08-14', null],
+    [
+      'Cable Clips',
+      'Cable Clips',
+      4,
+      'requested',
+      'Priya',
+      null,
+      '2099-08-16',
+      'For braided cable, 8 mm.',
+    ],
+    [
+      'Spiral Vase',
+      'Spiral Vase',
+      1,
+      'reprint',
+      'Jordan',
+      'Workshop MK4S',
+      '2099-08-20',
+      'Lifted at a corner.',
+    ],
+    [
+      'Kitchen roll holder',
+      null,
+      1,
+      'requested',
+      'Sam',
+      null,
+      null,
+      'Wall mounted, about 28 cm wide. Needs designing.',
+    ],
+    ['Phone Stand', 'Phone Stand', 1, 'requested', 'Priya', null, '2026-11-30', null],
+    ['Chess Pawn', 'Chess Pawn', 8, 'done', 'Jordan', 'Voron 2.4', null, null],
   ] as const
-  for (const [index, [title, name, quantity, status]] of requests.entries()) {
+  const people = await db
+    .insert(schema.requesters)
+    .values(['Sam', 'Priya', 'Jordan'].map((name) => ({ name })))
+    .returning()
+  const hosts = await db.select().from(schema.printHosts)
+  for (const [index, request] of requests.entries()) {
+    const [title, name, quantity, status, person, printer, due, notes] = request
     await db.insert(schema.printRequests).values({
       title,
+      notes,
       modelId: name ? byName(name).id : null,
       quantity,
       status,
-      requestedBy: 'Sam',
+      requesterId: people.find((row) => row.name === person)!.id,
+      requestedBy: person,
+      printHostId: hosts.find((row) => row.name === printer)?.id ?? null,
+      printerName: printer,
+      // Fixed, and far off, so that how many are overdue does not depend on today.
+      dueAt: due === null ? null : new Date(`${due}T12:00:00Z`),
+      closedAt: status === 'done' ? daysAgo(1) : null,
       createdBy: userId,
       createdAt: daysAgo(6 - index),
     })
@@ -194,17 +267,6 @@ export async function seed(db: Database, userId: string) {
       createdAt: daysAgo(index + 1),
     })
   }
-
-  await db.insert(schema.printHosts).values([
-    { name: 'Voron 2.4', protocol: 'moonraker', endpoint: 'http://voron.local:7125' },
-    {
-      name: 'Workshop MK4S',
-      protocol: 'prusalink',
-      endpoint: 'http://192.168.1.42',
-      // Never read: the page only says that a key is stored.
-      credentials: 'placeholder',
-    },
-  ])
 
   await seedFilament(db, userId)
   await seedPrinter(db)
@@ -382,6 +444,16 @@ export async function seedPrinter(db: Database) {
       watchedSince: daysAgo(5),
     })
     .returning()
+  // As choosing it on the Printers screen would.
+  await db.transaction((tx) => ensureBambuPrinter(tx, printer!))
+  /*
+   * Listed long enough for some of its maintenance to have come due. Counted
+   * from today, not NOW: the server works out what is due by its own clock.
+   */
+  await db
+    .update(schema.printHosts)
+    .set({ maintenanceSince: new Date(Date.now() - 33 * 86_400_000) })
+    .where(eq(schema.printHosts.bambuSerial, printer!.serial))
   await db.insert(schema.bambuCloudStatus).values({
     printerId: printer!.id,
     connectionGeneration: connection!.generation,
@@ -574,4 +646,13 @@ export async function seedCameras(db: Database) {
     endedAt: new Date(clipsStart.getTime() + 38 * 60_000),
     pictures: await pictures(await thumbnailOf('Cable Clips'), clipsStart, [5, 50, 100]),
   })
+}
+
+/**
+ * Turns on writes for the sample library, which is read-only like most real
+ * ones. The controls that change a model's files are hidden until it is, and
+ * the other screens show what most people see.
+ */
+export async function allowChanges(db: Database) {
+  await db.update(schema.libraries).set({ allowWrites: true })
 }

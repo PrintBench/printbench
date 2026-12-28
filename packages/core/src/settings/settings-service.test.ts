@@ -52,6 +52,13 @@ describe('validation', () => {
     )
   })
 
+  it('accepts only a reference prefix that reads well before a number', () => {
+    expect(validate('queueReferencePrefix', ' shop ')).toBe('SHOP')
+    for (const bad of ['', 'TOOLONGPB', 'P-B', 'P B']) {
+      expect(() => validate('queueReferencePrefix', bad)).toThrow(SettingsValidationError)
+    }
+  })
+
   it('refuses an unknown key', () => {
     expect(() => validate('nonsense' as never, 'x')).toThrow(SettingsValidationError)
   })

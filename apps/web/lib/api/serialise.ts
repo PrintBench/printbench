@@ -2,6 +2,7 @@ import type { ApiTokenSummary } from '@pb/auth/api-tokens'
 import type { schema } from '@pb/db'
 import {
   SENDABLE_EXTENSIONS,
+  can,
   type CollectionSummary,
   type CreatorSummary,
   type Filament,
@@ -11,8 +12,12 @@ import {
   type ModelListRow,
   type PrintRequest,
   type PrintRun,
+  type PolicyUser,
+  type PrinterMaintenance,
+  type PrinterSummary,
   type Spool,
 } from '@pb/core'
+import { spellItem } from '@/lib/maintenance-items'
 import { iso } from './handler'
 
 /*
@@ -121,18 +126,60 @@ export function libraryView(
   }
 }
 
-export function printerView(printer: {
-  id: string
-  name: string
-  protocol: 'octoprint' | 'moonraker' | 'prusalink'
-  lastSeenOk: Date | null
-}) {
+export function printerView(printer: PrinterSummary) {
   return {
     id: printer.id,
     name: printer.name,
-    protocol: printer.protocol,
-    acceptedExtensions: [...SENDABLE_EXTENSIONS],
+    manufacturer: printer.manufacturer,
+    model: printer.model,
+    kind: printer.kind,
+    // Not null: v1 promised a string here before a printer could be without one.
+    protocol: printer.protocol ?? ('none' as const),
+    acceptedExtensions: printer.kind === 'network' ? [...SENDABLE_EXTENSIONS] : [],
     lastSeenAt: iso(printer.lastSeenOk),
+  }
+}
+
+/** What a printer is due, and which records `viewer` may take back. */
+export function maintenanceView(printer: PrinterMaintenance, viewer: PolicyUser) {
+  const undoAny = can(viewer, 'printer:manage')
+  return {
+    id: printer.id,
+    name: printer.name,
+    manufacturer: printer.manufacturer,
+    model: printer.model,
+    since: iso(printer.since)!,
+    schedule: printer.schedule && {
+      publisher: printer.schedule.publisher,
+      sourceUrl: printer.schedule.sourceUrl,
+      notes: printer.schedule.notes,
+    },
+    due: printer.due,
+    soon: printer.soon,
+    usageUnknown: printer.usageUnknown,
+    tasks: printer.tasks.map((task) => ({
+      id: task.id,
+      name: task.name,
+      status: task.status,
+      progress: task.progress,
+      reason: task.reason,
+      intervals: task.intervals,
+      triggers: task.triggers,
+      requires: task.requires.map(spellItem),
+      power: task.power ?? null,
+      tools: task.tools.map(spellItem),
+      supplies: task.supplies.map(spellItem),
+      warnings: task.warnings,
+      instructions: task.instructions,
+      guideUrl: task.guideUrl ?? null,
+      lastDone: task.lastDone && {
+        id: task.lastDone.id,
+        at: iso(task.lastDone.at)!,
+        userName: task.lastDone.userName,
+        canUndo: undoAny || task.lastDone.userId === viewer.id,
+      },
+      skipped: task.skipped,
+    })),
   }
 }
 
@@ -237,9 +284,11 @@ export function collectionView(collection: CollectionSummary) {
 export function queueItemView(request: PrintRequest) {
   return {
     id: request.id,
+    reference: request.reference,
     title: request.title,
     notes: request.notes,
     requestedBy: request.requestedBy,
+    requesterId: request.requesterId,
     requestedByUserId: request.requestedByUserId,
     model:
       request.modelPublicId && request.modelName
@@ -255,6 +304,7 @@ export function queueItemView(request: PrintRequest) {
     status: request.status,
     material: request.material,
     colorHex: request.colorHex,
+    printer: request.printer,
     dueAt: iso(request.dueAt),
     closedAt: iso(request.closedAt),
     printId: request.printRunId,
@@ -270,6 +320,7 @@ export function printView(print: PrintRun) {
     file: print.modelFileId ? { id: print.modelFileId, filename: print.filename } : null,
     status: print.status,
     printedBy: print.userName,
+    printerId: print.printerId,
     printerName: print.printerName,
     startedAt: iso(print.startedAt),
     finishedAt: iso(print.finishedAt),

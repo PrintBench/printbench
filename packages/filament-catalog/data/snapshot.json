@@ -2,18 +2,18 @@
   "source": "open-filament-database",
   "sourceRepo": "https://github.com/OpenFilamentCollective/open-filament-database",
   "licence": "MIT",
-  "tag": "dataset-v2026.12.18",
-  "datasetVersion": "2026.12.18",
-  "generatedAt": "2026-12-18T22:16:45Z",
-  "sourceSha256": "acc57f84977d1150fabbe49089fa98b62f1ae78f6ccfd74d7d2a12fcbb0255c9",
-  "contentSha256": "3d6862a97e3a2e563587a29c06dcd61e163488907c4a078bf9a1ff4eaba18d99",
+  "tag": "dataset-v2026.12.27",
+  "datasetVersion": "2026.12.27",
+  "generatedAt": "2026-12-27T22:16:41Z",
+  "sourceSha256": "d4bc21503fc3609dc121fedac4de7a3af0d9eaad508d96c82e25438e19df279d",
+  "contentSha256": "f28fd82689aebcb3e56aa644f7065a5a1c4d80ff4a13396f6bcdd44d9e88c2a2",
   "counts": {
-    "brands": 192,
+    "brands": 193,
     "stores": 94,
-    "materials": 801,
-    "filaments": 2314,
-    "variants": 16568,
-    "sizes": 26233,
-    "purchase_links": 8879
+    "materials": 807,
+    "filaments": 2335,
+    "variants": 16718,
+    "sizes": 26684,
+    "purchase_links": 9027
   }
 }

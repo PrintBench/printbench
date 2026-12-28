@@ -13,7 +13,8 @@ export function demoPrinterStatus(now = Date.now()): BambuDashboardPrinter {
     availability: 'online',
     snapshot: {
       state: 'printing',
-      jobName: 'Gridfinity Bin 3x2',
+      // The request the demo's queue has on this printer: apps/worker/src/demo/seed.ts.
+      jobName: 'Gridfinity Bin 4x2',
       progress: Math.floor((elapsedMinutes / PRINT_DURATION_MINUTES) * 100),
       minutesRemaining: PRINT_DURATION_MINUTES - elapsedMinutes,
     },

@@ -1,7 +1,8 @@
 import Link from 'next/link'
 import type { Route } from 'next'
-import { History } from 'lucide-react'
-import { listPrints, printStats, type PrintStatus } from '@pb/core'
+import { History, Printer, X } from 'lucide-react'
+import { z } from 'zod'
+import { getPrinterSummary, listPrints, printStats, type PrintStatus } from '@pb/core'
 import { getDb } from '@pb/db'
 import { getSessionUser } from '@pb/auth'
 import { can } from '@pb/core'
@@ -28,7 +29,7 @@ const FILTERS: { key: string; label: string; status?: PrintStatus[] }[] = [
 export default async function PrintsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ filter?: string; page?: string }>
+  searchParams: Promise<{ filter?: string; page?: string; printer?: string }>
 }) {
   const user = await getSessionUser()
   if (!can({ id: user?.id ?? '', role: user?.role ?? null }, 'model:view')) {
@@ -40,9 +41,13 @@ export default async function PrintsPage({
   const page = Math.max(Number(params.page ?? 1) || 1, 1)
 
   const db = getDb()
+  const printerId = z.uuid().safeParse(params.printer).data
+  // One since removed has no prints of its own any more, so the filter goes with it.
+  const printer = printerId ? await getPrinterSummary(db, printerId) : null
   const [prints, stats] = await Promise.all([
     listPrints(db, {
       status: filter.status,
+      printerId: printer?.id,
       limit: PAGE_SIZE,
       offset: (page - 1) * PAGE_SIZE,
     }),
@@ -54,7 +59,12 @@ export default async function PrintsPage({
     prints.map((print) => print.id),
   )
   const hasMore = prints.length === PAGE_SIZE
-  const link = (target: number): Route => `/prints?filter=${filter.key}&page=${target}` as Route
+  const link = (target: number, key = filter.key, by = printer?.id): Route => {
+    const query = new URLSearchParams({ filter: key })
+    if (target > 1) query.set('page', String(target))
+    if (by) query.set('printer', by)
+    return `/prints?${query}` as Route
+  }
 
   return (
     <>
@@ -76,7 +86,7 @@ export default async function PrintsPage({
         {FILTERS.map((option) => (
           <Link
             key={option.key}
-            href={`/prints?filter=${option.key}` as Route}
+            href={link(1, option.key)}
             aria-current={option.key === filter.key ? 'page' : undefined}
             className={
               option.key === filter.key
@@ -87,6 +97,17 @@ export default async function PrintsPage({
             {option.label}
           </Link>
         ))}
+        {printer && (
+          <Link
+            href={link(1, filter.key, '')}
+            aria-label={`Printed on ${printer.name}. Show every printer`}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[var(--color-border)] px-3 py-1 text-sm hover:bg-[var(--color-surface-2)]"
+          >
+            <Printer className="size-3.5 shrink-0" />
+            <span className="truncate">{printer.name}</span>
+            <X className="size-3.5 shrink-0 text-[var(--color-ink-faint)]" />
+          </Link>
+        )}
       </nav>
 
       {prints.length === 0 ? (
@@ -103,7 +124,9 @@ export default async function PrintsPage({
               ? 'Nothing on this page'
               : stats.total === 0
                 ? 'No prints logged yet'
-                : `No ${filter.label.toLowerCase()} to show`
+                : filter.key === 'all'
+                  ? 'No prints to show'
+                  : `No ${filter.label.toLowerCase()} to show`
           }
           description={
             page > 1

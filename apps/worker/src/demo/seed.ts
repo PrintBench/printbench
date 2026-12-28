@@ -3,6 +3,7 @@ import type { Database } from '@pb/db'
 import {
   addModelToCollection,
   createCollection,
+  createPrinters,
   createRequest,
   createSpool,
   logPrint,
@@ -16,8 +17,8 @@ import {
  *
  * Creators, tags, licences and notes come from the library's own
  * .printbench.json sidecars, which a scan applies to every new model. This adds
- * what lives only in the database (collections, likes, filament stock, print
- * history and the queue) through the same services the app calls, so the seed
+ * what lives only in the database (collections, likes, filament stock, printers,
+ * print history and the queue) through the same services the app calls, so the seed
  * cannot drift from what the UI would have written.
  *
  * Dates are relative to the moment of seeding, so after every nightly reset the
@@ -61,6 +62,15 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
     )
   }
 
+  // Before the prints and requests, which are linked to them by name and id.
+  const printers: Record<string, string> = {}
+  for (const printer of PRINTERS) {
+    const [created] = await createPrinters(db, printer)
+    printers[printer.name] = created!.id
+  }
+  // As if they had been listed a while, so Maintenance has something due to show.
+  await db.execute(sql`UPDATE print_hosts SET maintenance_since = ${ago(35)}`)
+
   for (const print of PRINTS) {
     const startedAt = ago(print.daysAgo, 9 + (print.daysAgo % 6))
     const filament = SPOOLS.find((spool) => spool.key === print.spool)!.filament
@@ -93,7 +103,7 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
     })
   }
 
-  for (const request of REQUESTS) {
+  for (const [index, request] of REQUESTS.entries()) {
     const { id } = await createRequest(
       db,
       {
@@ -105,11 +115,15 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
         material: request.material ?? null,
         colorHex: request.colorHex ?? null,
         notes: request.notes ?? null,
+        printerId: request.printer ? printers[request.printer]! : null,
         dueAt: request.dueInDays ? new Date(now.getTime() + request.dueInDays * day) : null,
       },
       userId,
     )
     if (request.status) await setRequestStatus(db, id, request.status, { userId })
+    // Asked one a day, in reference order. All asked today, an overdue one would make no sense.
+    await db.execute(sql`
+      UPDATE print_requests SET created_at = ${ago(REQUESTS.length - index)} WHERE id = ${id}`)
   }
 }
 
@@ -296,11 +310,25 @@ const SPOOLS = [
   },
 ]
 
+/**
+ * None has an address: the demo must not try to reach a printer, and a printer
+ * without one can still be queued for and logged against.
+ */
+const PRINTERS = [
+  { name: 'Bambu Lab P1S', manufacturer: 'Bambu Lab', model: 'P1S' },
+  { name: 'Prusa MK4S', manufacturer: 'Prusa', model: 'MK4S' },
+  { name: 'Voron 2.4', manufacturer: 'Voron', model: '2.4 350' },
+  // The one the Dashboard simulates, in apps/web/lib/demo-printer-status.ts.
+  { name: 'Workshop printer', manufacturer: 'Bambu Lab', model: 'A1 Mini' },
+] as const
+
+type PrinterName = (typeof PRINTERS)[number]['name']
+
 interface SeedPrint {
   model: string
   daysAgo: number
   hours: number
-  printer: string
+  printer: PrinterName
   slicer: string
   spool: string
   grams: number
@@ -501,11 +529,14 @@ interface SeedRequest {
   by: string
   quantity: number
   priority: 'low' | 'normal' | 'high'
+  /** Negative for one that is already overdue. */
   dueInDays?: number
   material?: string
   colorHex?: string
   notes?: string
-  status?: 'printing' | 'done'
+  /** Left out of most that are waiting, so that Start asks. */
+  printer?: PrinterName
+  status?: 'printing' | 'failed' | 'reprint' | 'done'
 }
 
 const REQUESTS: SeedRequest[] = [
@@ -519,6 +550,7 @@ const REQUESTS: SeedRequest[] = [
     material: 'PLA',
     colorHex: '#23262f',
     notes: 'For the electronics drawer, matte black please.',
+    printer: 'Workshop printer',
     status: 'printing',
   },
   {
@@ -548,6 +580,7 @@ const REQUESTS: SeedRequest[] = [
     by: 'Priya',
     quantity: 1,
     priority: 'low',
+    dueInDays: -1,
     material: 'PETG',
     colorHex: '#f2701d',
   },
@@ -562,11 +595,47 @@ const REQUESTS: SeedRequest[] = [
     colorHex: '#ece9e1',
   },
   {
+    title: 'Dice Tower',
+    model: 'Tabletop/Dice Tower',
+    by: 'Jordan',
+    quantity: 1,
+    priority: 'normal',
+    dueInDays: 3,
+    material: 'PLA',
+    colorHex: '#23262f',
+    notes: 'Came loose from the bed halfway up.',
+    printer: 'Voron 2.4',
+    status: 'failed',
+  },
+  {
+    // The first attempt is the partial print of this model in PRINTS.
+    title: 'Fidget Gear Set',
+    model: 'Toys & Gifts/Fidget Gear Set',
+    by: 'Sam',
+    quantity: 1,
+    priority: 'normal',
+    dueInDays: 7,
+    material: 'PLA',
+    colorHex: '#2fa6a0',
+    notes: 'The gears bind. Same again with more clearance.',
+    printer: 'Bambu Lab P1S',
+    status: 'reprint',
+  },
+  {
+    // No model on purpose: a request can come before the file does.
+    title: 'Kitchen roll holder',
+    by: 'Alex',
+    quantity: 1,
+    priority: 'normal',
+    notes: 'Wall mounted, about 28 cm wide. Needs designing.',
+  },
+  {
     title: 'Cable Clips (12 mm)',
     model: 'Functional/Cable Clips',
     by: 'Jordan',
     quantity: 10,
     priority: 'low',
+    printer: 'Prusa MK4S',
     status: 'done',
   },
 ]

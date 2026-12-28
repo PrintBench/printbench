@@ -165,6 +165,25 @@ export function SettingsForm({
 
       <Card>
         <CardContent className="space-y-4 p-4">
+          <h2 className="text-sm font-semibold">Print queue</h2>
+
+          <Field
+            label="Reference prefix"
+            htmlFor="queue-prefix"
+            hint={`New requests are numbered ${values.queueReferencePrefix || 'PB'}-001, ${values.queueReferencePrefix || 'PB'}-002 and so on. Up to 8 letters or numbers. Requests that already have a reference keep it.`}
+          >
+            <Input
+              value={values.queueReferencePrefix}
+              maxLength={8}
+              onChange={(e) => set('queueReferencePrefix', e.target.value.toUpperCase())}
+              className="w-28 font-mono"
+            />
+          </Field>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="space-y-4 p-4">
           <h2 className="text-sm font-semibold">Updates</h2>
 
           <UpdateStatusPanel initial={update} enabled={values.updateChecks} />

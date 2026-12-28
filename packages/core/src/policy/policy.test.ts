@@ -175,11 +175,12 @@ describe('demo mode', () => {
   })
 
   // The admin UI is the point of the demo, so the rest of it stays reachable.
-  it('leaves settings, libraries and curation alone', () => {
+  it('leaves settings, libraries, the printer list and curation alone', () => {
     vi.stubEnv('PRINTBENCH_DEMO', '1')
     for (const action of [
       'settings:manage',
       'library:manage',
+      'printer:manage',
       'file:upload',
       'model:edit',
     ] as const)

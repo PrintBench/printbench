@@ -3,13 +3,14 @@
 import { useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FolderInput, FolderPlus, Heart, Trash2 } from 'lucide-react'
+import { Combine, FolderInput, FolderPlus, Heart, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ModelCard, type ModelCardProps } from '@/components/model/model-card'
 import { cn } from '@/lib/cn'
 import { applyModelAction, type BulkOperation } from './bulk-actions'
+import { mergeInto } from './merge-actions'
 
 type Choice = { id: string; name: string }
 type Model = ModelCardProps & { libraryId: string }
@@ -47,9 +48,10 @@ export function SelectableModels({
 }) {
   const router = useRouter()
   const [ids, setIds] = useState<string[]>([])
-  const [panel, setPanel] = useState<BulkOperation['kind'] | null>(null)
+  const [panel, setPanel] = useState<BulkOperation['kind'] | 'merge' | null>(null)
   const [collectionId, setCollectionId] = useState('')
   const [libraryId, setLibraryId] = useState('')
+  const [mainId, setMainId] = useState('')
   const [message, setMessage] = useState('')
   const [errors, setErrors] = useState<string[]>([])
   const [queued, setQueued] = useState(false)
@@ -105,6 +107,31 @@ export function SelectableModels({
             return `${model.name} (${model.libraryName} · ${model.path}): ${error}`
           }),
         )
+      } catch {
+        setMessage('Could not confirm the result. Refresh the page before retrying.')
+      }
+    })
+  }
+
+  function merge() {
+    const others = selected.filter((model) => model.publicId !== mainId)
+    setPanel(null)
+    setErrors([])
+    setQueued(false)
+    setMessage('Starting the merge…')
+    startTransition(async () => {
+      try {
+        const result = await mergeInto(
+          mainId,
+          others.map((model) => model.publicId),
+        )
+        if (!result.ok) {
+          setMessage(result.error)
+          return
+        }
+        setMessage('Merge queued. Follow progress in Background activity.')
+        setIds([])
+        window.dispatchEvent(new Event('model-move-queued'))
       } catch {
         setMessage('Could not confirm the result. Refresh the page before retrying.')
       }
@@ -179,6 +206,47 @@ export function SelectableModels({
                         There is no other writable library for this selection.
                       </p>
                     )}
+                  </PopoverContent>
+                </Popover>
+              )}
+              {/* Merging edits every model it touches, the permission moving them takes. */}
+              {permissions.move && count > 1 && (
+                <Popover
+                  open={panel === 'merge'}
+                  onOpenChange={(open) => {
+                    setPanel(open ? 'merge' : null)
+                    setMainId('')
+                  }}
+                >
+                  <PopoverTrigger asChild>
+                    <Button variant="secondary" size="sm" disabled={pending || hasPackage}>
+                      <Combine /> Merge
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-80 space-y-3 p-3">
+                    <div className="space-y-1 text-sm">
+                      <label htmlFor="bulk-merge-main">Main model</label>
+                      <Select
+                        id="bulk-merge-main"
+                        value={mainId}
+                        onChange={(event) => setMainId(event.target.value)}
+                      >
+                        <option value="">Choose the one to keep</option>
+                        {selected.map((model) => (
+                          <option key={model.publicId} value={model.publicId}>
+                            {model.name}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <p className="text-xs text-[var(--color-ink-muted)]">
+                      It keeps its name, creator, licence and cover. Files, tags, collections,
+                      notes, photos and prints from the others move into it. Share links to the
+                      others stop working, and a merge cannot be undone.
+                    </p>
+                    <Button size="sm" disabled={!mainId} onClick={merge}>
+                      Merge {countModels(count)}
+                    </Button>
                   </PopoverContent>
                 </Popover>
               )}
@@ -284,7 +352,9 @@ export function SelectableModels({
                 Clear
               </Button>
               {hasPackage && (permissions.move || permissions.remove) && (
-                <p className="w-full px-2 text-xs">Deselect packages to move or remove models.</p>
+                <p className="w-full px-2 text-xs">
+                  Deselect packages to move, merge or remove models.
+                </p>
               )}
             </>
           )}

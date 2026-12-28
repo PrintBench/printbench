@@ -40,6 +40,8 @@ export const printSchema = z
     file: z.object({ id: z.uuid(), filename: z.string().nullable() }).nullable(),
     status: z.enum(printStatuses),
     printedBy: z.string().nullable(),
+    /** One of `/printers`. Null when the name is not one of them, or it has been removed. */
+    printerId: z.uuid().nullable(),
     printerName: z.string().nullable(),
     startedAt: z.iso.datetime().nullable(),
     finishedAt: z.iso.datetime().nullable(),
@@ -85,6 +87,7 @@ export const listPrints = defineContract({
   query: pageQuerySchema.extend({
     status: queryList(z.enum(printStatuses)).optional(),
     modelPublicId: z.string().max(64).optional(),
+    printerId: z.uuid().optional(),
   }),
   response: pageSchema(printSchema),
 })
@@ -128,6 +131,9 @@ const printFields = z.object({
   status: z.enum(printStatuses),
   /** A file of the model, when one part was printed. */
   fileId: z.uuid().nullable(),
+  /** One of `/printers`. Its name is recorded, whatever `printerName` says. */
+  printerId: z.uuid().nullable(),
+  /** Any name. One that belongs to a printer in `/printers` is linked to it. */
   printerName: z.string().max(200).nullable(),
   startedAt: z.iso.datetime({ offset: true }).nullable(),
   finishedAt: z.iso.datetime({ offset: true }).nullable(),
@@ -179,6 +185,14 @@ export const createPrint = defineContract({
     'Status defaults to `success`. Log a print still running as `in_progress` and PATCH it ' +
     'when it finishes.',
   access: { scope: 'print:write', action: 'print:log' },
+  bodyExample: {
+    modelPublicId: 'the-model-public-id',
+    status: 'success',
+    durationMinutes: 95,
+    filamentUsed: 14.2,
+    rating: 5,
+    settings: { material: 'PLA', layerHeightMm: 0.2, infillPercent: 15 },
+  },
   body: printFields.partial().extend({ modelPublicId: z.string().min(1).max(64) }),
   response: printSchema,
   status: 201,
@@ -194,6 +208,7 @@ export const updatePrint = defineContract({
   summary: 'Change a logged print',
   access: { scope: 'print:write', action: 'print:log' },
   params: uuidParam,
+  bodyExample: { status: 'success', rating: 4 },
   body: printFields.partial(),
   response: printSchema,
   audited: true,

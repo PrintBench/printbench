@@ -4,6 +4,9 @@ import { z } from 'zod'
 import { schema, type Database } from '@pb/db'
 import { decryptSecret, encryptSecret } from '../security/secret-box'
 import { assertCan } from '../policy/policy'
+import { emitEvent } from '../webhooks/emit'
+import type { BambuPrintEvent } from './bambu-print-events'
+import { ensureBambuPrinter } from './printer-service'
 import {
   BAMBU_MQTT_HOST,
   BAMBU_MQTT_PORT,
@@ -20,7 +23,10 @@ const {
   bambuCloudPrinters: printers,
   bambuCloudStatus: statuses,
 } = schema
-const publicPrinter = { id: printers.id, name: printers.name, model: printers.model }
+/** The name given to it on the Printers screen, or Bambu's own until it is on that list. */
+export const bambuPrinterName = sql<string>`coalesce(
+  (select h.name from print_hosts h where h.bambu_serial = ${printers.serial}), ${printers.name})`
+const publicPrinter = { id: printers.id, name: bambuPrinterName, model: printers.model }
 
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type BambuAvailability = (typeof statuses.$inferSelect)['availability']
@@ -123,6 +129,7 @@ export async function setBambuPrinterSelection(
           .update(printers)
           .set({ selected, watchedSince: new Date() })
           .where(eq(printers.id, id))
+      await ensureBambuPrinter(tx, printer)
       return
     }
     // Its status goes with it. One Bambu no longer lists has nothing left to offer.
@@ -228,7 +235,7 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
       ),
     )
     .where(includeUnselected ? undefined : eq(printers.selected, true))
-    .orderBy(asc(printers.name), asc(printers.id))
+    .orderBy(asc(bambuPrinterName), asc(printers.id))
 
   // Whether Bambu is accepting this account's sign-in for any printer it lists.
   const accountWorks = rows.some(
@@ -306,6 +313,20 @@ export async function readBambuDashboard(db: Database, now = new Date()) {
   )
 }
 
+/** The latest report for one printer on the Printers screen. Null unless it is being followed. */
+export async function readBambuPrinterReport(
+  db: Database,
+  printerId: string,
+): Promise<BambuDashboardPrinter | null> {
+  const [device] = await db
+    .select({ id: printers.id })
+    .from(printers)
+    .innerJoin(schema.printHosts, eq(schema.printHosts.bambuSerial, printers.serial))
+    .where(eq(schema.printHosts.id, printerId))
+  if (!device) return null
+  return (await readBambuDashboard(db)).find(({ id }) => id === device.id) ?? null
+}
+
 export async function readBambuWorkerConfig(db: Database) {
   const rows = await db
     .select({
@@ -315,6 +336,7 @@ export async function readBambuWorkerConfig(db: Database) {
       id: printers.id,
       serial: printers.serial,
       offline: statuses.offline,
+      job: statuses.snapshot,
     })
     .from(connection)
     .innerJoin(printers, eq(printers.selected, true))
@@ -333,15 +355,26 @@ export async function readBambuWorkerConfig(db: Database) {
       generation: account.generation,
       token: decryptSecret(account.credentials),
       username: account.username,
-      printers: rows.map(({ id, serial, offline }) => ({ id, serial, offline: Boolean(offline) })),
+      printers: rows.map(({ id, serial, offline, job }) => ({
+        id,
+        serial,
+        offline: Boolean(offline),
+        /** What it was last known to be doing, so a restart notices a print that ended meanwhile. */
+        job,
+      })),
     }
   )
 }
 
+/**
+ * Records what the monitor heard, and the print events that follow from it. They
+ * commit together, so a restart neither repeats an event nor forgets one.
+ */
 export async function writeBambuWorkerStatus(
   db: Database,
   generation: string,
   updates: (typeof statuses.$inferInsert)[],
+  events: { printerId: string; event: BambuPrintEvent }[] = [],
 ) {
   if (updates.length === 0) return
   await db.transaction(async (tx) => {
@@ -352,8 +385,9 @@ export async function writeBambuWorkerStatus(
       .where(eq(connection.id, CONNECTION_ID))
     if (account?.generation !== generation) return
     const rows = await tx
-      .select({ id: printers.id })
+      .select({ id: printers.id, hostId: schema.printHosts.id, name: bambuPrinterName })
       .from(printers)
+      .leftJoin(schema.printHosts, eq(schema.printHosts.bambuSerial, printers.serial))
       .where(
         and(
           eq(printers.selected, true),
@@ -363,7 +397,7 @@ export async function writeBambuWorkerStatus(
           ),
         ),
       )
-    const active = new Set(rows.map(({ id }) => id))
+    const active = new Map(rows.map((row) => [row.id, row]))
     const values = updates.filter(({ printerId }) => active.has(printerId))
     if (values.length)
       await tx
@@ -380,5 +414,17 @@ export async function writeBambuWorkerStatus(
             updatedAt: sql`excluded.updated_at`,
           },
         })
+    for (const { printerId, event } of events) {
+      const printer = active.get(printerId)
+      // The API knows a printer by its entry on the Printers screen.
+      if (!printer?.hostId) continue
+      await emitEvent(tx, event.type, {
+        id: printer.hostId,
+        href: `/api/v1/printers/${printer.hostId}`,
+        printerName: printer.name,
+        jobId: event.job.jobId ?? null,
+        jobName: event.job.jobName,
+      })
+    }
   })
 }

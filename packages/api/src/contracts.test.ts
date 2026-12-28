@@ -36,6 +36,17 @@ describe('route contracts', () => {
       expect(Object.keys(shape as object).sort(), contract.id).toEqual(names.sort())
     }
   })
+
+  it('give every body an example the server accepts whole', () => {
+    for (const contract of CONTRACTS) {
+      expect(Boolean(contract.bodyExample), contract.id).toBe(Boolean(contract.body))
+      if (!contract.body) continue
+      // Unknown fields are stripped, not refused, so a misspelt one shows only as missing here.
+      expect(contract.body.parse(contract.bodyExample), contract.id).toMatchObject(
+        contract.bodyExample!,
+      )
+    }
+  })
 })
 
 describe('scopes', () => {

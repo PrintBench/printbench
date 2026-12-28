@@ -10,6 +10,7 @@ import {
   Wrench,
 } from 'lucide-react'
 import {
+  OPEN_REQUEST_STATUSES,
   can,
   countEmptySpools,
   isDemoMode,
@@ -26,10 +27,12 @@ import { PageHeader } from '@/components/shell/page-header'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { EmptyState } from '@/components/ui/empty-state'
+import { Stat } from '@/components/ui/stat'
 import { Button } from '@/components/ui/button'
 import { ModelCard, formatDimensions } from '@/components/model/model-card'
 import { demoPrinterStatus } from '@/lib/demo-printer-status'
 import { BambuPrinterStatus, DemoPrinterStatus } from './bambu-printer-status'
+import { countMaintenanceDue } from '@/lib/maintenance'
 import { readCameraDashboard } from '@pb/core/camera-pictures'
 
 export const dynamic = 'force-dynamic'
@@ -111,38 +114,6 @@ async function recentPrints(): Promise<RecentPrint[]> {
 
 const NUMBER = new Intl.NumberFormat('en-GB')
 
-function Stat({
-  label,
-  value,
-  icon: Icon,
-  href,
-}: {
-  label: string
-  value: string
-  icon: React.ComponentType<{ className?: string }>
-  href?: '/models' | '/prints' | '/admin/libraries' | '/admin/users'
-}) {
-  const body = (
-    <CardContent className="flex items-center gap-3 p-4">
-      <span className="flex size-9 items-center justify-center rounded-[var(--radius-control)] bg-[var(--color-surface-2)] text-[var(--color-ink-faint)]">
-        <Icon className="size-4" />
-      </span>
-      <div className="min-w-0">
-        <p className="text-xl font-semibold tabular-nums leading-tight">{value}</p>
-        <p className="truncate text-xs text-[var(--color-ink-muted)]">{label}</p>
-      </div>
-    </CardContent>
-  )
-
-  return href ? (
-    <Card className="transition-shadow hover:shadow-[var(--shadow-card)]">
-      <Link href={href}>{body}</Link>
-    </Card>
-  ) : (
-    <Card>{body}</Card>
-  )
-}
-
 export default async function DashboardPage() {
   const user = await getSessionUser()
   /*
@@ -158,24 +129,34 @@ export default async function DashboardPage() {
 
   const canQueue = can(policyUser, 'request:create')
 
-  const [stats, prints, models, latestPrints, queued, printers, cameras, emptySpools] =
-    await Promise.all([
-      counts(),
-      printStats(getDb()),
-      recentModels(),
-      recentPrints(),
-      /*
-       * Open requests, most urgent first. This is the one section that is a to-do
-       * list rather than a record, so it sits above the rest — it is the reason
-       * someone opens the dashboard before starting a print.
-       */
-      canQueue
-        ? listRequests(getDb(), { status: ['requested', 'printing'], limit: 5 })
-        : Promise.resolve([]),
-      !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
-      !demo && can(policyUser, 'printhost:view-status') ? readCameraDashboard(getDb()) : {},
-      can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
-    ])
+  const [
+    stats,
+    prints,
+    models,
+    latestPrints,
+    queued,
+    printers,
+    cameras,
+    emptySpools,
+    maintenanceDue,
+  ] = await Promise.all([
+    counts(),
+    printStats(getDb()),
+    recentModels(),
+    recentPrints(),
+    /*
+     * Open requests, most urgent first. This is the one section that is a to-do
+     * list rather than a record, so it sits above the rest — it is the reason
+     * someone opens the dashboard before starting a print.
+     */
+    canQueue
+      ? listRequests(getDb(), { status: [...OPEN_REQUEST_STATUSES], limit: 5 })
+      : Promise.resolve([]),
+    !demo && can(policyUser, 'printhost:view-status') ? readBambuDashboard(getDb()) : [],
+    !demo && can(policyUser, 'printhost:view-status') ? readCameraDashboard(getDb()) : {},
+    can(policyUser, 'filament:view') ? countEmptySpools(getDb()) : 0,
+    can(policyUser, 'maintenance:log') ? countMaintenanceDue() : 0,
+  ])
 
   return (
     <>
@@ -188,6 +169,22 @@ export default async function DashboardPage() {
         <DemoPrinterStatus initial={demoPrinterStatus()} />
       ) : (
         printers.length > 0 && <BambuPrinterStatus initial={printers} initialCameras={cameras} />
+      )}
+
+      {maintenanceDue > 0 && (
+        <Card className="mb-6">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Wrench aria-hidden="true" className="size-4 shrink-0 text-[var(--color-warning)]" />
+              {maintenanceDue === 1
+                ? '1 printer maintenance task is due'
+                : `${NUMBER.format(maintenanceDue)} printer maintenance tasks are due`}
+            </div>
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/maintenance">See what is due</Link>
+            </Button>
+          </CardContent>
+        </Card>
       )}
 
       {emptySpools > 0 && (
@@ -249,6 +246,9 @@ export default async function DashboardPage() {
                 <li key={request.id} className="flex items-center gap-3 px-4 py-2.5">
                   <ClipboardList className="size-4 shrink-0 text-[var(--color-ink-faint)]" />
 
+                  <span className="shrink-0 font-mono text-xs text-[var(--color-ink-muted)]">
+                    {request.reference}
+                  </span>
                   <span className="min-w-0 flex-1 truncate text-sm">
                     {request.modelPublicId ? (
                       <Link href={`/models/${request.modelPublicId}`} className="hover:underline">
@@ -274,7 +274,11 @@ export default async function DashboardPage() {
                       for {request.requestedBy}
                     </span>
                   )}
-                  {request.status === 'printing' && <Badge tone="accent">On the printer</Badge>}
+                  {request.status === 'printing' && (
+                    <Badge tone="accent">{request.printer?.name ?? 'On the printer'}</Badge>
+                  )}
+                  {request.status === 'failed' && <Badge tone="danger">Failed</Badge>}
+                  {request.status === 'reprint' && <Badge tone="accent">Re-print</Badge>}
                   {request.priority === 'high' && request.status !== 'printing' && (
                     <Badge tone="danger">Urgent</Badge>
                   )}

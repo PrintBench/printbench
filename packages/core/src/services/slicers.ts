@@ -29,7 +29,13 @@
  */
 
 export type SlicerId =
-  'bambustudio' | 'crealityprint' | 'orcaslicer' | 'prusaslicer' | 'cura' | 'lychee'
+  | 'bambustudio'
+  | 'crealityprint'
+  | 'orcaslicer'
+  | 'snapmaker-orca'
+  | 'prusaslicer'
+  | 'cura'
+  | 'lychee'
 
 export interface Slicer {
   id: SlicerId
@@ -68,6 +74,13 @@ export const SLICERS: readonly Slicer[] = [
     scheme: 'orcaslicer://open',
     accepts: ['stl', '3mf', 'obj', 'step', 'stp'],
     hint: 'Orca Slicer 1.8 or later registers this link.',
+  },
+  {
+    id: 'snapmaker-orca',
+    label: 'Snapmaker Orca',
+    scheme: 'snapmaker-orca://open',
+    accepts: ['stl', '3mf', 'obj', 'step', 'stp'],
+    hint: 'Open the model with Snapmaker Orca on this computer.',
   },
   {
     id: 'prusaslicer',

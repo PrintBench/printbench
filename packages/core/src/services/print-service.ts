@@ -9,6 +9,7 @@ import {
 import type { Database } from '@pb/db'
 import { emitEvent, modelHref, type EventDb } from '../webhooks/emit'
 import { schema } from '@pb/db'
+import { findPrinterByName } from './printer-service'
 import { BED_ADHESIONS, NOZZLE_TYPES, type BedAdhesion, type NozzleType } from './print-fields'
 
 /*
@@ -36,6 +37,9 @@ export interface PrintEntry {
   filamentCostManual?: boolean
   modelFileId?: string | null
   userId?: string | null
+  /** One of the printers on the list. Its name is recorded, whatever `printerName` says. */
+  printerId?: string | null
+  /** Any name. One that belongs to a printer on the list is linked to it. */
   printerName?: string | null
   material?: string | null
   colorHex?: string | null
@@ -75,6 +79,8 @@ export interface PrintRun {
   modelFileId: string | null
   filename: string | null
   userName: string | null
+  /** Null when the name is not one of the printers on the list. */
+  printerId: string | null
   printerName: string | null
   material: string | null
   colorHex: string | null
@@ -177,6 +183,33 @@ function validate(entry: PrintEntry): PrintEntry {
   return entry
 }
 
+/**
+ * The printer columns to write, or nothing when the entry does not mention one.
+ *
+ * Callers send either half. The name is looked up as well as the id, so typing
+ * a printer's name, or sending it from an app that knows only names, links the
+ * print just as picking it from a list does.
+ */
+async function printerColumns(
+  db: FilamentDb,
+  entry: Partial<PrintEntry>,
+): Promise<{ printHostId?: string | null; printerName?: string | null }> {
+  if (entry.printerId) {
+    const [printer] = await db
+      .select({ id: schema.printHosts.id, name: schema.printHosts.name })
+      .from(schema.printHosts)
+      .where(eq(schema.printHosts.id, entry.printerId))
+    if (!printer) throw new PrintValidationError('That printer is no longer set up.')
+    return { printHostId: printer.id, printerName: printer.name }
+  }
+  if (entry.printerName === undefined) {
+    return entry.printerId === null ? { printHostId: null, printerName: null } : {}
+  }
+  const typed = entry.printerName?.trim() || null
+  const printer = typed ? await findPrinterByName(db, typed) : null
+  return { printHostId: printer?.id ?? null, printerName: printer?.name ?? typed }
+}
+
 async function logPrintBase(db: FilamentDb, entry: PrintEntry): Promise<{ id: string }> {
   const clean = validate(entry)
 
@@ -198,7 +231,7 @@ async function logPrintBase(db: FilamentDb, entry: PrintEntry): Promise<{ id: st
       filamentCostManual: clean.filamentCostManual ?? false,
       modelFileId: clean.modelFileId ?? null,
       userId: clean.userId ?? null,
-      printerName: clean.printerName?.trim() || null,
+      ...(await printerColumns(db, clean)),
       material: clean.material?.trim() || null,
       colorHex: clean.colorHex ?? null,
       layerHeightMm: clean.layerHeightMm != null ? String(clean.layerHeightMm) : null,
@@ -232,7 +265,8 @@ async function logPrintBase(db: FilamentDb, entry: PrintEntry): Promise<{ id: st
 /** Everything about a print that can be edited after the fact. */
 type EditableField = Exclude<
   keyof PrintEntry,
-  'modelId' | 'userId' | 'filamentUsage' | 'recordingKey'
+  // The printer is two columns that have to agree; see printerColumns.
+  'modelId' | 'userId' | 'filamentUsage' | 'recordingKey' | 'printerId' | 'printerName'
 >
 
 /**
@@ -251,7 +285,6 @@ type EditableField = Exclude<
  */
 const EDITABLE: Record<EditableField, (entry: Partial<PrintEntry>) => unknown> = {
   modelFileId: (e) => e.modelFileId || null,
-  printerName: (e) => e.printerName?.trim() || null,
   material: (e) => e.material?.trim() || null,
   colorHex: (e) => e.colorHex ?? null,
   layerHeightMm: (e) => numericOrNull(e.layerHeightMm),
@@ -290,7 +323,10 @@ async function updatePrintBase(
 ): Promise<void> {
   validate(entry as PrintEntry)
 
-  const updates: Record<string, unknown> = { updatedAt: new Date() }
+  const updates: Record<string, unknown> = {
+    updatedAt: new Date(),
+    ...(await printerColumns(db, entry)),
+  }
 
   // `undefined` means "not sent, leave it alone"; an explicit null clears.
   for (const field of Object.keys(EDITABLE) as EditableField[]) {
@@ -397,13 +433,17 @@ export async function updatePrint(
     const manual =
       entry.filamentCostManual ??
       (entry.filamentCost !== undefined ? entry.filamentCost != null : previous.filamentCostManual)
-    const settings = usage.length
+    let settings: Partial<PrintEntry> = usage.length
       ? {
           ...entry,
           nozzleTempC: entry.nozzleTempC === undefined ? previous.nozzleTempC : entry.nozzleTempC,
           bedTempC: entry.bedTempC === undefined ? previous.bedTempC : entry.bedTempC,
         }
       : entry
+    // A form sends the name back with everything else. Unchanged, it is not a new answer.
+    if (settings.printerId === undefined && settings.printerName === previous.printerName) {
+      settings = { ...settings, printerName: undefined }
+    }
     await updatePrintBase(tx, printId, usageSummary(settings, usage, manual))
     await emitEvent(tx, 'print.updated', {
       id: printId,
@@ -446,6 +486,7 @@ export async function listPrints(
     /** One print by id; the API's single-print lookup. */
     id?: string
     modelId?: string
+    printerId?: string
     /** Empty or absent means every outcome. */
     status?: PrintStatus[]
     limit?: number
@@ -459,6 +500,7 @@ export async function listPrints(
   const conditions = [
     options.id ? sql`p.id = ${options.id}` : null,
     options.modelId ? sql`p.model_id = ${options.modelId}` : null,
+    options.printerId ? sql`p.print_host_id = ${options.printerId}` : null,
     options.after
       ? sql`(date_trunc('milliseconds', coalesce(p.started_at, p.created_at)), date_trunc('milliseconds', p.created_at), p.id) < (${options.after.sortAt.toISOString()}::timestamptz, ${options.after.createdAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
       : null,
@@ -482,6 +524,7 @@ export async function listPrints(
     model_file_id: string | null
     filename: string | null
     user_name: string | null
+    print_host_id: string | null
     printer_name: string | null
     material: string | null
     color_hex: string | null
@@ -512,7 +555,7 @@ export async function listPrints(
   }>(sql`
     SELECT p.id, p.model_id, m.name AS model_name, m.public_id AS model_public_id,
            p.model_file_id, f.filename, u.name AS user_name,
-           p.printer_name, p.material, p.color_hex, p.layer_height_mm, p.nozzle_mm,
+           p.print_host_id, p.printer_name, p.material, p.color_hex, p.layer_height_mm, p.nozzle_mm,
            p.nozzle_type, p.filament_brand, p.color_name, p.filament_cost, p.filament_cost_manual,
            p.infill_percent, p.wall_count, p.supports, p.adhesion,
            p.nozzle_temp_c, p.bed_temp_c,
@@ -546,6 +589,7 @@ export async function listPrints(
     modelFileId: row.model_file_id,
     filename: row.filename,
     userName: row.user_name,
+    printerId: row.print_host_id,
     printerName: row.printer_name,
     material: row.material,
     colorHex: row.color_hex,
@@ -616,6 +660,16 @@ export async function printStats(db: Database, modelId?: string): Promise<PrintS
   }
 }
 
+export interface PrintSuggestions {
+  materials: string[]
+  /** The one to fill in to begin with. Null when there are several and none has been used. */
+  usualMaterial: string | null
+  printers: string[]
+  /** The one to fill in to begin with. Null when there are several and none has been used. */
+  usualPrinter: string | null
+  filamentBrands: string[]
+}
+
 /**
  * Values already used, so the form can suggest rather than ask.
  *
@@ -623,16 +677,32 @@ export async function printStats(db: Database, modelId?: string): Promise<PrintS
  * frequency is what keeps that tolerable: the spelling someone actually uses
  * rises to the top of the list and gets picked next time.
  */
-export async function printSuggestions(
-  db: Database,
-): Promise<{ materials: string[]; printers: string[]; filamentBrands: string[] }> {
+export async function printSuggestions(db: Database): Promise<PrintSuggestions> {
   const [materials, printers, brands] = await Promise.all([
-    db.execute<{ value: string }>(sql`
-      SELECT material AS value FROM print_runs WHERE material IS NOT NULL
-      GROUP BY material ORDER BY count(*) DESC LIMIT 30`),
-    db.execute<{ value: string }>(sql`
-      SELECT printer_name AS value FROM print_runs WHERE printer_name IS NOT NULL
-      GROUP BY printer_name ORDER BY count(*) DESC LIMIT 30`),
+    // What has been printed with, then what is only on the filament shelf.
+    db.execute<{ value: string; used: boolean }>(sql`
+      SELECT value, uses > 0 AS used FROM (
+        SELECT material AS value, count(*) AS uses FROM print_runs
+        WHERE material IS NOT NULL GROUP BY material
+        UNION ALL
+        SELECT min(f.material), 0 FROM filaments f
+        WHERE f.archived_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM print_runs p WHERE lower(p.material) = lower(f.material))
+        GROUP BY lower(f.material)
+      ) AS names
+      ORDER BY uses DESC, value LIMIT 100`),
+    // Every printer on the list, used or not, then names only ever typed.
+    db.execute<{ value: string; used: boolean }>(sql`
+      SELECT value, uses > 0 AS used FROM (
+        SELECT h.name AS value, true AS listed,
+               (SELECT count(*) FROM print_runs p WHERE p.print_host_id = h.id) AS uses
+        FROM print_hosts h
+        UNION ALL
+        SELECT printer_name, false, count(*) FROM print_runs
+        WHERE printer_name IS NOT NULL AND print_host_id IS NULL
+        GROUP BY printer_name
+      ) AS names
+      ORDER BY uses = 0, listed DESC, uses DESC, value LIMIT 200`),
     db.execute<{ value: string }>(sql`
       SELECT filament_brand AS value FROM print_runs WHERE filament_brand IS NOT NULL
       GROUP BY filament_brand ORDER BY count(*) DESC LIMIT 30`),
@@ -640,9 +710,16 @@ export async function printSuggestions(
 
   return {
     materials: materials.rows.map((row) => row.value),
+    usualMaterial: usual(materials.rows),
     printers: printers.rows.map((row) => row.value),
+    usualPrinter: usual(printers.rows),
     filamentBrands: brands.rows.map((row) => row.value),
   }
+}
+
+/** The most used, or the only one there is. Otherwise any choice would be a guess. */
+function usual(rows: { value: string; used: boolean }[]): string | null {
+  return rows[0]?.used || rows.length === 1 ? rows[0]!.value : null
 }
 
 /** Confirms a print belongs to the model it claims, before editing or deleting. */

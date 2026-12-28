@@ -3,6 +3,7 @@ import Link from 'next/link'
 import { getSessionUser } from '@pb/auth'
 import { demoConfig, isDemoMode } from '@pb/core'
 import { needsFirstRunSetup } from '@/lib/setup'
+import { DemoIntro } from './demo-intro'
 import { LoginForm } from './login-form'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +31,9 @@ export default async function LoginPage() {
         </p>
       </div>
       <LoginForm demo={demo} />
-      {!demo && (
+      {demo ? (
+        <DemoIntro />
+      ) : (
         <>
           <p className="mt-4 text-sm">
             <Link href="/forgot-password" className="text-[var(--color-accent)] hover:underline">

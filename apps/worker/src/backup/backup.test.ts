@@ -1,5 +1,6 @@
 // @covers BACKUP-001 BACKUP-002
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+// @bug 3351da3
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -497,6 +498,24 @@ describe('backup and restore', { tags: ['integration'] }, () => {
     const junk = path.join(work, 'junk.pbbackup')
     await writeFile(junk, 'not a zip at all')
     await expect(openBackup(junk)).rejects.toBeInstanceOf(BackupError)
+  })
+
+  /*
+   * The photo folder is created with the first photograph. Until then every
+   * nightly backup used to log a warning that /data/photos was unreadable,
+   * which reads like a fault on an instance that has simply never had one.
+   */
+  it('backs up an instance with no photographs without warning about it', async () => {
+    const source = await seeded(path.join(work, 'managed-np', 'uploads'))
+    await rm(getPhotoStore().root, { recursive: true, force: true })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { manifest } = await exportTo(source)
+      expect(manifest.photos).toEqual({ count: 0, bytes: 0 })
+      expect(warn.mock.calls.flat().join('\n')).not.toContain(getPhotoStore().root)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   /** Builds an archive by hand, to test what a hostile or damaged upload does. */

@@ -1,13 +1,21 @@
 'use client'
 import Link from 'next/link'
-import { useState } from 'react'
+import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import type { Filament, Spool } from '@pb/core'
 import type { CatalogPick } from '@pb/core/filaments'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
-import { SpoolForm } from './spool-form'
+import { setFilamentArchived } from './actions'
+import { EditFilamentForm, SpoolForm } from './spool-form'
+
+type OpenForm = { mode: 'add'; filamentId?: string } | { mode: 'edit'; filament: Filament }
+/** The form opens above the list, out of sight of the card that asked for it. */
+function revealForm(element: HTMLDivElement | null) {
+  element?.focus({ preventScroll: true })
+  element?.scrollIntoView({ block: 'start' })
+}
 export function StockIndicator({ spool }: { spool: Spool }) {
   const percent = Math.max(0, Math.min(100, (spool.remainingG / spool.nominalWeightG) * 100))
   const label =
@@ -67,9 +75,9 @@ export function FilamentLibrary({
   initialStock?: 'active' | 'empty'
 }) {
   const router = useRouter()
-  const [adding, setAdding] = useState(initialPick !== null)
+  const [form, setForm] = useState<OpenForm | null>(initialPick ? { mode: 'add' } : null)
   function closeForm() {
-    setAdding(false)
+    setForm(null)
     // Drop `?add=` from the catalogue so a reload does not reopen the form.
     if (initialPick) router.replace('/filaments')
   }
@@ -77,7 +85,16 @@ export function FilamentLibrary({
   const [material, setMaterial] = useState('')
   const [location, setLocation] = useState('')
   const [state, setState] = useState<string>(initialStock)
-  const materials = [...new Set(spools.map((s) => s.filament.material))].sort()
+  // A filament can exist before its first spool (Pocket and the API save them
+  // separately) and outlive its last one. Listing only spools hid those here
+  // while Pocket showed them. An archived filament that has spools is already
+  // listed through them.
+  const active = new Set(spools.filter((s) => !s.archived).map((s) => s.filamentId))
+  const owned = new Set(spools.map((s) => s.filamentId))
+  const spoolless = filaments.filter((f) => !(f.archived ? owned : active).has(f.id))
+  const materials = [
+    ...new Set([...spools.map((s) => s.filament), ...spoolless].map((f) => f.material)),
+  ].sort()
   const locations = [...new Set(spools.map((s) => s.location).filter(Boolean))].sort()
   const matches = spools.filter((s) => {
     const haystack = [
@@ -98,19 +115,34 @@ export function FilamentLibrary({
       (state !== 'empty' || s.remainingG === 0)
     )
   })
+  // No spool means no location and no weight, so those filters leave these out.
+  const spoollessMatches = spoolless.filter(
+    (f) =>
+      [f.brand, f.name, f.material, f.colorName]
+        .join(' ')
+        .toLowerCase()
+        .includes(query.toLowerCase()) &&
+      (!material || f.material === material) &&
+      !location &&
+      (state === 'active' ? !f.archived : state === 'archived' && f.archived),
+  )
+  const spoollessCount = spoolless.filter((f) => !f.archived).length
+  const hasAny = spools.length > 0 || spoolless.length > 0
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-[var(--color-ink-muted)]">
           {spools.filter((s) => !s.archived).length} active spools
+          {spoollessCount > 0 &&
+            ` · ${spoollessCount} ${spoollessCount === 1 ? 'filament' : 'filaments'} without a spool`}
         </p>
         {canManage && (
-          <Button onClick={() => (adding ? closeForm() : setAdding(true))}>
-            {adding ? 'Close form' : 'Add spool'}
+          <Button onClick={() => (form ? closeForm() : setForm({ mode: 'add' }))}>
+            {form ? 'Close form' : 'Add spool'}
           </Button>
         )}
       </div>
-      {adding && (
+      {form?.mode === 'add' && !form.filamentId && (
         <SpoolForm
           filaments={filaments}
           materials={catalogMaterials}
@@ -118,6 +150,31 @@ export function FilamentLibrary({
           initialSizeUuid={initialSizeUuid}
           onCancel={closeForm}
         />
+      )}
+      {form?.mode === 'add' && form.filamentId && (
+        <div
+          key={form.filamentId}
+          ref={revealForm}
+          tabIndex={-1}
+          className="scroll-mt-20 outline-none"
+        >
+          <SpoolForm
+            filaments={filaments}
+            materials={catalogMaterials}
+            initialFilamentId={form.filamentId}
+            onCancel={closeForm}
+          />
+        </div>
+      )}
+      {form?.mode === 'edit' && (
+        <div
+          key={form.filament.id}
+          ref={revealForm}
+          tabIndex={-1}
+          className="scroll-mt-20 outline-none"
+        >
+          <EditFilamentForm filament={form.filament} onCancel={closeForm} />
+        </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Input
@@ -149,19 +206,19 @@ export function FilamentLibrary({
           ))}
         </Select>
         <Select aria-label="Filter stock" value={state} onChange={(e) => setState(e.target.value)}>
-          <option value="active">Active spools</option>
+          <option value="active">Active</option>
           <option value="low">Low stock</option>
           <option value="empty">Empty</option>
           <option value="archived">Archived</option>
         </Select>
       </div>
-      {matches.length === 0 ? (
+      {matches.length + spoollessMatches.length === 0 ? (
         <div className="rounded-[var(--radius-card)] border border-dashed border-[var(--color-border)] p-10 text-center">
           <h2 className="font-semibold">
-            {spools.length ? 'No matching spools' : 'Start your filament library'}
+            {hasAny ? 'No matching filaments' : 'Start your filament library'}
           </h2>
           <p className="mt-2 text-sm text-[var(--color-ink-muted)]">
-            {spools.length
+            {hasAny
               ? 'Try a different search or filter.'
               : 'Add a roll to track its remaining weight and use it in your print logs.'}
           </p>
@@ -196,8 +253,90 @@ export function FilamentLibrary({
               </p>
             </Link>
           ))}
+          {spoollessMatches.map((f) => (
+            <SpoollessFilament
+              key={f.id}
+              filament={f}
+              status={owned.has(f.id) ? 'No active spools' : 'No spools yet'}
+              canManage={canManage}
+              onAddSpool={() => setForm({ mode: 'add', filamentId: f.id })}
+              onEdit={() => setForm({ mode: 'edit', filament: f })}
+            />
+          ))}
         </div>
       )}
     </div>
+  )
+}
+/** There is no spool page to open for these, so what can be done with one is on its card. */
+function SpoollessFilament({
+  filament,
+  status,
+  canManage,
+  onAddSpool,
+  onEdit,
+}: {
+  filament: Filament
+  status: string
+  canManage: boolean
+  onAddSpool: () => void
+  onEdit: () => void
+}) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+  function archive() {
+    setError(null)
+    startTransition(async () => {
+      const result = await setFilamentArchived(filament.id, !filament.archived)
+      if (!result.ok) setError(result.error)
+      else router.refresh()
+    })
+  }
+  return (
+    <article
+      aria-label={filament.name}
+      className="space-y-4 rounded-[var(--radius-card)] border border-dashed border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+    >
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className="mt-1 size-9 shrink-0 rounded-full border border-[var(--color-border)]"
+          style={{ background: filament.colorHex ?? 'var(--color-surface-2)' }}
+        />
+        <div className="min-w-0">
+          <h2 className="break-words font-semibold">{filament.name}</h2>
+          <p className="text-sm text-[var(--color-ink-muted)]">
+            {[filament.brand, filament.material, filament.colorName].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      </div>
+      <p className="text-sm font-medium">
+        {filament.archived ? 'Archived · ' : ''}
+        {status}
+      </p>
+      {canManage && (
+        <div className="flex flex-wrap gap-2">
+          {!filament.archived && (
+            <>
+              <Button size="sm" onClick={onAddSpool}>
+                Add spool
+              </Button>
+              <Button size="sm" variant="secondary" onClick={onEdit}>
+                Edit
+              </Button>
+            </>
+          )}
+          <Button size="sm" variant="ghost" disabled={pending} onClick={archive}>
+            {filament.archived ? 'Restore' : 'Archive'}
+          </Button>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+    </article>
   )
 }
