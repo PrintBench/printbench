@@ -9,7 +9,7 @@ import { Field } from '@/components/ui/field'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { QuantityStepper } from '@/components/ui/quantity-stepper'
 import { addRequest } from '../../queue/actions'
-import { PersonInput } from '../../queue/request-form'
+import { PersonInput } from '../../queue/person-input'
 
 /**
  * Queues this model from its own page.

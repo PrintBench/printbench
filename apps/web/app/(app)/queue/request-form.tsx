@@ -14,6 +14,7 @@ import { cn } from '@/lib/cn'
 import { addRequest, editRequest, type RequestFields } from './actions'
 import { dayOf, endOfDay } from './due-date'
 import { ModelPicker, type PickedModel } from './model-picker'
+import { PersonInput } from './person-input'
 
 export interface FormOptions {
   /** Everyone who has asked for something before, most frequent first. */
@@ -286,40 +287,6 @@ function Choice({
         <span className="block text-xs text-[var(--color-ink-muted)]">{hint}</span>
       </span>
     </label>
-  )
-}
-
-/** Names already used are offered, so the third request from someone is a pick, not a retype. */
-export function PersonInput({
-  id,
-  people,
-  value,
-  onChange,
-  ...props
-}: Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value' | 'list'> & {
-  id: string
-  people: string[]
-  value: string
-  onChange: (value: string) => void
-}) {
-  return (
-    <>
-      <Input
-        {...props}
-        id={id}
-        list={`${id}-options`}
-        value={value}
-        maxLength={MAX_NAME}
-        autoComplete="off"
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={props.placeholder ?? 'Whoever asked'}
-      />
-      <datalist id={`${id}-options`}>
-        {people.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-    </>
   )
 }
 

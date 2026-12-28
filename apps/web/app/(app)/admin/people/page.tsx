@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import type { Route } from 'next'
 import { Contact } from 'lucide-react'
-import { can, pageRequesters } from '@pb/core'
+import { can, listRequesters, pageRequesters } from '@pb/core'
 import { getSessionUser } from '@pb/auth'
 import { getDb } from '@pb/db'
 import { NotPermitted } from '@/components/shell/not-permitted'
@@ -32,11 +32,16 @@ export default async function PeoplePage({
 
   const params = await searchParams
   const query = [params.q ?? ''].flat()[0]!.trim()
-  const { people, total, page } = await pageRequesters(getDb(), {
-    query,
-    page: Number([params.page ?? 1].flat()[0]),
-    pageSize: PAGE_SIZE,
-  })
+  const db = getDb()
+  const [{ people, total, page }, everyone] = await Promise.all([
+    pageRequesters(db, {
+      query,
+      page: Number([params.page ?? 1].flat()[0]),
+      pageSize: PAGE_SIZE,
+    }),
+    // Whoever someone is merged into may be on another page.
+    listRequesters(db),
+  ])
   const first = (page - 1) * PAGE_SIZE
   const link = (target: number) =>
     `/admin/people?${new URLSearchParams({ ...(query && { q: query }), page: String(target) })}` as Route
@@ -82,6 +87,7 @@ export default async function PeoplePage({
       ) : (
         <>
           <PeopleList
+            everyone={everyone.map(({ id, name }) => ({ id, name }))}
             people={people.map((person) => ({
               ...person,
               lastRequestedAt: person.lastRequestedAt?.toISOString() ?? null,
