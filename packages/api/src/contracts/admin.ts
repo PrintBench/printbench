@@ -149,6 +149,7 @@ export const problemKinds = allOf<ProblemKind>()([
   'no_tags',
   'nested_model',
   'unparseable',
+  'duplicate_model',
 ])
 export const problemSeverities = allOf<ProblemSeverity>()(['info', 'warning', 'danger'])
 

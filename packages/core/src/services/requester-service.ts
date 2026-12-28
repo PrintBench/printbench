@@ -141,6 +141,38 @@ export async function renameRequester(
 }
 
 /**
+ * Makes two entries for one person into one: everything `id` asked for becomes
+ * `intoId`'s, and `id` leaves the list.
+ *
+ * Deliberately separate from renaming, which still refuses a name in use. A
+ * merge cannot be undone, so it has to be asked for and not mistyped into.
+ */
+export async function mergeRequester(
+  db: Database,
+  id: string,
+  intoId: string,
+): Promise<{ from: string; into: string; requests: number }> {
+  if (id === intoId) throw new RequesterError('Choose somebody else to merge with.')
+
+  return db.transaction(async (tx) => {
+    // In id order, so two people merging the same pair opposite ways cannot deadlock.
+    const found = await tx.execute<{ id: string; name: string }>(sql`
+      SELECT id, name FROM requesters WHERE id IN (${id}, ${intoId}) ORDER BY id FOR UPDATE`)
+    const from = found.rows.find((row) => row.id === id)?.name
+    const into = found.rows.find((row) => row.id === intoId)?.name
+    if (from === undefined || into === undefined) {
+      throw new RequesterError('That person is no longer on the list.')
+    }
+
+    const moved = await tx.execute(sql`
+      UPDATE print_requests SET requester_id = ${intoId}, requested_by = ${into}
+      WHERE requester_id = ${id}`)
+    await tx.execute(sql`DELETE FROM requesters WHERE id = ${id}`)
+    return { from, into, requests: moved.rowCount ?? 0 }
+  })
+}
+
+/**
  * Takes someone off the list. Their requests are never deleted.
  *
  * `eraseName` decides what those requests say afterwards: the name as it was,

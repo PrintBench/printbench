@@ -7,6 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./maintenance": "./src/maintenance.ts",
     "./normalise": "./src/normalise.ts"
   },
   "scripts": {

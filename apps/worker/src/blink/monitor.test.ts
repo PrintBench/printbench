@@ -87,14 +87,14 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
   const rest = () =>
     db.update(schema.blinkCameras).set({ lastAttemptAt: new Date(Date.now() - 5 * 60_000) })
   /**
-   * Waits for a picture to be tried and the attempt saved. Resting any sooner is
-   * undone when the worker saves the attempt, and the next one never comes.
+   * Waits for the worker to write down its latest attempt, which it does after
+   * calling the camera and storing the picture. Seeing either of those is not
+   * enough: the record may still be on its way, and would undo a rest().
    */
-  const attempted = (count: number) =>
+  const attemptRecorded = () =>
     vi.waitFor(async () => {
-      expect(snaps).toHaveLength(count)
       const [camera] = await db.select().from(schema.blinkCameras)
-      expect(Date.now() - camera!.lastAttemptAt!.getTime()).toBeLessThan(60_000)
+      expect(camera?.lastAttemptAt?.getTime() ?? 0).toBeGreaterThan(Date.now() - 60_000)
     }, patience)
   const jobs = () =>
     db
@@ -200,6 +200,7 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
       async () => expect((await pictures()).map((p) => p.moment)).toEqual(['paused']),
       patience,
     )
+    await attemptRecorded()
     expect(refreshes).toEqual(['old-refresh'])
     expect(snaps).toEqual(['fresh-access'])
     expect((await readBlinkWorkerConfig(db))?.tokens?.refreshToken).toBe('rotated-refresh')
@@ -228,9 +229,11 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
     snaps.length = 0
     await rest()
     await report('paused', 'job-2')
-    await attempted(1)
+    await vi.waitFor(() => expect(snaps).toHaveLength(1), patience)
+    await attemptRecorded()
     await rest()
-    await attempted(2)
+    await vi.waitFor(() => expect(snaps).toHaveLength(2), patience)
+    await attemptRecorded()
     await rest()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(snaps).toHaveLength(2)

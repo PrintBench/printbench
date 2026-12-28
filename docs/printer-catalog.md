@@ -18,6 +18,29 @@ A printer someone adds stores the manufacturer and model as text (`print_hosts.m
 `model`). The build volume is looked up by those names when it is shown. A refresh that renames or
 drops a model therefore never changes anybody's printers.
 
+## Maintenance schedules
+
+`packages/printer-catalog/src/maintenance.json` holds the makers' recommended upkeep, for the
+printers the database has a schedule for (Bambu Lab so far). It is imported from
+`@pb/printer-catalog/maintenance`, and only on the server: it is several times the size of the list
+of printers.
+
+`packages/core/src/services/maintenance-schedule.ts` decides what is due. A task is counted from the
+last time it was recorded, or from `print_hosts.maintenance_since` if it never has been. The first
+interval that applies and runs out makes it due. Where the maker gives a range, that is the near end.
+
+- **Days, weeks and months** need nothing but the date.
+- **Spools and print hours** are counted from the prints logged on that printer. A spool is 1 kg.
+- **Conditions on filament** look at the materials of those prints. Abrasive, volatile and
+  high-temperature ones are recognised by name.
+- **Conditions on hours a day** use an average over the last 30 days. "Production" is taken to be 16
+  hours a day; the makers give no figure.
+- **Filament cuts** are not recorded anywhere, so they are shown and never counted. A task for every
+  single print is shown under "When needed": as a reminder it would never go away.
+
+What people record is stored against the task's `id`, so ids must stay the same in the database
+repository. A refresh stops on an interval or condition it does not understand.
+
 ## Refreshing it
 
 ```bash

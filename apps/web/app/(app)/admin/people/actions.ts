@@ -7,6 +7,7 @@ import {
   addRequester,
   assertCan,
   deleteRequester,
+  mergeRequester,
   renameRequester,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
@@ -50,6 +51,18 @@ export async function renamePerson(id: string, name: string): Promise<Result> {
   return asManager(async (user) => {
     const { from, to } = await renameRequester(getDb(), id, name)
     await audit(user, 'request.person_renamed', { type: 'requester', id, label: to }, { from, to })
+  })
+}
+
+export async function mergePerson(id: string, intoId: string): Promise<Result> {
+  return asManager(async (user) => {
+    const { from, into, requests } = await mergeRequester(getDb(), id, intoId)
+    await audit(
+      user,
+      'request.person_merged',
+      { type: 'requester', id: intoId, label: into },
+      { from, into, requests },
+    )
   })
 }
 

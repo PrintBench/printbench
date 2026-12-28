@@ -49,6 +49,7 @@ export async function detectProblems(
 
   for (const kind of active) {
     const count = await raise(db, kind, options.libraryId)
+    if (kind === 'duplicate_model') await refreshDetail(db, kind, options.libraryId)
     if (count > 0) byKind[kind] = count
     raised += count
   }
@@ -104,6 +105,77 @@ function detector(kind: ProblemKind, libraryId?: string) {
           GROUP BY digest HAVING count(*) > 1
         ) d ON d.digest = f.digest
         WHERE f.missing_at IS NULL AND f.id::text <> d.keep ${lib}`
+
+    /*
+     * The whole model twice, as opposed to one file in common. Two signals,
+     * because neither covers the other: the same download saved under another
+     * name has identical bytes but often no link, and a page downloaded again
+     * after its creator updated it has the same link but different bytes. Names
+     * are left out: plenty of unrelated models are called "Phone stand".
+     *
+     * Only the 3D files are compared, so an added photo or readme does not hide
+     * a copy. A model with a file still waiting for its digest is skipped, or
+     * it would be judged on the files that happen to have been hashed so far.
+     *
+     * Packages, and for links the models inside them, are left out: one page is
+     * often split into a package's parts, and those are not copies.
+     *
+     * The oldest of each set is the original and is never reported against.
+     * Both signals use the same order, so two models cannot report each other.
+     * The library filter goes last: the original may be in another library.
+     */
+    case 'duplicate_model':
+      return sql`
+        WITH candidates AS (
+          SELECT m.id, m.library_id, m.path, m.created_at
+          FROM models m WHERE m.missing_at IS NULL AND NOT m.is_package
+        ),
+        keys AS (
+          SELECT c.id, 'files' AS reason,
+                 string_agg(DISTINCT f.digest, ',' ORDER BY f.digest) AS key
+          FROM candidates c
+          JOIN model_files f ON f.model_id = c.id
+          WHERE f.missing_at IS NULL AND f.category = 'model'
+          GROUP BY c.id HAVING bool_and(f.digest IS NOT NULL)
+          UNION
+          SELECT c.id, 'source' AS reason, page.key
+          FROM candidates c
+          JOIN model_links l ON l.model_id = c.id
+          CROSS JOIN LATERAL (
+            SELECT coalesce(
+              'makerworld:' || substring(l.url from
+                '^https?://(?:www[.])?makerworld[.]com/(?:[A-Za-z-]+/)?models/([0-9]+)'),
+              'printables:' || substring(l.url from
+                '^https?://(?:www[.])?printables[.]com/(?:[a-z]+/)?model/([0-9]+)'),
+              'thingiverse:' || substring(l.url from
+                '^https?://(?:www[.])?thingiverse[.]com/thing:([0-9]+)')
+            ) AS key
+          ) page
+          WHERE page.key IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM models pkg
+              WHERE pkg.library_id = c.library_id AND pkg.is_package
+                AND pkg.missing_at IS NULL AND starts_with(c.path, pkg.path || '/'))
+        ),
+        ranked AS (
+          SELECT k.id, k.reason,
+                 first_value(k.id) OVER (
+                   PARTITION BY k.reason, k.key ORDER BY c.created_at, c.path, c.id
+                 ) AS original_id
+          FROM keys k JOIN candidates c ON c.id = k.id
+        )
+        -- One report per model. Identical files are the stronger evidence.
+        SELECT DISTINCT ON (m.id) m.id AS id, NULL::uuid AS file_id,
+               jsonb_build_object(
+                 'reason', r.reason,
+                 'originalPublicId', original.public_id,
+                 'originalName', original.name
+               ) AS detail
+        FROM ranked r
+        JOIN models m ON m.id = r.id
+        JOIN models original ON original.id = r.original_id
+        WHERE r.id <> r.original_id ${lib}
+        ORDER BY m.id, r.reason, original.created_at, original.path, original.id`
 
     case 'no_license':
       return sql`
@@ -191,6 +263,22 @@ async function raise(db: Database, kind: ProblemKind, libraryId?: string): Promi
     ON CONFLICT DO NOTHING
   `)
   return result.rowCount ?? 0
+}
+
+/**
+ * Brings the detail of already open problems up to date.
+ *
+ * For kinds that point at another model: the one named can be deleted or
+ * renamed while the problem stays true, which would leave a dead link. Updated
+ * in place rather than raised again, so an ignored problem stays ignored.
+ */
+async function refreshDetail(db: Database, kind: ProblemKind, libraryId?: string): Promise<void> {
+  await db.execute(sql`
+    UPDATE problems p SET detail = d.detail
+    FROM (${detector(kind, libraryId)}) d
+    WHERE p.kind = ${kind}::problem_kind AND p.resolved_at IS NULL
+      AND p.model_id = d.id AND p.model_file_id IS NOT DISTINCT FROM d.file_id
+      AND p.detail IS DISTINCT FROM d.detail`)
 }
 
 /**

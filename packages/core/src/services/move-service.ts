@@ -409,7 +409,10 @@ async function rollback(
  * Those are files this application chose not to index, and deleting them to
  * tidy up after a move is not a decision it gets to make.
  */
-async function clearSourceFolder(source: StorageAdapter, modelPath: string): Promise<boolean> {
+export async function clearSourceFolder(
+  source: StorageAdapter,
+  modelPath: string,
+): Promise<boolean> {
   try {
     await source.remove(sidecarPath(modelPath))
   } catch {

@@ -12,8 +12,16 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import type { Page } from '@playwright/test'
 import { startSampleInstance } from './instance'
-import { seedCameras, seedShopify } from './seed'
-import { cameraShots, EMPTY_SHOTS, SETUP_SHOTS, SHOPIFY_SHOTS, shots, type Shot } from './shots'
+import { allowChanges, seedCameras, seedShopify } from './seed'
+import {
+  cameraShots,
+  combineShots,
+  EMPTY_SHOTS,
+  SETUP_SHOTS,
+  SHOPIFY_SHOTS,
+  shots,
+  type Shot,
+} from './shots'
 
 const { values } = parseArgs({ options: { out: { type: 'string', default: 'docs-screenshots' } } })
 const out = path.resolve(values.out)
@@ -71,6 +79,9 @@ try {
 
   await seedShopify(instance.db)
   await capture(instance.page, SHOPIFY_SHOTS)
+
+  await allowChanges(instance.db)
+  await capture(instance.page, combineShots(instance.models))
   if (failed.length > 0) throw new Error(`Could not capture: ${failed.join(', ')}`)
 } finally {
   await instance.close()

@@ -1,6 +1,6 @@
 import type { SourceRequest, SourceResponse } from './source-network'
 
-export type ExternalSourceProvider = 'printables' | 'thingiverse'
+export type ExternalSourceProvider = 'thingiverse'
 export type SourceFileFormat = 'stl' | '3mf' | 'obj' | 'ply'
 
 export interface ExternalSourceModel {

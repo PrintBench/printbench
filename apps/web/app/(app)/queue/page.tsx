@@ -5,6 +5,7 @@ import {
   DUE_SOON_DAYS,
   OPEN_REQUEST_STATUSES,
   can,
+  listFilamentsOnHand,
   listQueuePrinters,
   listRequesters,
   listRequests,
@@ -98,7 +99,7 @@ export default async function QueuePage({
   // Working the queue is a member's job; asking is open to anyone signed in.
   const canRun = can(policyUser, 'request:manage')
   const db = getDb()
-  const [requests, stats, people, printers, toReview] = await Promise.all([
+  const [requests, stats, people, printers, filaments, toReview] = await Promise.all([
     listRequests(db, {
       status: filter.status,
       due: filter.due,
@@ -110,6 +111,7 @@ export default async function QueuePage({
     queueStats(db),
     listRequesters(db),
     listQueuePrinters(db),
+    can(policyUser, 'filament:view') ? listFilamentsOnHand(db) : [],
     canRun ? countShopifyReview(db) : 0,
   ])
 
@@ -117,6 +119,7 @@ export default async function QueuePage({
   const options = {
     people: people.map(({ name }) => name),
     printers: canRun ? printers : [],
+    filaments,
   }
 
   const now = new Date().getTime()
@@ -288,7 +291,8 @@ export default async function QueuePage({
         />
       ) : (
         <>
-          <Card className="overflow-hidden">
+          {/* Not clipped: the material list in an open edit form hangs below its row. */}
+          <Card>
             <ul className="divide-y divide-[var(--color-border)]">
               {rows.map((request) => (
                 <RequestRow key={request.id} request={request} options={options} canRun={canRun} />

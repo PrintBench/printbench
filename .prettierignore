@@ -20,6 +20,7 @@ packages/filament-catalog/data/
 
 # Bundled printer catalogue, written by `npm run printers:update`
 packages/printer-catalog/src/printers.json
+packages/printer-catalog/src/maintenance.json
 
 # Sample library; its .printbench.json sidecars are written by the app, not by hand.
 demo-library/

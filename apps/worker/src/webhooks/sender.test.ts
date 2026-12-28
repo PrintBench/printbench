@@ -1,4 +1,5 @@
-// @covers API-004
+// @covers API-004 BUG-cba4c88 BUG-335a724
+// @bug cba4c88 335a724
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -6,6 +7,7 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   createWebhook,
+  deliveryBodyFor,
   emitEvent,
   logPrint,
   resetSetting,
@@ -164,6 +166,43 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
     expect(healthy!.failingSince).toBeNull()
   })
 
+  it('writes to a Discord webhook as a message Discord accepts, naming the model', async () => {
+    const event = {
+      id: randomUUID(),
+      type: 'print.logged',
+      occurredAt: new Date('2026-12-25T10:48:49Z'),
+      data: { id: randomUUID(), modelPublicId: 'hk' + model.slice(0, 8), status: 'in_progress' },
+    }
+    const bodyFor = async (url: string) =>
+      JSON.parse(await deliveryBodyFor(getDb(), { url, event })) as Record<string, unknown>
+
+    // Discord answers 400 to a message with neither content nor embeds.
+    for (const url of [
+      'https://discord.com/api/webhooks/123/token',
+      'https://canary.discord.com/api/v10/webhooks/123/token?thread_id=456',
+      'https://discordapp.com/api/webhooks/123/token',
+    ]) {
+      expect(await bodyFor(url)).toMatchObject({
+        embeds: [
+          {
+            title: 'A print was logged.',
+            description: '**Hook model**',
+            fields: [{ name: 'Status', value: 'in\\_progress' }],
+            timestamp: '2026-12-25T10:48:49.000Z',
+          },
+        ],
+        allowed_mentions: { parse: [] },
+      })
+    }
+    // Anything else keeps the documented event, lookalike hosts included.
+    for (const url of [
+      'https://example.test/api/webhooks/123/token',
+      'https://discord.com.example.test/api/webhooks/123/token',
+    ]) {
+      expect(await bodyFor(url)).toMatchObject({ type: 'print.logged', data: event.data })
+    }
+  })
+
   it('records nothing for an event no webhook listens for', async () => {
     const marker = randomUUID()
     await emitEvent(getDb(), 'queue.created', {
@@ -188,7 +227,10 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
     const { id } = await logPrint(db, { modelId: model, status: 'success' })
     const { updatePrint } = await import('@pb/core')
     await updatePrint(db, id, { rating: 3 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await pumpWebhooks(db, 'PrintBench/test')
+    const logged = warn.mock.calls.flat().join('\n')
+    warn.mockRestore()
     received.splice(0)
     answer = 200
 
@@ -200,6 +242,10 @@ describe('webhook delivery', { tags: ['integration'] }, () => {
       .from(schema.auditEvents)
       .where(eq(schema.auditEvents.targetId, webhook.id))
     expect(event).toMatchObject({ action: 'webhook.disabled', actorType: 'system' })
+    // The path of a webhook URL can be its password, so only the host is kept.
+    expect(event!.targetLabel).toBe(new URL(base).host)
+    expect(logged).toContain('turned off')
+    expect(logged).not.toContain('/gone')
   })
 
   it('never connects to a private address once the admin has ruled them out', async () => {

@@ -6,6 +6,7 @@ import type { Route } from 'next'
 import { Search } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
+import { PersonInput } from './person-input'
 
 /** Narrows the list by reference or words, by person and by printer. All of it lives in the URL. */
 export function QueueFilters({
@@ -26,12 +27,20 @@ export function QueueFilters({
 }) {
   const router = useRouter()
   const [text, setText] = useState(query)
+  const chosen = people.find(({ id }) => id === person)?.name ?? ''
+  const [personText, setPersonText] = useState(chosen)
 
   function go(change: { q?: string; person?: string; printer?: string }) {
     const next = { q: text.trim(), person, printer, ...change }
     const params = new URLSearchParams(hrefBase)
     for (const [key, value] of Object.entries(next)) if (value) params.set(key, value)
     router.push(`/queue?${params}` as Route)
+  }
+
+  function showPerson(name: string) {
+    const wanted = name.trim().toLowerCase()
+    const found = people.find((option) => option.name.toLowerCase() === wanted)
+    if (found) go({ person: found.id })
   }
 
   return (
@@ -60,19 +69,28 @@ export function QueueFilters({
       </div>
       {people.length > 0 && (
         <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">
-          <Select
+          <PersonInput
+            id="queue-filter-person"
             aria-label="Requested by"
-            value={person}
-            onChange={(event) => go({ person: event.target.value })}
+            placeholder="Anyone"
+            knownOnly
+            people={people.map(({ name }) => name)}
+            value={personText}
+            onChange={(name) => {
+              setPersonText(name)
+              if (name === '' && person) go({ person: '' })
+            }}
+            onPick={showPerson}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return
+              // Submitting would search again with the person chosen before.
+              event.preventDefault()
+              showPerson(personText)
+            }}
+            // A name left half typed is not what the list is showing.
+            onBlur={() => setPersonText(chosen)}
             className="h-9"
-          >
-            <option value="">Anyone</option>
-            {people.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </Select>
+          />
         </div>
       )}
       {printers.length > 0 && (

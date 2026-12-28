@@ -4,13 +4,15 @@ import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import type { Route } from 'next'
-import { Check, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Check, Loader2, Merge, Pencil, Plus, Trash2 } from 'lucide-react'
 import { MAX_NAME } from '@pb/core/requests'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { LocalTime } from '@/components/ui/local-time'
-import { addPerson, removePerson, renamePerson } from './actions'
+import { PersonInput } from '../../queue/person-input'
+import { addPerson, mergePerson, removePerson, renamePerson } from './actions'
 
 interface Person {
   id: string
@@ -20,14 +22,23 @@ interface Person {
   lastRequestedAt: string | null
 }
 
+type Named = Pick<Person, 'id' | 'name'>
+
 /** One page of people, each changed in place. */
-export function PeopleList({ people }: { people: Person[] }) {
+export function PeopleList({
+  people,
+  everyone,
+}: {
+  people: Person[]
+  /** On any page, to merge with. */
+  everyone: Named[]
+}) {
   return (
     <Card>
       <CardContent className="px-4 py-1.5">
         <ul className="divide-y divide-[var(--color-border)]">
           {people.map((person) => (
-            <PersonRow key={person.id} person={person} />
+            <PersonRow key={person.id} person={person} everyone={everyone} />
           ))}
         </ul>
       </CardContent>
@@ -86,11 +97,15 @@ export function AddPerson() {
   )
 }
 
-function PersonRow({ person }: { person: Person }) {
+function PersonRow({ person, everyone }: { person: Person; everyone: Named[] }) {
   const router = useRouter()
-  const [mode, setMode] = useState<'view' | 'rename' | 'remove'>('view')
+  const [mode, setMode] = useState<'view' | 'rename' | 'merge' | 'remove'>('view')
   const [name, setName] = useState(person.name)
   const [eraseName, setEraseName] = useState(false)
+  const [mergeName, setMergeName] = useState('')
+  const others = everyone.filter(({ id }) => id !== person.id)
+  const wanted = mergeName.trim().toLowerCase()
+  const into = others.find((other) => other.name.toLowerCase() === wanted)
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
 
@@ -98,6 +113,7 @@ function PersonRow({ person }: { person: Person }) {
     setMode(next)
     setName(person.name)
     setEraseName(false)
+    setMergeName('')
     setError(null)
   }
 
@@ -172,6 +188,18 @@ function PersonRow({ person }: { person: Person }) {
           >
             <Pencil />
           </Button>
+          {others.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-8"
+              aria-label={`Merge ${person.name} into someone else`}
+              title="Merge into someone else"
+              onClick={() => open('merge')}
+            >
+              <Merge />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -182,6 +210,47 @@ function PersonRow({ person }: { person: Person }) {
             <Trash2 />
           </Button>
         </div>
+      )}
+
+      {mode === 'merge' && (
+        <form
+          className="mt-2 space-y-3 rounded-[var(--radius-control)] bg-[var(--color-surface-2)] p-3"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (into) run(() => mergePerson(person.id, into.id))
+          }}
+        >
+          <Field label={`Merge ${person.name} into`} htmlFor={`merge-${person.id}`}>
+            <PersonInput
+              id={`merge-${person.id}`}
+              knownOnly
+              people={others.map((other) => other.name)}
+              value={mergeName}
+              onChange={setMergeName}
+              placeholder="Choose the person to keep"
+            />
+          </Field>
+          <p className="text-xs text-[var(--color-ink-muted)]">
+            {into
+              ? `${
+                  person.requests === 0
+                    ? ''
+                    : person.requests === 1
+                      ? `1 request moves to ${into.name}. `
+                      : `${person.requests} requests move to ${into.name}. `
+                }${person.name} is taken off this list. This cannot be undone.`
+              : 'For when one person is on the list twice. Their requests are kept together under the name you choose.'}
+          </p>
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={pending || !into}>
+              {pending && <Loader2 className="animate-spin" />}
+              Merge
+            </Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => open('view')}>
+              Cancel
+            </Button>
+          </div>
+        </form>
       )}
 
       {mode === 'remove' && (

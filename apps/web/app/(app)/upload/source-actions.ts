@@ -3,6 +3,7 @@
 import { requireUser } from '@pb/auth'
 import {
   assertCan,
+  type UploadMetadata,
   assertDemoAllows,
   DemoModeError,
   PolicyError,
@@ -40,6 +41,7 @@ function failure(error: unknown, message: string): Failure {
 export async function startModelSourceImport(input: {
   libraryId: string
   url: string
+  metadata?: UploadMetadata
 }): Promise<{ ok: true; id: string } | Failure> {
   try {
     const user = await authorize()

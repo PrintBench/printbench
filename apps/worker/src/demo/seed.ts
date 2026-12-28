@@ -68,6 +68,8 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
     const [created] = await createPrinters(db, printer)
     printers[printer.name] = created!.id
   }
+  // As if they had been listed a while, so Maintenance has something due to show.
+  await db.execute(sql`UPDATE print_hosts SET maintenance_since = ${ago(35)}`)
 
   for (const print of PRINTS) {
     const startedAt = ago(print.daysAgo, 9 + (print.daysAgo % 6))

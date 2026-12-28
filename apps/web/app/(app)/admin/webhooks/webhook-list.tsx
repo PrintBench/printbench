@@ -169,7 +169,7 @@ export function WebhookList({
         <EmptyState
           icon={<Webhook className="size-6" />}
           title="No webhooks yet"
-          description="Add an address, such as a Home Assistant or n8n webhook, and choose which events to send it."
+          description="Add an address, such as a Home Assistant, n8n or Discord webhook, and choose which events to send it."
         />
       ) : (
         <div className="grid gap-3">
@@ -425,13 +425,9 @@ function WebhookForm({
         {!all && (
           <div className="grid gap-3 sm:grid-cols-2">
             {[...groups.entries()].map(([area, items]) => (
-              <div key={area} className="grid gap-1">
+              <div key={area} className="grid content-start gap-2">
                 {items.map((item) => (
-                  <label
-                    key={item.type}
-                    className="flex items-start gap-2 text-sm"
-                    title={item.description}
-                  >
+                  <label key={item.type} className="flex items-start gap-2 text-sm">
                     <input
                       type="checkbox"
                       className="mt-1"
@@ -443,7 +439,12 @@ function WebhookForm({
                         setChosen(next)
                       }}
                     />
-                    <span className="font-mono text-xs leading-6">{item.type}</span>
+                    <span className="min-w-0">
+                      <span className="font-mono text-xs leading-6 break-words">{item.type}</span>
+                      <span className="block text-xs text-[var(--color-ink-muted)]">
+                        {item.description}
+                      </span>
+                    </span>
                   </label>
                 ))}
               </div>

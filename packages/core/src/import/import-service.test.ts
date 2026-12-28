@@ -1,4 +1,5 @@
 // @covers IMPORT-001 IMPORT-002
+// @bug db999b1 #239
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -148,20 +149,17 @@ describe('model source import service', { tags: ['integration'] }, () => {
       onDerivedWork: vi.fn(async (_ids: string[]) => undefined),
     } satisfies MakerWorldImportDependencies
   }
-  function sourceFixture(provider: 'printables' | 'thingiverse'): ExternalSourceModel {
+  function sourceFixture(): ExternalSourceModel {
     return {
       ...fixture,
-      sourceUrl: provider === 'printables' ? printablesUrl : thingiverseUrl,
-      title: `${provider} workshop bracket`,
+      sourceUrl: thingiverseUrl,
+      title: 'Thingiverse workshop bracket',
       files: [
         {
           id: '789',
           filename: 'bracket.stl',
           format: 'stl',
-          url:
-            provider === 'printables'
-              ? 'https://files.printables.com/bracket.stl'
-              : 'https://cdn.thingiverse.com/bracket.stl',
+          url: 'https://cdn.thingiverse.com/bracket.stl',
         },
       ],
     }
@@ -251,13 +249,74 @@ describe('model source import service', { tags: ['integration'] }, () => {
     ).toHaveLength(0)
   })
 
-  it('imports a public Printables STL without credentials and stores its metadata, tags and source', async () => {
+  it('keeps source tags alongside upload tags and uses the selected creator and collection', async () => {
+    const name = 'custom-' + libraryId
+    await saveThingiverseToken(db, memberId, thingiverseToken)
+    try {
+      const { id } = await createModelSourceImport(db, {
+        userId: memberId,
+        libraryId,
+        url: thingiverseUrl,
+        metadata: { creator: name, tags: [name], collections: [{ name }] },
+      })
+      const deps = dependencies(sourceFixture())
+      deps.download.mockResolvedValue(Readable.from([stlBytes]))
+      await processMakerWorldImport(db, id, deps)
+      const imported = await job(id)
+      expect(imported.state).toBe('complete')
+      const rows = await db
+        .select({
+          creator: schema.creators.name,
+          collection: schema.collections.name,
+          tag: schema.tags.name,
+        })
+        .from(schema.models)
+        .innerJoin(schema.creators, eq(schema.creators.id, schema.models.creatorId))
+        .innerJoin(schema.collectionModels, eq(schema.collectionModels.modelId, schema.models.id))
+        .innerJoin(
+          schema.collections,
+          eq(schema.collections.id, schema.collectionModels.collectionId),
+        )
+        .innerJoin(schema.modelTags, eq(schema.modelTags.modelId, schema.models.id))
+        .innerJoin(schema.tags, eq(schema.tags.id, schema.modelTags.tagId))
+        .where(eq(schema.models.id, imported.modelId!))
+      expect(rows).toEqual(
+        expect.arrayContaining(
+          [...fixture.tags, name].map((tag) => ({ creator: name, collection: name, tag })),
+        ),
+      )
+    } finally {
+      await db.delete(schema.collections).where(eq(schema.collections.name, name))
+      await db.delete(schema.tags).where(eq(schema.tags.name, name))
+      await db.delete(schema.creators).where(eq(schema.creators.name, name))
+    }
+  })
+
+  it('refuses a Printables link, new or queued by an earlier version, and says what to do', async () => {
+    await expect(
+      createModelSourceImport(db, { userId: memberId, libraryId, url: printablesUrl }),
+    ).rejects.toThrow('Download the model from Printables, then upload it')
+    const id = randomUUID()
+    await db
+      .insert(schema.modelImports)
+      .values({ id, userId: memberId, libraryId, sourceUrl: printablesUrl })
+    const deps = dependencies()
+    await processMakerWorldImport(db, id, deps)
+    expect(await job(id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Download the model from Printables, then upload it'),
+    })
+    expect(deps.fetchModel).not.toHaveBeenCalled()
+  })
+
+  it('imports a Thingiverse STL and stores its metadata, tags and source', async () => {
+    await saveThingiverseToken(db, memberId, thingiverseToken)
     const { id } = await createModelSourceImport(db, {
       userId: memberId,
       libraryId,
-      url: printablesUrl,
+      url: thingiverseUrl,
     })
-    const external = sourceFixture('printables')
+    const external = sourceFixture()
     const deps = dependencies(external)
     deps.download.mockResolvedValue(Readable.from([stlBytes]))
     await processMakerWorldImport(db, id, deps)
@@ -280,12 +339,12 @@ describe('model source import service', { tags: ['integration'] }, () => {
     expect(tags.map((tag) => tag.name)).toEqual(external.tags)
     expect(
       await db.select().from(schema.modelLinks).where(eq(schema.modelLinks.modelId, model!.id)),
-    ).toMatchObject([{ url: printablesUrl, host: 'www.printables.com' }])
+    ).toMatchObject([{ url: thingiverseUrl, host: 'www.thingiverse.com' }])
     expect(await readFile(path.join(root, model!.path, '789-bracket.stl'))).toEqual(stlBytes)
-    expect(deps.fetchModel).toHaveBeenCalledWith(printablesUrl, '')
+    expect(deps.fetchModel).toHaveBeenCalledWith(thingiverseUrl, thingiverseToken)
     expect(deps.download).toHaveBeenCalledWith(external.files[0]!.url, 'stl', {
-      provider: 'printables',
-      token: '',
+      provider: 'thingiverse',
+      token: thingiverseToken,
     })
     expect(deps.onDerivedWork).toHaveBeenCalled()
     expect(await getMakerWorldCookieStatus(db, memberId)).toBe(false)
@@ -303,7 +362,7 @@ describe('model source import service', { tags: ['integration'] }, () => {
       libraryId,
       url: thingiverseUrl,
     })
-    const external = sourceFixture('thingiverse')
+    const external = sourceFixture()
     const deps = dependencies(external)
     deps.download.mockResolvedValue(Readable.from([stlBytes]))
     await processMakerWorldImport(db, id, deps)
@@ -324,7 +383,7 @@ describe('model source import service', { tags: ['integration'] }, () => {
       url: thingiverseUrl,
     })
     await saveThingiverseToken(db, memberId, '')
-    const deps = dependencies(sourceFixture('thingiverse'))
+    const deps = dependencies(sourceFixture())
     await processMakerWorldImport(db, id, deps)
     expect((await job(id)).state).toBe('failed')
     expect(deps.fetchModel).not.toHaveBeenCalled()
@@ -334,15 +393,16 @@ describe('model source import service', { tags: ['integration'] }, () => {
   it.each(['provider', 'externalId', 'sourceUrl'] as const)(
     'rejects provider responses with mismatched %s identity before storing files',
     async (mismatch) => {
+      await saveThingiverseToken(db, memberId, thingiverseToken)
       const { id } = await createModelSourceImport(db, {
         userId: memberId,
         libraryId,
-        url: printablesUrl,
+        url: thingiverseUrl,
       })
-      const external = sourceFixture('printables')
-      if (mismatch === 'provider') external.sourceUrl = thingiverseUrl
+      const external = sourceFixture()
+      if (mismatch === 'provider') external.sourceUrl = sourceUrl
       if (mismatch === 'externalId') external.externalId = '999'
-      if (mismatch === 'sourceUrl') external.sourceUrl = 'https://www.printables.com/model/999'
+      if (mismatch === 'sourceUrl') external.sourceUrl = 'https://www.thingiverse.com/thing:999'
       const deps = dependencies(external)
       await processMakerWorldImport(db, id, deps)
       expect((await job(id)).state).toBe('failed')
@@ -836,6 +896,85 @@ describe('model source import service', { tags: ['integration'] }, () => {
     expect(sidecar).toMatchObject({ name: 'My revised bracket name', notes: fixture.description })
     expect(JSON.stringify(sidecar)).toContain(sourceUrl)
     expect(await readFile(path.join(root, model!.path, 'profile-456.3mf'))).toEqual(modelBytes)
+  })
+
+  it('adds retry selections after the source committed without replacing later edits', async () => {
+    const { id } = await queued()
+    const deps = dependencies()
+    deps.onDerivedWork.mockRejectedValueOnce(new Error('queue unavailable'))
+    await processMakerWorldImport(db, id, deps)
+    const failed = await job(id)
+    expect(failed.state).toBe('failed')
+    const modelId = failed.modelId!
+    const name = 'retry-' + libraryId
+    try {
+      await updateModel(db, modelId, { name: 'Edited bracket', creator: name })
+      const retry = await createModelSourceImport(db, {
+        userId: memberId,
+        libraryId,
+        url: sourceUrl,
+        metadata: { tags: [name], collections: [{ name }] },
+      })
+      await processMakerWorldImport(db, retry.id, deps)
+      expect(await job(retry.id)).toMatchObject({ state: 'complete', modelId })
+      const rows = await db
+        .select({
+          name: schema.models.name,
+          creator: schema.creators.name,
+          collection: schema.collections.name,
+          tag: schema.tags.name,
+        })
+        .from(schema.models)
+        .innerJoin(schema.creators, eq(schema.creators.id, schema.models.creatorId))
+        .innerJoin(schema.collectionModels, eq(schema.collectionModels.modelId, schema.models.id))
+        .innerJoin(
+          schema.collections,
+          eq(schema.collections.id, schema.collectionModels.collectionId),
+        )
+        .innerJoin(schema.modelTags, eq(schema.modelTags.modelId, schema.models.id))
+        .innerJoin(schema.tags, eq(schema.tags.id, schema.modelTags.tagId))
+        .where(eq(schema.models.id, modelId))
+      expect(rows).toEqual(
+        expect.arrayContaining(
+          [...fixture.tags, name].map((tag) => ({
+            name: 'Edited bracket',
+            creator: name,
+            collection: name,
+            tag,
+          })),
+        ),
+      )
+    } finally {
+      await db.delete(schema.collections).where(eq(schema.collections.name, name))
+      await db.delete(schema.tags).where(eq(schema.tags.name, name))
+      await db.delete(schema.creators).where(eq(schema.creators.name, name))
+    }
+  })
+
+  it('rejects a conflicting creator when retrying a committed import', async () => {
+    const { id } = await queued()
+    const deps = dependencies()
+    deps.onDerivedWork.mockRejectedValueOnce(new Error('queue unavailable'))
+    await processMakerWorldImport(db, id, deps)
+    const failed = await job(id)
+    expect(failed.state).toBe('failed')
+    await updateModel(db, failed.modelId!, { creator: null })
+    await createModelSourceImport(db, {
+      userId: memberId,
+      libraryId,
+      url: sourceUrl,
+      metadata: { creator: fixture.creator!.name, tags: [], collections: [] },
+    })
+    await processMakerWorldImport(db, id, deps)
+    expect(await job(id)).toMatchObject({
+      state: 'failed',
+      error: expect.stringContaining('Clear the Creator field'),
+    })
+    const [model] = await db
+      .select()
+      .from(schema.models)
+      .where(eq(schema.models.id, failed.modelId!))
+    expect(model?.creatorId).toBeNull()
   })
 
   it('rolls back metadata when provenance insertion fails and preserves a later user edit on retry', async () => {

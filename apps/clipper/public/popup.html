@@ -20,19 +20,26 @@
         <button id="send" type="submit">Send to PrintBench</button>
       </form>
       <p id="request-error" role="alert" hidden></p>
-      <section id="latest" aria-labelledby="latest-title" hidden>
-        <h2 id="latest-title">Latest import</h2>
-        <p id="status" role="status"></p>
-        <p id="status-detail" hidden></p>
-        <div class="actions">
-          <a id="open-model" class="model-action" target="_blank" rel="noopener" hidden
-            >Open model</a
-          >
-          <a id="account-settings" target="_blank" rel="noopener" hidden>Account settings</a>
-          <button id="retry" class="secondary" type="button" hidden>Retry import</button>
-          <button id="refresh" class="secondary" type="button" hidden>Check status</button>
-        </div>
+      <section id="history" aria-labelledby="history-title" hidden>
+        <header>
+          <h2 id="history-title">Recent imports</h2>
+          <button id="refresh" class="secondary" type="button" hidden>Check again</button>
+        </header>
+        <p id="history-error" role="alert" hidden></p>
+        <ul id="imports"></ul>
       </section>
+      <template id="import-row">
+        <li>
+          <a class="title" target="_blank" rel="noopener"></a>
+          <p class="status" role="status"></p>
+          <p class="detail" hidden></p>
+          <div class="actions">
+            <a class="open-model model-action" target="_blank" rel="noopener" hidden>Open model</a>
+            <button class="retry secondary" type="button" hidden>Send again</button>
+            <a class="account-settings" target="_blank" rel="noopener" hidden>Account settings</a>
+          </div>
+        </li>
+      </template>
     </main>
   </body>
 </html>

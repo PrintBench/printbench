@@ -38,6 +38,7 @@ export interface PrinterView {
   lastSeenOk: string | null
   openRequests: number
   prints: number
+  maintenanceDue: number
 }
 
 /** Fewer than this are quicker to look through than to search. */
@@ -260,7 +261,7 @@ function Details({
           {printer.endpoint}
         </p>
       )}
-      {(printer.openRequests > 0 || printer.prints > 0) && (
+      {(printer.openRequests > 0 || printer.prints > 0 || printer.maintenanceDue > 0) && (
         <p className="mt-1 flex flex-wrap gap-x-3 text-xs text-[var(--color-ink-muted)]">
           {printer.openRequests > 0 && (
             <Link href={`/queue?printer=${printer.id}` as Route} className={link}>
@@ -270,6 +271,11 @@ function Details({
           {printer.prints > 0 && (
             <Link href={`/prints?printer=${printer.id}` as Route} className={link}>
               {printer.prints} print{printer.prints === 1 ? '' : 's'} logged
+            </Link>
+          )}
+          {printer.maintenanceDue > 0 && (
+            <Link href={`/maintenance#${printer.id}` as Route} className={link}>
+              {printer.maintenanceDue} maintenance task{printer.maintenanceDue === 1 ? '' : 's'} due
             </Link>
           )}
         </p>
