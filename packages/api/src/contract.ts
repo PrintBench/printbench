@@ -53,6 +53,8 @@ export interface RouteContract<
   status?: 200 | 201 | 202 | 204 | 302
   /** The media type of a binary success body, such as `image/webp`. The handler returns a Response. */
   binary?: string
+  /** Accepted media types for a raw image upload, separate from JSON bodies. */
+  binaryInput?: readonly string[]
   /** Write an audit event for a successful call. Mutating routes should. */
   audited?: boolean
   /**
