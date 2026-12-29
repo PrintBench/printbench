@@ -225,3 +225,48 @@ export const deletePrint = defineContract({
   params: uuidParam,
   audited: true,
 })
+
+export const listPrintPhotos = defineContract({
+  id: 'listPrintPhotos',
+  method: 'GET',
+  path: '/prints/{id}/photos',
+  tag: 'Prints',
+  summary: 'List photos attached to this print, newest first',
+  access: { scope: 'print:read', action: 'model:view' },
+  params: uuidParam,
+  response: z.object({
+    nextCursor: z.null(),
+    data: z.array(
+      z.object({ id: z.uuid(), caption: z.string().nullable(), createdAt: z.iso.datetime() }),
+    ),
+  }),
+})
+
+export const uploadPrintPhoto = defineContract({
+  id: 'uploadPrintPhoto',
+  method: 'POST',
+  path: '/prints/{id}/photos',
+  tag: 'Prints',
+  summary: 'Attach a photo to a logged print',
+  description:
+    'Send one JPEG, PNG or WebP as the raw request body, up to 25 MiB. The server derives the model from the print, strips metadata and stores display and thumbnail images.',
+  access: { scope: 'print:write', action: 'photo:create' },
+  params: uuidParam,
+  binaryInput: ['image/jpeg', 'image/png', 'image/webp'],
+  response: z.object({ id: z.uuid() }),
+  status: 201,
+  idempotent: true,
+  audited: true,
+})
+
+export const getPrintPhoto = defineContract({
+  id: 'getPrintPhoto',
+  method: 'GET',
+  path: '/prints/{id}/photos/{photoId}',
+  tag: 'Prints',
+  summary: 'View a photo attached to this print',
+  access: { scope: 'print:read', action: 'model:view' },
+  params: uuidParam.extend({ photoId: z.uuid() }),
+  query: z.object({ variant: z.enum(['image', 'thumb']).optional() }),
+  binary: 'image/webp',
+})

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
 import {
   ApiError,
@@ -22,7 +22,9 @@ import {
   FilamentValidationError,
   IDEMPOTENCY_KEY_PATTERN,
   MaintenanceError,
+  MAX_PHOTO_UPLOAD_BYTES,
   PolicyError,
+  PhotoValidationError,
   PrintValidationError,
   ReadOnlyLibraryError,
   RequestValidationError,
@@ -65,6 +67,7 @@ export interface ApiContext<C extends RouteContract> {
   params: ContractInput<C, 'params'>
   query: ContractInput<C, 'query'>
   body: ContractInput<C, 'body'>
+  image: C extends { binaryInput: readonly string[] } ? Buffer : undefined
   /**
    * Sets the `Location` header, as an /api/v1 path: where a created resource
    * lives, or where to follow work answered with 202.
@@ -205,6 +208,9 @@ export function apiRoute<C extends RouteContract>(
       const query = contract.query
         ? parse(contract.query, Object.fromEntries(new URL(request.url).searchParams), 'query')
         : undefined
+      const image = contract.binaryInput
+        ? await readImage(request, contract.binaryInput)
+        : undefined
       const raw = contract.body ? await readJson(request) : null
       const body = contract.body && raw ? parse(contract.body, raw.value, 'body') : undefined
 
@@ -225,7 +231,11 @@ export function apiRoute<C extends RouteContract>(
           tokenId: token.id,
           key: idempotencyKey,
           operation: contract.id,
-          fingerprint: url.pathname + url.search + '\n' + (raw?.text ?? ''),
+          fingerprint:
+            url.pathname +
+            url.search +
+            '\n' +
+            (image ? createHash('sha256').update(image).digest('hex') : (raw?.text ?? '')),
         })
         if (claim.state === 'in_progress') {
           throw new ApiError(
@@ -261,6 +271,7 @@ export function apiRoute<C extends RouteContract>(
         params,
         query,
         body,
+        image,
         setLocation: (path) => headers.set('Location', `/api/v1${path}`),
         audit: async (action, target, detail) => {
           if (!actor) return
@@ -340,6 +351,34 @@ async function remember(
   })
 }
 
+// Limit actual bytes even for a chunked request or an inaccurate Content-Length.
+async function readImage(request: Request, types: readonly string[]): Promise<Buffer> {
+  const type = request.headers.get('Content-Type')?.split(';')[0]?.trim().toLowerCase()
+  if (!type || !types.includes(type))
+    throw new ApiError('unsupported_media_type', 'Send a JPEG, PNG or WebP image.')
+  const tooLarge = () => new ApiError('payload_too_large', 'The photo exceeds 25 MiB.')
+  if (Number(request.headers.get('Content-Length')) > MAX_PHOTO_UPLOAD_BYTES) throw tooLarge()
+  if (!request.body) throw new ApiError('bad_request', 'Send a photo.')
+  const reader = request.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > MAX_PHOTO_UPLOAD_BYTES) {
+        await reader.cancel()
+        throw tooLarge()
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, size)
+}
+
 async function readJson(request: Request): Promise<{ text: string; value: unknown }> {
   const type = request.headers.get('Content-Type') ?? ''
   if (!/^application\/(?:[\w.+-]+\+)?json\b/i.test(type)) {
@@ -360,6 +399,7 @@ const VALIDATION_ERRORS = [
   SettingsValidationError,
   ApiTokenError,
   RequestValidationError,
+  PhotoValidationError,
   PrintValidationError,
   FilamentValidationError,
   MaintenanceError,
