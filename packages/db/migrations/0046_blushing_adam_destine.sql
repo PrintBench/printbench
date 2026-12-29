@@ -1,0 +1,2 @@
+ALTER TABLE "model_photos" ADD COLUMN "is_cover" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+CREATE UNIQUE INDEX "model_photos_cover_uq" ON "model_photos" USING btree ("model_id") WHERE "model_photos"."is_cover";

@@ -198,6 +198,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
   const photoViews = photos.map((photo) => ({
     id: photo.id,
     caption: photo.caption,
+    isCover: photo.isCover,
     printRunId: photo.printRunId,
     uploaderName: photo.uploaderName,
     width: photo.width,
@@ -213,8 +214,10 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
     files.filter((file) => !file.missing_at),
     model.preview_file_id,
   )
+  const coverPhoto = photos.find((photo) => photo.isCover)
   for (const photo of photos) {
-    previews.push({
+    // The thumbnail opens first here too, so the page matches the card that led to it.
+    previews[photo.isCover ? 'unshift' : 'push']({
       id: photo.id,
       label: photo.caption || 'Print photo',
       thumbnail: `/api/photos/${photo.id}/thumb`,
@@ -416,7 +419,8 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
       <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
         <div className="min-w-0 space-y-6">
           <ModelPreview
-            key={model.public_id}
+            // A new thumbnail starts the preview afresh, so the choice shows at once.
+            key={`${model.public_id}:${coverPhoto?.id ?? ''}`}
             name={model.name}
             items={previews}
             maxBytes={settings.viewerMaxBytes}
@@ -529,6 +533,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
             photos={photoViews}
             prints={notePrintOptions}
             canUpload={can(policyUser, 'photo:create')}
+            canChooseThumbnail={canEdit}
             full={photos.length >= MAX_PHOTOS_PER_MODEL}
           />
 

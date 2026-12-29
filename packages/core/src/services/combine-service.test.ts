@@ -188,6 +188,12 @@ describe('combining files into one model', { tags: ['integration'] }, () => {
       INSERT INTO model_links (model_id, url, title) VALUES
         (${outer.id}, 'https://example.test/outer', 'Original model page'),
         (${inner.id}, 'https://example.test/inner', 'Original model page')`)
+    // Both have a photo as their thumbnail, and only the main listing's may stay one.
+    await db.execute(sql`
+      INSERT INTO model_photos
+        (model_id, caption, is_cover, image_key, thumb_key, width, height, byte_size)
+      VALUES (${outer.id}, 'Outer', true, 'combine-a', 'combine-a', 1, 1, 1),
+             (${inner.id}, 'Inner', true, 'combine-b', 'combine-b', 1, 1, 1)`)
 
     await merge(outer.id, inner.id)
     await scan()
@@ -210,6 +216,10 @@ describe('combining files into one model', { tags: ['integration'] }, () => {
         (SELECT count(*)::int FROM model_notes WHERE model_id = ${outer.id}) AS notes,
         (SELECT f.filename FROM print_runs p JOIN model_files f ON f.id = p.model_file_id
          WHERE p.model_id = ${outer.id}) AS printed,
+        (SELECT array_agg(caption ORDER BY caption) FROM model_photos
+         WHERE model_id = ${outer.id}) AS photos,
+        (SELECT array_agg(caption) FROM model_photos
+         WHERE model_id = ${outer.id} AND is_cover) AS thumbnail,
         (SELECT array_agg(title ORDER BY position) FROM model_links
          WHERE model_id = ${outer.id}) AS links`)
     expect(kept.rows[0]).toEqual({
@@ -217,6 +227,8 @@ describe('combining files into one model', { tags: ['integration'] }, () => {
       collections: 1,
       notes: 1,
       printed: 'inner.3mf',
+      photos: ['Inner', 'Outer'],
+      thumbnail: ['Outer'],
       links: ['Original model page', 'Original model page (Inner)'],
     })
   })

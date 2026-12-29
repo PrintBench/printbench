@@ -34,6 +34,8 @@ export interface ModelPhoto {
   userId: string | null
   uploaderName: string | null
   caption: string | null
+  /** Whether this is the model's thumbnail. */
+  isCover: boolean
   imageKey: string
   thumbKey: string
   width: number
@@ -151,6 +153,32 @@ export async function updatePhoto(db: Database, photoId: string, patch: PhotoPat
 }
 
 /**
+ * Makes one of a model's photos its thumbnail, or with null goes back to the
+ * one its files supply.
+ */
+export async function setCoverPhoto(
+  db: Database,
+  modelId: string,
+  photoId: string | null,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    // Two people choosing at once take turns, rather than one hitting the unique index.
+    await tx.execute(sql`SELECT id FROM models WHERE id = ${modelId} FOR UPDATE`)
+    await tx.execute(
+      sql`UPDATE model_photos SET is_cover = false WHERE model_id = ${modelId} AND is_cover`,
+    )
+    if (photoId === null) return
+
+    const chosen = await tx.execute(sql`
+      UPDATE model_photos SET is_cover = true
+      WHERE id = ${photoId} AND model_id = ${modelId} RETURNING id`)
+    if (chosen.rows.length === 0) {
+      throw new PhotoValidationError('That photo is no longer on this model.')
+    }
+  })
+}
+
+/**
  * Removes the row, and the files once nothing else points at them.
  *
  * Keys are content-addressed, so two uploads of the same picture share one
@@ -230,6 +258,7 @@ export async function listPhotos(
     user_id: string | null
     uploader_name: string | null
     caption: string | null
+    is_cover: boolean
     image_key: string
     thumb_key: string
     width: number
@@ -241,7 +270,7 @@ export async function listPhotos(
     print_created_at: string | null
   }>(sql`
     SELECT ph.id, ph.model_id, ph.print_run_id, ph.user_id, u.name AS uploader_name,
-           ph.caption, ph.image_key, ph.thumb_key, ph.width, ph.height, ph.byte_size,
+           ph.caption, ph.is_cover, ph.image_key, ph.thumb_key, ph.width, ph.height, ph.byte_size,
            ph.created_at,
            p.status AS print_status, p.started_at AS print_started_at,
            p.created_at AS print_created_at
@@ -260,6 +289,7 @@ export async function listPhotos(
     userId: row.user_id,
     uploaderName: row.uploader_name,
     caption: row.caption,
+    isCover: row.is_cover,
     imageKey: row.image_key,
     thumbKey: row.thumb_key,
     width: row.width,

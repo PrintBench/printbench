@@ -7,6 +7,7 @@ describe('card preview source', () => {
   const ready = {
     publicId: 'model',
     state: 'ready' as const,
+    previewPhotoId: null,
     previewImageFileId: null,
     thumbFileId: 'render',
     thumbKey: 'render key',
@@ -14,6 +15,15 @@ describe('card preview source', () => {
   it('never replaces a creator image with a newly generated thumbnail', () => {
     expect(previewSource({ previewImageFileId: 'creator', thumbFileId: 'render' }, ready)).toBe(
       '/api/files/creator/raw?inline=1',
+    )
+  })
+  it('puts a photo someone chose ahead of creator artwork and renders', () => {
+    const artwork = { ...ready, previewImageFileId: 'creator' }
+    expect(previewSource({ previewPhotoId: 'photo', previewImageFileId: 'creator' }, ready)).toBe(
+      '/api/photos/photo/thumb',
+    )
+    expect(previewSource({}, { ...artwork, previewPhotoId: 'photo' })).toBe(
+      '/api/photos/photo/thumb',
     )
   })
   it('uses creator artwork discovered during processing ahead of the render', () => {

@@ -281,6 +281,14 @@
       "source": "guide/models.md"
     },
     {
+      "id": "BROWSE-006",
+      "title": "I choose one of a model's photos as its thumbnail, or go back to the default",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/models.md"
+    },
+    {
       "id": "BROWSE-004",
       "title": "I rotate a model in the 3D viewer and thumbnails reflect the real geometry",
       "persona": "viewer",

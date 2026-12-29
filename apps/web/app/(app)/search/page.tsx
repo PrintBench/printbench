@@ -131,6 +131,7 @@ export default async function SearchPage({
                     libraryName={hit.libraryName}
                     previewExtension={hit.previewExtension}
                     isPackage={hit.isPackage}
+                    previewPhotoId={hit.previewPhotoId}
                     previewImageFileId={hit.previewImageFileId}
                     thumbFileId={hit.thumbFileId}
                     thumbKey={hit.thumbKey}

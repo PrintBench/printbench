@@ -6,6 +6,7 @@ import { createPreviewPoller } from './preview-poller'
 const status = (publicId: string, state: ModelPreviewStatus['state']): ModelPreviewStatus => ({
   publicId,
   state,
+  previewPhotoId: null,
   previewImageFileId: null,
   thumbFileId: state === 'ready' ? `thumb-${publicId}` : null,
   thumbKey: null,

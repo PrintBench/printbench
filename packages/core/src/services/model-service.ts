@@ -220,6 +220,14 @@ export async function updateModel(
 
   await db.update(schema.models).set(updates).where(eq(schema.models.id, modelId))
 
+  // The latest choice wins: a photo chosen earlier would otherwise hide this file.
+  if (patch.previewFileId !== undefined) {
+    await db
+      .update(schema.modelPhotos)
+      .set({ isCover: false })
+      .where(eq(schema.modelPhotos.modelId, modelId))
+  }
+
   if (patch.tags !== undefined) {
     await setModelTags(db, modelId, patch.tags)
   }
