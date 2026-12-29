@@ -1,5 +1,9 @@
 // @covers API-001 API-002 MOVE-001
 // @contract api/contracts
+import sharp from 'sharp'
+import { deletePhoto } from '@pb/core'
+import { GET as photos, POST as upload } from '@/app/api/v1/prints/[id]/photos/route'
+import { GET as image } from '@/app/api/v1/prints/[id]/photos/[photoId]/route'
 import { randomUUID } from 'node:crypto'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -80,6 +84,8 @@ describe('API writes', { tags: ['integration'] }, () => {
     const mint = async (userId: string, role: string, scopes: string[]) =>
       (await createApiToken(db, { userId, role, name: 'Writes', scopes, expiresAt: null })).token
     tokens.viewer = await mint(viewer, 'viewer', ['queue:write'])
+    tokens.photos = await mint(member, 'member', ['print:read', 'print:write'])
+    tokens.reader = await mint(viewer, 'viewer', ['print:read'])
     tokens.member = await mint(member, 'member', ['queue:write', 'print:write'])
     tokens.editor = await mint(member, 'member', ['model:write'])
     tokens.scanOnly = await mint(admin, 'admin', ['library:scan'])
@@ -317,6 +323,64 @@ describe('API writes', { tags: ['integration'] }, () => {
       expect(theirs.status).toBe(201)
       expect(theirs.body.id).not.toBe(mine.body.id)
     })
+  })
+
+  it('links a token upload to one print only, even on retry, and checks both scopes', async () => {
+    const log = async () =>
+      (await send(logPrint, 'POST', tokens.member!, { modelPublicId: publicId })).body.id as string
+    const id = await log()
+    const other = await log()
+    const url = 'http://localhost/api/v1/prints/' + id + '/photos'
+    const key = randomUUID()
+    const post = (token: string, bytes: Uint8Array, headers: Record<string, string> = {}) =>
+      upload(
+        new Request(url, {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + token,
+            'Content-Type': 'image/jpeg',
+            'Idempotency-Key': key,
+            ...headers,
+          },
+          body: new Uint8Array(bytes),
+        }),
+        { params: Promise.resolve({ id }) },
+      )
+    const jpeg = await sharp({ create: { width: 8, height: 5, channels: 3, background: 'orange' } })
+      .jpeg()
+      .toBuffer()
+    expect((await post(tokens.reader!, jpeg)).status).toBe(403)
+    expect((await post(tokens.photos!, jpeg, { 'Content-Length': '30000000' })).status).toBe(413)
+    expect((await post(tokens.photos!, Buffer.from('invalid image'))).status).toBe(415)
+    const created = await post(tokens.photos!, jpeg)
+    expect(created.status).toBe(201)
+    const { id: photoId } = await created.json()
+    try {
+      expect(created.headers.get('Location')).toBe('/api/v1/prints/' + id + '/photos/' + photoId)
+      expect(await (await post(tokens.photos!, jpeg)).json()).toEqual({ id: photoId })
+      const reused = await post(tokens.photos!, Buffer.from('different'))
+      expect(reused.status).toBe(422)
+      expect(await reused.json()).toMatchObject({ code: 'idempotency_key_reused' })
+      const read = (route: Route, print: string, token = tokens.reader!) =>
+        route(new Request(url, { headers: { Authorization: 'Bearer ' + token } }), {
+          params: Promise.resolve({ id: print, photoId }),
+        })
+      expect((await read(photos, id, tokens.member!)).status).toBe(403)
+      expect((await (await read(photos, id)).json()).data).toMatchObject([
+        { id: photoId, caption: null },
+      ])
+      expect((await (await read(photos, other)).json()).data).toEqual([])
+      expect((await read(image, other)).status).toBe(404)
+      const response = await read(image, id)
+      expect(response.headers.get('content-type')).toBe('image/webp')
+      expect(await sharp(Buffer.from(await response.arrayBuffer())).metadata()).toMatchObject({
+        format: 'webp',
+        width: 8,
+        height: 5,
+      })
+    } finally {
+      await deletePhoto(getDb(), photoId)
+    }
   })
 
   it('changes only the fields a PATCH names', async () => {

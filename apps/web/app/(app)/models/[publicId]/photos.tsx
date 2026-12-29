@@ -3,7 +3,7 @@
 import { useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Camera, ImagePlus, Loader2, Pencil, Trash2, X } from 'lucide-react'
+import { Camera, ImageIcon, ImagePlus, Loader2, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
@@ -11,7 +11,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { LocalTime } from '@/components/ui/local-time'
-import { editPhoto, removePhoto } from './photo-actions'
+import { chooseThumbnail, editPhoto, removePhoto } from './photo-actions'
 
 /**
  * Photographs of what came off the plate.
@@ -32,6 +32,8 @@ const UNLINKED = ''
 export interface PhotoView {
   id: string
   caption: string | null
+  /** Whether this photo is the model's thumbnail. */
+  isCover: boolean
   printRunId: string | null
   uploaderName: string | null
   width: number
@@ -50,11 +52,19 @@ interface Props {
   photos: PhotoView[]
   prints: PhotoPrintOption[]
   canUpload: boolean
+  canChooseThumbnail: boolean
   /** Reached, the uploader says so instead of letting the server refuse. */
   full: boolean
 }
 
-export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props) {
+export function ModelPhotos({
+  publicId,
+  photos,
+  prints,
+  canUpload,
+  canChooseThumbnail,
+  full,
+}: Props) {
   const router = useRouter()
   const fileInput = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
@@ -108,6 +118,18 @@ export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props
       }
       setEditing(null)
       router.refresh()
+    })
+  }
+
+  function setThumbnail(photo: PhotoView) {
+    setError(null)
+    startTransition(async () => {
+      const result = await chooseThumbnail(publicId, photo.isCover ? null : photo.id)
+      if (!result.ok) setError(result.error)
+      else {
+        setViewing(null)
+        router.refresh()
+      }
     })
   }
 
@@ -178,8 +200,11 @@ export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props
             <li key={photo.id}>
               <button
                 type="button"
-                onClick={() => setViewing(photo)}
-                className="group block w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-left"
+                onClick={() => {
+                  setError(null)
+                  setViewing(photo)
+                }}
+                className="group relative block w-full overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-border)] bg-[var(--color-surface-2)] text-left"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element --
                     next/image would proxy and re-encode something this route
@@ -190,6 +215,11 @@ export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props
                   loading="lazy"
                   className="aspect-square w-full object-cover transition-opacity group-hover:opacity-90"
                 />
+                {photo.isCover && (
+                  <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                    Thumbnail
+                  </span>
+                )}
                 {photo.caption && (
                   <span className="block truncate px-2 py-1.5 text-xs text-[var(--color-ink-muted)]">
                     {photo.caption}
@@ -213,10 +243,21 @@ export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props
 
             {viewing && (
               <>
-                <div className="mb-3 flex items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 basis-40 truncate text-sm font-medium">
                     {viewing.caption ?? 'Untitled photo'}
                   </p>
+                  {canChooseThumbnail && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={pending}
+                      onClick={() => setThumbnail(viewing)}
+                    >
+                      <ImageIcon />
+                      {viewing.isCover ? 'Use default thumbnail' : 'Use as thumbnail'}
+                    </Button>
+                  )}
                   {viewing.canManage && (
                     <>
                       <Button
@@ -248,6 +289,8 @@ export function ModelPhotos({ publicId, photos, prints, canUpload, full }: Props
                     </Button>
                   </Dialog.Close>
                 </div>
+
+                {error && <p className="mb-2 text-sm text-[var(--color-danger)]">{error}</p>}
 
                 {/* eslint-disable-next-line @next/next/no-img-element -- see above */}
                 <img

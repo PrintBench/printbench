@@ -34,6 +34,8 @@ export interface ModelPhoto {
   userId: string | null
   uploaderName: string | null
   caption: string | null
+  /** Whether this is the model's thumbnail. */
+  isCover: boolean
   imageKey: string
   thumbKey: string
   width: number
@@ -151,6 +153,32 @@ export async function updatePhoto(db: Database, photoId: string, patch: PhotoPat
 }
 
 /**
+ * Makes one of a model's photos its thumbnail, or with null goes back to the
+ * one its files supply.
+ */
+export async function setCoverPhoto(
+  db: Database,
+  modelId: string,
+  photoId: string | null,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    // Two people choosing at once take turns, rather than one hitting the unique index.
+    await tx.execute(sql`SELECT id FROM models WHERE id = ${modelId} FOR UPDATE`)
+    await tx.execute(
+      sql`UPDATE model_photos SET is_cover = false WHERE model_id = ${modelId} AND is_cover`,
+    )
+    if (photoId === null) return
+
+    const chosen = await tx.execute(sql`
+      UPDATE model_photos SET is_cover = true
+      WHERE id = ${photoId} AND model_id = ${modelId} RETURNING id`)
+    if (chosen.rows.length === 0) {
+      throw new PhotoValidationError('That photo is no longer on this model.')
+    }
+  })
+}
+
+/**
  * Removes the row, and the files once nothing else points at them.
  *
  * Keys are content-addressed, so two uploads of the same picture share one
@@ -208,9 +236,11 @@ export async function getPhotoOwner(
 export async function getPhotoKeys(
   db: Database,
   photoId: string,
+  printRunId?: string,
 ): Promise<{ imageKey: string; thumbKey: string } | null> {
   const rows = await db.execute<{ image_key: string; thumb_key: string }>(sql`
-    SELECT image_key, thumb_key FROM model_photos WHERE id = ${photoId} LIMIT 1
+    SELECT image_key, thumb_key FROM model_photos WHERE id = ${photoId}
+    ${printRunId === undefined ? sql`` : sql`AND print_run_id = ${printRunId}`} LIMIT 1
   `)
   const row = rows.rows[0]
   return row ? { imageKey: row.image_key, thumbKey: row.thumb_key } : null
@@ -219,7 +249,7 @@ export async function getPhotoKeys(
 export async function listPhotos(
   db: Database,
   modelId: string,
-  options: { limit?: number } = {},
+  options: { limit?: number; printRunId?: string } = {},
 ): Promise<ModelPhoto[]> {
   const limit = Math.min(Math.max(options.limit ?? MAX_PHOTOS_PER_MODEL, 1), 500)
 
@@ -230,6 +260,7 @@ export async function listPhotos(
     user_id: string | null
     uploader_name: string | null
     caption: string | null
+    is_cover: boolean
     image_key: string
     thumb_key: string
     width: number
@@ -241,7 +272,7 @@ export async function listPhotos(
     print_created_at: string | null
   }>(sql`
     SELECT ph.id, ph.model_id, ph.print_run_id, ph.user_id, u.name AS uploader_name,
-           ph.caption, ph.image_key, ph.thumb_key, ph.width, ph.height, ph.byte_size,
+           ph.caption, ph.is_cover, ph.image_key, ph.thumb_key, ph.width, ph.height, ph.byte_size,
            ph.created_at,
            p.status AS print_status, p.started_at AS print_started_at,
            p.created_at AS print_created_at
@@ -249,6 +280,7 @@ export async function listPhotos(
     LEFT JOIN "user" u ON u.id = ph.user_id
     LEFT JOIN print_runs p ON p.id = ph.print_run_id
     WHERE ph.model_id = ${modelId}
+    ${options.printRunId === undefined ? sql`` : sql`AND ph.print_run_id = ${options.printRunId}`}
     ORDER BY ph.created_at DESC, ph.id DESC
     LIMIT ${limit}
   `)
@@ -260,6 +292,7 @@ export async function listPhotos(
     userId: row.user_id,
     uploaderName: row.uploader_name,
     caption: row.caption,
+    isCover: row.is_cover,
     imageKey: row.image_key,
     thumbKey: row.thumb_key,
     width: row.width,

@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { FileStack, Package } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { CardPreview } from './card-preview'
+import { previewSource } from './preview-source'
 
 export function formatBytes(bytes: number): string {
   if (!bytes) return '0 B'
@@ -27,6 +28,8 @@ export interface ModelCardProps {
   /** Printable model format, independent of the file used as its artwork. */
   previewExtension?: string | null
   isPackage?: boolean
+  /** Uploaded photo chosen as the thumbnail, ahead of anything the files supply. */
+  previewPhotoId?: string | null
   /** Selected creator-supplied image, served directly instead of as a generated mesh thumbnail. */
   previewImageFileId?: string | null
   /** Set once a thumbnail has been rendered for the preview file. */
@@ -45,12 +48,14 @@ export function ModelCard({
   libraryName,
   previewExtension,
   isPackage,
+  previewPhotoId,
   previewImageFileId,
   thumbFileId,
   thumbKey,
   dimensions,
 }: ModelCardProps) {
   const hue = hashHue(publicId)
+  const source = previewSource({ previewPhotoId, previewImageFileId, thumbFileId, thumbKey })
 
   return (
     <Link
@@ -63,7 +68,7 @@ export function ModelCard({
       <div
         className="relative flex aspect-[4/3] items-center justify-center overflow-hidden"
         style={
-          previewImageFileId || thumbFileId
+          source
             ? // A subtle tint behind the render, so a transparent thumbnail still
               // sits on something rather than floating on the card colour.
               {
@@ -74,16 +79,12 @@ export function ModelCard({
               }
         }
       >
-        {previewImageFileId || thumbFileId ? (
+        {source ? (
           // Plain img rather than next/image: these are already the right size,
           // already WebP, and immutably cached, so the optimiser adds only cost.
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={
-              previewImageFileId
-                ? `/api/files/${previewImageFileId}/raw?inline=1`
-                : `/api/files/${thumbFileId}/thumb${thumbKey ? `?v=${encodeURIComponent(thumbKey)}` : ''}`
-            }
+            src={source}
             alt=""
             loading="lazy"
             decoding="async"

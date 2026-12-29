@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import Link from 'next/link'
 import type { Route } from 'next'
 import { notFound } from 'next/navigation'
@@ -8,6 +9,7 @@ import {
   FilePlus,
   FileStack,
   FolderOpen,
+  GitFork,
   HardDrive,
   Layers,
   Package,
@@ -86,6 +88,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
   const detail = await getModelDetail(db, publicId)
   if (!detail) notFound()
   const { model, packageChildren, parentPackage, files, links, creator, creatorId, tags } = detail
+  const { remixOf, remixes } = detail
 
   // The editor enforces a single Original model page link, but imported or
   // hand-edited sidecars can contain duplicates. Treat only the first matching
@@ -198,6 +201,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
   const photoViews = photos.map((photo) => ({
     id: photo.id,
     caption: photo.caption,
+    isCover: photo.isCover,
     printRunId: photo.printRunId,
     uploaderName: photo.uploaderName,
     width: photo.width,
@@ -213,8 +217,10 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
     files.filter((file) => !file.missing_at),
     model.preview_file_id,
   )
+  const coverPhoto = photos.find((photo) => photo.isCover)
   for (const photo of photos) {
-    previews.push({
+    // The thumbnail opens first here too, so the page matches the card that led to it.
+    previews[photo.isCover ? 'unshift' : 'push']({
       id: photo.id,
       label: photo.caption || 'Print photo',
       thumbnail: `/api/photos/${photo.id}/thumb`,
@@ -299,6 +305,40 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
       <PageHeader
         title={model.name}
+        description={
+          remixOf.length > 0 && (
+            <span className="flex items-start gap-1.5">
+              <GitFork aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0 break-words">
+                Remix of{' '}
+                {remixOf.map((original, index) => (
+                  <Fragment key={original.publicId ?? original.url ?? original.name}>
+                    {index > 0 && ', '}
+                    {original.publicId ? (
+                      <Link
+                        href={`/models/${original.publicId}` as Route}
+                        className="text-[var(--color-accent)] hover:underline"
+                      >
+                        {original.name}
+                      </Link>
+                    ) : original.url ? (
+                      <a
+                        href={original.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[var(--color-accent)] hover:underline"
+                      >
+                        {original.name}
+                      </a>
+                    ) : (
+                      original.name
+                    )}
+                  </Fragment>
+                ))}
+              </span>
+            </span>
+          )
+        }
         actions={
           model.missing_at ? (
             <Badge tone="danger">Missing from disk</Badge>
@@ -383,6 +423,11 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                     title: link.title,
                     url: link.url,
                   })),
+                  remixOf: remixOf.map((original) => ({
+                    publicId: original.publicId ?? undefined,
+                    name: original.name,
+                    url: original.url ?? undefined,
+                  })),
                 }}
               />
               <OpenInSlicer files={slicerFiles} label="Open in slicer" variant="secondary" />
@@ -416,7 +461,8 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
       <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
         <div className="min-w-0 space-y-6">
           <ModelPreview
-            key={model.public_id}
+            // A new thumbnail starts the preview afresh, so the choice shows at once.
+            key={`${model.public_id}:${coverPhoto?.id ?? ''}`}
             name={model.name}
             items={previews}
             maxBytes={settings.viewerMaxBytes}
@@ -529,6 +575,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
             photos={photoViews}
             prints={notePrintOptions}
             canUpload={can(policyUser, 'photo:create')}
+            canChooseThumbnail={canEdit}
             full={photos.length >= MAX_PHOTOS_PER_MODEL}
           />
 
@@ -743,6 +790,27 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
               )}
             </CardContent>
           </Card>
+
+          {remixes.length > 0 && (
+            <Card>
+              <CardContent className="space-y-3 p-4 text-sm">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-faint)]">
+                  Remixes
+                </p>
+                <div className="space-y-2">
+                  {remixes.map((remix) => (
+                    <Link
+                      key={remix.publicId}
+                      href={`/models/${remix.publicId}` as Route}
+                      className="block break-words text-[var(--color-accent)] hover:underline"
+                    >
+                      {remix.name}
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {additionalLinks.length > 0 && (
             <Card>

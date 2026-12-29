@@ -1,10 +1,11 @@
-// @covers BROWSE-003
+// @covers BROWSE-003 BROWSE-006
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
+import { updateModel } from './model-service'
 import { logPrint } from './print-service'
 import {
   MAX_PHOTOS_PER_MODEL,
@@ -15,8 +16,10 @@ import {
   getPhotoKeys,
   getPhotoOwner,
   listPhotos,
+  setCoverPhoto,
   updatePhoto,
 } from './photo-service'
+import { modelPreviewStatuses } from '../previews/preview-status'
 import { getPhotoStore } from '../previews/photo-store'
 
 /**
@@ -188,6 +191,56 @@ describe('model photos', { tags: ['integration'] }, () => {
       await expect(updatePhoto(db, id, { printRunId: elsewhere })).rejects.toThrow(
         PhotoValidationError,
       )
+    })
+  })
+
+  describe('choosing the thumbnail', () => {
+    const shown = async () => (await modelPreviewStatuses(db, ['mdp00000000a']))[0]!.previewPhotoId
+
+    it('shows the chosen photo, the last one chosen, or the default again', async () => {
+      const first = await addPhoto(db, { modelId: MODEL, ...picture('first') })
+      const second = await addPhoto(db, { modelId: MODEL, ...picture('second') })
+      expect(await shown()).toBeNull()
+
+      await setCoverPhoto(db, MODEL, first)
+      expect(await shown()).toBe(first)
+      await setCoverPhoto(db, MODEL, second)
+      expect(await shown()).toBe(second)
+      await setCoverPhoto(db, MODEL, null)
+      expect(await shown()).toBeNull()
+    })
+
+    it('goes back to the default when the chosen photo is deleted', async () => {
+      const id = await addPhoto(db, { modelId: MODEL, ...picture('cover') })
+      await setCoverPhoto(db, MODEL, id)
+      await deletePhoto(db, id)
+      expect(await shown()).toBeNull()
+    })
+
+    it('refuses another model photo and keeps the current thumbnail', async () => {
+      const mine = await addPhoto(db, { modelId: MODEL, ...picture('mine') })
+      const theirs = await addPhoto(db, { modelId: OTHER, ...picture('theirs') })
+      await setCoverPhoto(db, MODEL, mine)
+
+      await expect(setCoverPhoto(db, MODEL, theirs)).rejects.toThrow(PhotoValidationError)
+      expect(await shown()).toBe(mine)
+    })
+
+    it('gives way when a file is chosen as the thumbnail afterwards', async () => {
+      const id = await addPhoto(db, { modelId: MODEL, ...picture('before') })
+      await setCoverPhoto(db, MODEL, id)
+      const file = await db.execute<{ id: string }>(sql`
+        INSERT INTO model_files (model_id, filename, extension, category)
+        VALUES (${MODEL}, 'art.png', 'png', 'image') RETURNING id`)
+
+      const result = await updateModel(
+        db,
+        MODEL,
+        { previewFileId: file.rows[0]!.id },
+        { deferSidecar: true },
+      )
+      expect(result.ok).toBe(true)
+      expect(await shown()).toBeNull()
     })
   })
 

@@ -146,6 +146,8 @@ export interface LikedModel {
   isPackage: boolean
   /** Representative live model format, independent of the thumbnail file. */
   previewExtension: string | null
+  /** The photo someone chose as the thumbnail. It beats both files below. */
+  previewPhotoId: string | null
   previewImageFileId: string | null
   thumbFileId: string | null
   thumbKey: string | null
@@ -182,6 +184,7 @@ export async function listLiked(
     library_name: string
     is_package: boolean
     preview_extension: string | null
+    preview_photo_id: string | null
     preview_image_file_id: string | null
     thumb_file_id: string | null
     thumb_key: string | null
@@ -196,7 +199,7 @@ export async function listLiked(
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z,
            CASE WHEN selected.category = 'image' THEN selected.id END AS preview_image_file_id,
-           thumb.id AS thumb_file_id, thumb.thumb_key
+           cover.id AS preview_photo_id, thumb.id AS thumb_file_id, thumb.thumb_key
     FROM list_items li
     JOIN lists lst ON lst.id = li.list_id
     JOIN models m ON m.id = li.model_id
@@ -204,6 +207,7 @@ export async function listLiked(
     LEFT JOIN model_files selected ON selected.id = m.preview_file_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
+    LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
     WHERE lst.user_id = ${userId} AND lst.kind = 'liked' AND m.missing_at IS NULL ${after}
     -- Most recently liked first: the reason you liked it is usually recent.
     -- Milliseconds, because a cursor carries a JS Date and Postgres keeps
@@ -223,6 +227,7 @@ export async function listLiked(
     libraryName: row.library_name,
     isPackage: row.is_package,
     previewExtension: row.preview_extension,
+    previewPhotoId: row.preview_photo_id,
     previewImageFileId: row.preview_image_file_id,
     thumbFileId: row.thumb_file_id,
     thumbKey: row.thumb_key,

@@ -127,6 +127,20 @@ export function shots(models: Record<string, string>): Shot[] {
         await see(page, 'Licence URL')
       },
     },
+    { file: 'guide/model-remix.png', url: model('Bud Vase'), height: 600 },
+    {
+      file: 'guide/model-edit-remix.png',
+      url: model('Bud Vase'),
+      act: async (page) => {
+        await click(page, 'Edit')
+        const search = page.getByRole('searchbox', { name: 'Remix of' })
+        await search.fill('tower')
+        await see(page, /which is not in my library/)
+        await page
+          .getByText('Remix of', { exact: true })
+          .evaluate((label) => label.scrollIntoView({ block: 'center' }))
+      },
+    },
     {
       file: 'guide/model-notes.png',
       url: model('Cable Clips'),

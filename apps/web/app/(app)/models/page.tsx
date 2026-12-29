@@ -103,6 +103,7 @@ export default async function ModelsPage({
               totalSize: Number(row.total_size),
               previewExtension: row.preview_extension,
               isPackage: row.is_package,
+              previewPhotoId: row.preview_photo_id,
               previewImageFileId: row.preview_image_file_id,
               thumbFileId: row.thumb_file_id,
               thumbKey: row.thumb_key,

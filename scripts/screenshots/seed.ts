@@ -113,6 +113,12 @@ export async function seed(db: Database, userId: string) {
   await collection('Terrain', ['Ruined Tower', 'Hill Terrain Tile'], tabletop)
   await collection('Chess', ['Chess Pawn'], tabletop)
 
+  await db.insert(schema.modelRemixSources).values({
+    modelId: byName('Bud Vase').id,
+    sourceModelId: byName('Spiral Vase').id,
+    name: 'Spiral Vase',
+  })
+
   const runs = [
     ['Spool Holder', 'success', 5, 'Prusa MK4S', 'PETG', 214, 96, null, 2],
     ['Torus Knot Pendant', 'success', 5, 'Bambu P1S', 'PLA', 145, 55, 'Great overhangs.', 4],

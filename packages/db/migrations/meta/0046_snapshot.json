@@ -1,5 +1,5 @@
 {
-  "id": "4bc53248-d799-41f4-9226-90188313f5c8",
+  "id": "4a606c24-9937-40c7-8869-a6db203f6c2b",
   "prevId": "c14134a8-7915-418d-8440-e2417ac3c9a3",
   "version": "7",
   "dialect": "postgresql",
@@ -3257,6 +3257,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "is_cover": {
+          "name": "is_cover",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "image_key": {
           "name": "image_key",
           "type": "text",
@@ -3335,6 +3342,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_photos_cover_uq": {
+          "name": "model_photos_cover_uq",
+          "columns": [
+            {
+              "expression": "model_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"model_photos\".\"is_cover\"",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7122,12 +7145,6 @@
         },
         "snapshot": {
           "name": "snapshot",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "temperatures": {
-          "name": "temperatures",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false

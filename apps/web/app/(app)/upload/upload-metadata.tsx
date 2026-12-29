@@ -3,6 +3,7 @@
 import { useId, useState } from 'react'
 import { X } from 'lucide-react'
 import type { UploadMetadata, uploadOptions } from '@pb/core'
+import { useRemixField } from '@/components/model/remix-field'
 import { Button } from '@/components/ui/button'
 import { SuggestInput } from '@/components/ui/suggest-input'
 
@@ -124,6 +125,7 @@ export function useUploadMetadata(options: Options, disabled: boolean) {
   const [creator, setCreator] = useState('')
   const tags = useNames()
   const collections = useNames()
+  const remix = useRemixField()
   const counts = new Map<string, number>()
   for (const c of options.collections) counts.set(c.name, (counts.get(c.name) ?? 0) + 1)
   const groups = new Map(
@@ -133,7 +135,7 @@ export function useUploadMetadata(options: Options, disabled: boolean) {
     ]),
   )
   const metadata: UploadMetadata | undefined =
-    creator.trim() || tags.values.length || collections.values.length
+    creator.trim() || tags.values.length || collections.values.length || remix.sources.length
       ? {
           creator: creator.trim() || undefined,
           tags: tags.values,
@@ -141,6 +143,7 @@ export function useUploadMetadata(options: Options, disabled: boolean) {
             const group = groups.get(name)
             return group ? { id: group.id, name: group.name } : { name }
           }),
+          remixOf: remix.sources.length ? remix.sources : undefined,
         }
       : undefined
   const fields = (
@@ -190,6 +193,7 @@ export function useUploadMetadata(options: Options, disabled: boolean) {
           maxLength={120}
         />
       </div>
+      {remix.field}
     </fieldset>
   )
   return { fields, metadata }
