@@ -82,6 +82,9 @@ import {
 import { listMaintenance, recordMaintenance, undoMaintenance } from './maintenance'
 import { getPrinter, getPrinterStatus, listPrinters, sendToPrinter } from './printers'
 import {
+  listPrintPhotos,
+  getPrintPhoto,
+  uploadPrintPhoto,
   createPrint,
   deletePrint,
   getPrint,
@@ -172,6 +175,9 @@ export const CONTRACTS: readonly RouteContract[] = [
   listPrints,
   getPrintStats,
   getPrint,
+  listPrintPhotos,
+  getPrintPhoto,
+  uploadPrintPhoto,
   createPrint,
   updatePrint,
   deletePrint,

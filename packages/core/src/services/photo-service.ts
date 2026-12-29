@@ -236,9 +236,11 @@ export async function getPhotoOwner(
 export async function getPhotoKeys(
   db: Database,
   photoId: string,
+  printRunId?: string,
 ): Promise<{ imageKey: string; thumbKey: string } | null> {
   const rows = await db.execute<{ image_key: string; thumb_key: string }>(sql`
-    SELECT image_key, thumb_key FROM model_photos WHERE id = ${photoId} LIMIT 1
+    SELECT image_key, thumb_key FROM model_photos WHERE id = ${photoId}
+    ${printRunId === undefined ? sql`` : sql`AND print_run_id = ${printRunId}`} LIMIT 1
   `)
   const row = rows.rows[0]
   return row ? { imageKey: row.image_key, thumbKey: row.thumb_key } : null
@@ -247,7 +249,7 @@ export async function getPhotoKeys(
 export async function listPhotos(
   db: Database,
   modelId: string,
-  options: { limit?: number } = {},
+  options: { limit?: number; printRunId?: string } = {},
 ): Promise<ModelPhoto[]> {
   const limit = Math.min(Math.max(options.limit ?? MAX_PHOTOS_PER_MODEL, 1), 500)
 
@@ -278,6 +280,7 @@ export async function listPhotos(
     LEFT JOIN "user" u ON u.id = ph.user_id
     LEFT JOIN print_runs p ON p.id = ph.print_run_id
     WHERE ph.model_id = ${modelId}
+    ${options.printRunId === undefined ? sql`` : sql`AND ph.print_run_id = ${options.printRunId}`}
     ORDER BY ph.created_at DESC, ph.id DESC
     LIMIT ${limit}
   `)

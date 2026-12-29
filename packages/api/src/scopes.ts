@@ -75,15 +75,15 @@ export const SCOPES = {
     minRole: 'viewer',
   },
   'print:read': {
-    description: 'Read print history.',
+    description: 'Read print history and attached photos.',
     actions: ['model:view'],
     minRole: 'viewer',
   },
   'print:write': {
-    description: 'Log, edit and delete prints, and record printer maintenance.',
+    description: 'Log, edit and delete prints, upload print photos and record printer maintenance.',
     // Maintenance is the same kind of note about what a printer did, open to the same role, and
     // a scope of its own would be missing from every token already in use.
-    actions: ['print:log', 'maintenance:log'],
+    actions: ['print:log', 'maintenance:log', 'photo:create'],
     minRole: 'member',
   },
   'filament:read': {

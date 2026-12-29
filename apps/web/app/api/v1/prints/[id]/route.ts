@@ -1,20 +1,8 @@
-import { ApiError, deletePrint, getPrint, updatePrint } from '@pb/api'
-import {
-  deletePrint as removePrint,
-  listPrints,
-  updatePrint as changePrint,
-  type PrintRun,
-} from '@pb/core'
-import type { Database } from '@pb/db'
+import { deletePrint, getPrint, updatePrint } from '@pb/api'
+import { deletePrint as removePrint, updatePrint as changePrint, type PrintRun } from '@pb/core'
 import { apiRoute } from '@/lib/api/handler'
-import { assertFileOfModel, printEntryFromBody } from '@/lib/api/prints'
+import { findPrint, assertFileOfModel, printEntryFromBody } from '@/lib/api/prints'
 import { printView } from '@/lib/api/serialise'
-
-async function findPrint(db: Database, id: string): Promise<PrintRun> {
-  const [print] = await listPrints(db, { id, limit: 1 })
-  if (!print) throw new ApiError('not_found')
-  return print
-}
 
 const modelTarget = (print: PrintRun) => ({
   type: 'model',
