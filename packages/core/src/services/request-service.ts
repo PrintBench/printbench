@@ -81,6 +81,8 @@ export interface PrintRequest {
   /** For linking onward: the model page addresses models by public id. */
   modelPublicId: string | null
   modelName: string | null
+  /** The photo chosen as the model's thumbnail; it beats the file below. */
+  previewPhotoId: string | null
   /** Whichever of the model's files has a thumbnail, for the row's image. */
   thumbFileId: string | null
   modelFileId: string | null
@@ -633,6 +635,7 @@ type Row = {
   model_public_id: string | null
   model_name: string | null
   model_missing: boolean | null
+  preview_photo_id: string | null
   thumb_file_id: string | null
   model_file_id: string | null
   filename: string | null
@@ -672,6 +675,7 @@ const SELECT_REQUEST = sql`
          r.requester_id, coalesce(p.name, r.requested_by) AS requested_by, r.requested_by_user_id,
          r.model_id, m.public_id AS model_public_id, m.name AS model_name,
          (m.missing_at IS NOT NULL) AS model_missing,
+         cover.id AS preview_photo_id,
          (SELECT f.id FROM model_files f
            WHERE f.model_id = m.id AND f.thumb_state = 'ok' AND f.missing_at IS NULL
            ORDER BY f.size DESC, f.filename COLLATE "C", f.id LIMIT 1) AS thumb_file_id,
@@ -686,6 +690,7 @@ const SELECT_REQUEST = sql`
   LEFT JOIN requesters p ON p.id = r.requester_id
   LEFT JOIN print_hosts ph ON ph.id = r.print_host_id
   LEFT JOIN models m ON m.id = r.model_id
+  LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
   LEFT JOIN model_files mf ON mf.id = r.model_file_id
   LEFT JOIN shopify_order_lines so ON so.request_id = r.id
   LEFT JOIN "user" u ON u.id = r.created_by`
@@ -702,6 +707,7 @@ function toRequest(row: Row): PrintRequest {
     modelId: row.model_id,
     modelPublicId: row.model_public_id,
     modelName: row.model_name,
+    previewPhotoId: row.preview_photo_id,
     thumbFileId: row.thumb_file_id,
     modelFileId: row.model_file_id,
     filename: row.filename,

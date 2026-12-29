@@ -28,6 +28,7 @@ type Row = {
   library_name: string
   is_package: boolean
   preview_extension: string | null
+  preview_photo_id: string | null
   preview_image_file_id: string | null
   thumb_file_id: string | null
   thumb_key: string | null
@@ -64,7 +65,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
            l.name AS library_name,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            CASE WHEN selected.category = 'image' THEN selected.id END AS preview_image_file_id,
-           thumb.id AS thumb_file_id, thumb.thumb_key,
+           cover.id AS preview_photo_id, thumb.id AS thumb_file_id, thumb.thumb_key,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z
     FROM collection_models cm
     JOIN models m ON m.id = cm.model_id
@@ -72,6 +73,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
     LEFT JOIN model_files selected ON selected.id = m.preview_file_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
+    LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
     WHERE cm.collection_id = ${collection.id} AND m.missing_at IS NULL
     ORDER BY cm.position, m.name`)
 
@@ -140,6 +142,7 @@ export default async function CollectionPage({ params }: { params: Promise<{ slu
               libraryName={model.library_name}
               isPackage={model.is_package}
               previewExtension={model.preview_extension}
+              previewPhotoId={model.preview_photo_id}
               previewImageFileId={model.preview_image_file_id}
               thumbFileId={model.thumb_file_id}
               thumbKey={model.thumb_key}

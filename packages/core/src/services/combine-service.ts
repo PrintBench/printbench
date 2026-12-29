@@ -429,6 +429,12 @@ async function mergeRows(
       .where(eq(schema.modelFiles.id, file.id))
   }
 
+  // The target keeps its own thumbnail, and a model can only have one.
+  await tx
+    .update(schema.modelPhotos)
+    .set({ isCover: false })
+    .where(inArray(schema.modelPhotos.modelId, from))
+
   // One row per thing that happened, so these simply change owner.
   for (const table of [
     schema.printRuns,

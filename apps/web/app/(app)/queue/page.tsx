@@ -150,6 +150,7 @@ export default async function QueuePage({
         : null,
       modelPublicId: request.modelPublicId,
       modelMissing: request.modelMissing,
+      previewPhotoId: request.previewPhotoId,
       thumbFileId: request.thumbFileId,
       filename: request.filename,
       mine: request.createdBy === user.id,

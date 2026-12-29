@@ -7,6 +7,8 @@ import {
   assertCan,
   deletePhoto,
   getPhotoOwner,
+  modelIdByPublicId,
+  setCoverPhoto,
   updatePhoto,
 } from '@pb/core'
 import { requireUser } from '@pb/auth'
@@ -50,6 +52,31 @@ export async function editPhoto(
     return { ok: true }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not save that photo.') }
+  }
+}
+
+/**
+ * Chooses the model's thumbnail; null goes back to the default.
+ *
+ * Needs model:edit rather than ownership of the photo: this changes how the
+ * model looks to everyone, not the photo.
+ */
+export async function chooseThumbnail(publicId: string, photoId: string | null): Promise<Result> {
+  try {
+    const user = await requireUser()
+    assertCan({ id: user.id, role: user.role ?? null, banned: user.banned ?? false }, 'model:edit')
+
+    const modelId = await modelIdByPublicId(getDb(), publicId)
+    if (!modelId) return { ok: false, error: 'That model no longer exists.' }
+
+    await setCoverPhoto(getDb(), modelId, photoId)
+    await audit(user, 'model.updated', { type: 'model', id: publicId }, { changed: 'thumbnail' })
+
+    revalidatePath(`/models/${publicId}`)
+    revalidatePath('/models')
+    return { ok: true }
+  } catch (error) {
+    return { ok: false, error: describe(error, 'Could not change the thumbnail.') }
   }
 }
 

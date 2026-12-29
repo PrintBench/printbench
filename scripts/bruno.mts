@@ -34,7 +34,7 @@ interface Operation {
   security: unknown[]
   'x-required-scope'?: string
   parameters?: Parameter[]
-  requestBody?: { content: { 'application/json': { example?: unknown } } }
+  requestBody?: { content: { 'application/json'?: { example?: unknown } } }
 }
 
 interface Document {
@@ -173,7 +173,7 @@ function request(path: string, method: string, operation: Operation, order: numb
         (search && `?${search}`),
       ...(headers.length > 0 && { headers }),
       ...(params.length > 0 && { params }),
-      ...(operation.requestBody && {
+      ...(operation.requestBody?.content['application/json'] && {
         body: {
           type: 'json',
           data: JSON.stringify(operation.requestBody.content['application/json'].example, null, 2),

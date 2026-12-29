@@ -252,6 +252,14 @@ export async function updateModel(
   if (updates.name) await renameRemixSource(db, modelId, updates.name)
   if (remixSources) await replaceRemixSources(db, modelId, remixSources)
 
+  // The latest choice wins: a photo chosen earlier would otherwise hide this file.
+  if (patch.previewFileId !== undefined) {
+    await db
+      .update(schema.modelPhotos)
+      .set({ isCover: false })
+      .where(eq(schema.modelPhotos.modelId, modelId))
+  }
+
   if (patch.tags !== undefined) {
     await setModelTags(db, modelId, patch.tags)
   }

@@ -1,5 +1,5 @@
 {
-  "id": "cd1d4708-b526-40fa-97dc-403118907000",
+  "id": "4a606c24-9937-40c7-8869-a6db203f6c2b",
   "prevId": "c14134a8-7915-418d-8440-e2417ac3c9a3",
   "version": "7",
   "dialect": "postgresql",
@@ -2030,140 +2030,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.model_remix_sources": {
-      "name": "model_remix_sources",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "model_id": {
-          "name": "model_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source_model_id": {
-          "name": "source_model_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "url": {
-          "name": "url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_library": {
-          "name": "pending_library",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "pending_path": {
-          "name": "pending_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "model_remix_sources_model_source_uq": {
-          "name": "model_remix_sources_model_source_uq",
-          "columns": [
-            {
-              "expression": "model_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "source_model_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "model_remix_sources_source_idx": {
-          "name": "model_remix_sources_source_idx",
-          "columns": [
-            {
-              "expression": "source_model_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "model_remix_sources_model_id_models_id_fk": {
-          "name": "model_remix_sources_model_id_models_id_fk",
-          "tableFrom": "model_remix_sources",
-          "tableTo": "models",
-          "columnsFrom": [
-            "model_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "model_remix_sources_source_model_id_models_id_fk": {
-          "name": "model_remix_sources_source_model_id_models_id_fk",
-          "tableFrom": "model_remix_sources",
-          "tableTo": "models",
-          "columnsFrom": [
-            "source_model_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.models": {
       "name": "models",
       "schema": "",
@@ -3391,6 +3257,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "is_cover": {
+          "name": "is_cover",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "image_key": {
           "name": "image_key",
           "type": "text",
@@ -3469,6 +3342,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "model_photos_cover_uq": {
+          "name": "model_photos_cover_uq",
+          "columns": [
+            {
+              "expression": "model_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"model_photos\".\"is_cover\"",
           "concurrently": false,
           "method": "btree",
           "with": {}

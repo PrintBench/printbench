@@ -63,6 +63,8 @@ export interface SearchHit {
   creatorId: string | null
   libraryName: string
   isPackage: boolean
+  /** The photo someone chose as the thumbnail. It beats both files below. */
+  previewPhotoId: string | null
   previewImageFileId: string | null
   thumbFileId: string | null
   thumbKey: string | null
@@ -123,6 +125,7 @@ export async function searchModels(
     total_size: string
     library_name: string
     is_package: boolean
+    preview_photo_id: string | null
     preview_image_file_id: string | null
     thumb_file_id: string | null
     thumb_key: string | null
@@ -145,7 +148,7 @@ export async function searchModels(
            l.name AS library_name,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            CASE WHEN f.category = 'image' THEN f.id END AS preview_image_file_id,
-           thumb.id AS thumb_file_id, thumb.thumb_key,
+           cover.id AS preview_photo_id, thumb.id AS thumb_file_id, thumb.thumb_key,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z,
            matched.rank,
            counted.total
@@ -155,6 +158,7 @@ export async function searchModels(
     LEFT JOIN model_files f ON f.id = m.preview_file_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
+    LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
     CROSS JOIN counted
     ${order}
     LIMIT ${limit} OFFSET ${offset}
@@ -177,6 +181,7 @@ export async function searchModels(
       totalSize: Number(row.total_size),
       libraryName: row.library_name,
       isPackage: row.is_package,
+      previewPhotoId: row.preview_photo_id,
       previewImageFileId: row.preview_image_file_id,
       thumbFileId: row.thumb_file_id,
       thumbKey: row.thumb_key,

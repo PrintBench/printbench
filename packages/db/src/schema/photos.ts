@@ -1,4 +1,14 @@
-import { index, integer, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core'
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
 import { models } from './models'
 import { printRuns } from './prints'
 import { user } from './auth'
@@ -38,6 +48,14 @@ export const modelPhotos = pgTable(
 
     caption: text('caption'),
 
+    /**
+     * Chosen as the model's thumbnail, in place of whatever its files supply.
+     *
+     * A flag here rather than an id on the model: deleting the photo then puts
+     * the default thumbnail back with nothing left to clean up.
+     */
+    isCover: boolean('is_cover').notNull().default(false),
+
     /** Keys into the photo store under DATA_DIR. Both are WebP. */
     imageKey: text('image_key').notNull(),
     thumbKey: text('thumb_key').notNull(),
@@ -52,5 +70,9 @@ export const modelPhotos = pgTable(
   (t) => [
     index('model_photos_model_idx').on(t.modelId, t.createdAt),
     index('model_photos_print_idx').on(t.printRunId),
+    /** One at most per model; also what every model list joins on. */
+    uniqueIndex('model_photos_cover_uq')
+      .on(t.modelId)
+      .where(sql`${t.isCover}`),
   ],
 )

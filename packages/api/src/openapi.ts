@@ -88,6 +88,17 @@ export function buildOpenApiDocument(
       }
     }
 
+    if (contract.binaryInput) {
+      operation.requestBody = {
+        required: true,
+        content: Object.fromEntries(
+          contract.binaryInput.map((type) => [
+            type,
+            { schema: { type: 'string', format: 'binary' } },
+          ]),
+        ),
+      }
+    }
     const status = String(successStatus(contract))
     const responses: Json = {
       [status]: contract.response
@@ -174,7 +185,7 @@ function errorStatuses(contract: RouteContract): string[] {
   if (contract.params || contract.query || contract.body) {
     codes.add(ERROR_CODES.validation_failed.status)
   }
-  if (contract.body) {
+  if (contract.body || contract.binaryInput) {
     codes.add(ERROR_CODES.payload_too_large.status)
     codes.add(ERROR_CODES.unsupported_media_type.status)
   }

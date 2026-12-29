@@ -45,6 +45,7 @@ export function createPreviewPoller({
               byId.get(publicId) ?? {
                 publicId,
                 state: 'unavailable',
+                previewPhotoId: null,
                 previewImageFileId: null,
                 thumbFileId: null,
                 thumbKey: null,

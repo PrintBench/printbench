@@ -24,6 +24,8 @@ export type ModelListRow = {
   library_name: string
   is_package: boolean
   preview_extension: string | null
+  /** The photo someone chose as the thumbnail. It beats both files below. */
+  preview_photo_id: string | null
   preview_image_file_id: string | null
   thumb_file_id: string | null
   thumb_key: string | null
@@ -81,13 +83,14 @@ export async function listModelPage(
            l.name AS library_name,
            ${modelFormatSql(sql`m.id`, sql`m.preview_file_id`)} AS preview_extension,
            CASE WHEN f.category = 'image' THEN f.id END AS preview_image_file_id,
-           thumb.id AS thumb_file_id, thumb.thumb_key,
+           cover.id AS preview_photo_id, thumb.id AS thumb_file_id, thumb.thumb_key,
            geometry.bbox_x, geometry.bbox_y, geometry.bbox_z
     FROM models m
     JOIN libraries l ON l.id = m.library_id
     LEFT JOIN model_files f ON f.id = m.preview_file_id
     LEFT JOIN LATERAL (${modelGeometrySql(sql`m.id`, sql`m.preview_file_id`)}) geometry ON true
     LEFT JOIN LATERAL (${modelThumbnailSql(sql`m.id`, sql`m.preview_file_id`)}) thumb ON true
+    LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
     WHERE m.missing_at IS NULL
       ${filters}
       ${after ? sql`AND (m.name, m.id) > (${after.name}, ${after.id}::uuid)` : sql``}

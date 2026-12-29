@@ -10,6 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select } from '@/components/ui/select'
+import { previewSource } from '@/components/model/preview-source'
 import { cn } from '@/lib/cn'
 import { assignPrinter, removeRequest, setStatus } from './actions'
 import { PrinterSelect, RequestForm, type EditableRequest, type FormOptions } from './request-form'
@@ -26,6 +27,7 @@ export interface QueueRow extends EditableRequest {
   shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
   modelPublicId: string | null
   modelMissing: boolean
+  previewPhotoId: string | null
   thumbFileId: string | null
   filename: string | null
   overdue: boolean
@@ -64,6 +66,7 @@ export function RequestRow({
 
   const meta = STATUS_META[request.status]
   const Icon = meta.icon
+  const thumbnail = previewSource(request)
   const closed = request.status === 'done' || request.status === 'cancelled'
   const waiting = request.status === 'requested' || request.status === 'reprint'
 
@@ -100,10 +103,10 @@ export function RequestRow({
   return (
     <li className="flex flex-wrap items-start gap-x-4 gap-y-3 px-4 py-3">
       <div className={cn('flex min-w-0 flex-1 basis-72 items-start gap-3', closed && 'opacity-60')}>
-        {request.thumbFileId ? (
+        {thumbnail ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-            src={`/api/files/${request.thumbFileId}/thumb`}
+            src={thumbnail}
             alt=""
             className="size-12 shrink-0 rounded bg-[var(--color-surface-2)] object-cover"
           />
