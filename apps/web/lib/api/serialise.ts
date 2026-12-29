@@ -241,6 +241,7 @@ export function modelDetailView(
     tags: detail.tags,
     collections: extra.collections.map(({ id, name }) => ({ id, name })),
     links: detail.links.map((link) => ({ url: link.url, title: link.title })),
+    remixOf: detail.remixOf,
     license: hasLicense
       ? {
           name: model.license,

@@ -30,6 +30,7 @@ import { basename, slugify } from '../library/paths'
 import { planUnicodeCorrections, resolveUnicodeExclusions } from './unicode-reconciliation'
 import { refreshModelSearchVectors } from '../search/refresh'
 import { readPackageSidecar, readSidecar } from '../sidecar/sidecar'
+import { linkPendingRemixSources, restoreRemixSources } from '../services/remix-service'
 import type { LibraryLocation, StorageAdapter } from '../storage/types'
 import {
   assertLibraryScanLock,
@@ -477,6 +478,7 @@ export async function scanLibraryUnderLock(
     for (let i = 0; i < touchedModelIds.length; i += 500) {
       await refreshModelSearchVectors(db, touchedModelIds.slice(i, i + 500))
     }
+    await linkPendingRemixSources(db as Database)
 
     await db.transaction(async (tx) => {
       await tx
@@ -1575,6 +1577,12 @@ async function restoreFromSidecar(
     } else if (overwriteExisting) {
       updates.push('links')
     }
+  }
+
+  // Only a new model or an explicit restore gets here, so replacing loses nothing.
+  if (data.remixOf !== undefined) {
+    await restoreRemixSources(db as Database, modelId, data.remixOf)
+    if (data.remixOf.length > 0 || overwriteExisting) updates.push('remix sources')
   }
 
   if (data.previewFile !== undefined) {

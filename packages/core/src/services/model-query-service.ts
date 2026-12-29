@@ -6,8 +6,10 @@
  * database column names; presentation is the caller's job.
  */
 
-import { eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
+import { quickSearch } from '../search/search-service'
+import { listRemixSources, listRemixesOf, type RemixSource } from './remix-service'
 import { modelFormatSql, modelGeometrySql, modelThumbnailSql } from './model-format'
 
 export type ModelListRow = {
@@ -177,6 +179,10 @@ export interface ModelDetail {
   parentPackage: { public_id: string; name: string } | undefined
   files: ModelFileRow[]
   links: ModelLinkRow[]
+  /** What this model was made from. */
+  remixOf: RemixSource[]
+  /** Models here that were made from this one. */
+  remixes: { publicId: string; name: string }[]
   creator: string | null
   creatorId: string | null
   tags: string[]
@@ -284,8 +290,57 @@ export async function getModelDetail(db: Database, publicId: string): Promise<Mo
     parentPackage,
     files: files.rows,
     links: links.rows,
+    remixOf: await listRemixSources(db, model.id),
+    remixes: await listRemixesOf(db, model.id),
     creator: meta.rows[0]?.creator ?? null,
     creatorId: meta.rows[0]?.creator_id ?? null,
     tags: meta.rows[0]?.tags ?? [],
   }
+}
+
+/** A model offered in a picker, with enough to tell it from another of the same name. */
+export interface ModelChoice {
+  publicId: string
+  name: string
+  libraryName: string
+  path: string
+}
+
+/** Models to pick from: a search, or the newest when nothing is typed. */
+export async function listModelChoices(
+  db: Database,
+  query: string,
+  where: SQL | undefined,
+): Promise<ModelChoice[]> {
+  const typed = query.trim() !== ''
+  const hits = typed
+    ? (await quickSearch(db, query, 40)).filter((hit) => hit.kind === 'model').map((hit) => hit.id)
+    : []
+  if (typed && hits.length === 0) return []
+
+  const rows = await db
+    .select({
+      id: schema.models.id,
+      publicId: schema.models.publicId,
+      name: schema.models.name,
+      libraryName: schema.libraries.name,
+      path: schema.models.path,
+    })
+    .from(schema.models)
+    .innerJoin(schema.libraries, eq(schema.libraries.id, schema.models.libraryId))
+    .where(
+      and(
+        isNull(schema.models.missingAt),
+        typed ? inArray(schema.models.id, hits) : undefined,
+        where,
+      ),
+    )
+    .orderBy(desc(schema.models.createdAt), schema.models.name)
+    .limit(typed ? 40 : 8)
+
+  // The search's own ranking, which the IN above does not keep.
+  if (typed) rows.sort((a, b) => hits.indexOf(a.id) - hits.indexOf(b.id))
+  return rows
+    .slice(0, 8)
+    .map(({ publicId, name, libraryName, path }) => ({ publicId, name, libraryName, path }))
 }

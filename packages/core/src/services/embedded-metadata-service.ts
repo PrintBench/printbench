@@ -7,6 +7,7 @@ import { readPackageSidecar, readSidecar } from '../sidecar/sidecar'
 import { createStorageAdapter } from '../storage/factory'
 import { resolveLibraryLocation } from './s3-connection-service'
 import { setModelTags, syncSidecar, updateModel, type ModelPatch } from './model-service'
+import { listRemixSources } from './remix-service'
 
 /** Structural contract: core does not depend on the mesh/image decoder package. */
 export interface EmbeddedModelMetadata {
@@ -139,7 +140,9 @@ export async function applyEmbeddedModelMetadata(
       // Uploads defer writing until analysis finishes, even when the 3MF adds
       // nothing. A creator-only upload leaves the tag state unchanged.
       deferredSidecar =
-        row.model.embeddedMetadataState === 'pending_upload_tags' || !!row.model.creatorId
+        row.model.embeddedMetadataState === 'pending_upload_tags' ||
+        !!row.model.creatorId ||
+        (await listRemixSources(tx, modelId)).length > 0
       return { applied: false, reason: 'The project contains no missing descriptive fields.' }
     }
     // Disk writes wait until commit; a database rollback cannot leave metadata

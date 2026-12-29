@@ -508,6 +508,7 @@ async function runMakerWorldImport(
             await applyUploadMetadata(tx, [imported.id], {
               tags: metadata.tags,
               collections: metadata.collections,
+              remixOf: metadata.remixOf,
             })
             await tx
               .update(schema.modelImports)

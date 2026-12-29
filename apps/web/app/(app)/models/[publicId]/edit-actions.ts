@@ -2,7 +2,7 @@
 
 import { eq, sql } from 'drizzle-orm'
 import { revalidatePath } from 'next/cache'
-import { PolicyError, assertCan, updateModel } from '@pb/core'
+import { PolicyError, assertCan, updateModel, type RemixSourceInput } from '@pb/core'
 import { requireUser } from '@pb/auth'
 import { getDb, schema } from '@pb/db'
 import { audit } from '@/lib/audit'
@@ -29,6 +29,7 @@ export async function saveModel(
     creator?: string | null
     tags?: string[]
     links?: { title?: string | null; url: string }[]
+    remixOf?: RemixSourceInput[]
     previewFileId?: string | null
   },
 ): Promise<Result> {

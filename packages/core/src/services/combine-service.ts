@@ -1,16 +1,17 @@
-import { and, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import type { Database } from '@pb/db'
 import { schema } from '@pb/db'
 import { COMMON_SUBFOLDERS } from '../library/grouping'
 import { extensionOf, isImage } from '../library/media-types'
 import { basename, dirname, isIgnoredName, joinPath, segments, stemOf } from '../library/paths'
-import { quickSearch } from '../search/search-service'
 import { refreshModelSearchVectors } from '../search/refresh'
 import { moveFile } from '../storage/move'
 import type { StorageAdapter } from '../storage/types'
 import { emitEvent, modelHref } from '../webhooks/emit'
+import { listModelChoices, type ModelChoice } from './model-query-service'
 import { syncSidecar } from './model-service'
 import { clearSourceFolder } from './move-service'
+import { listRemixesOf, mergeRemixSources } from './remix-service'
 
 /**
  * Making several files one model.
@@ -395,6 +396,8 @@ export async function mergeModels(
   }
   await refreshModelSearchVectors(db, [targetId])
   await syncSidecar(db, targetId)
+  // Theirs say where the model they came from is, and that has changed.
+  for (const remix of await listRemixesOf(db, targetId)) await syncSidecar(db, remix.id)
   await emitEvent(db, 'model.updated', {
     id: targetId,
     publicId: target.publicId,
@@ -475,6 +478,8 @@ async function mergeRows(
     ORDER BY source.name, link.position
     ON CONFLICT DO NOTHING`)
 
+  await mergeRemixSources(tx, target.id, from)
+
   await tx
     .update(schema.models)
     .set({
@@ -510,12 +515,7 @@ async function putBack(
   return stranded
 }
 
-export interface MergeCandidate {
-  publicId: string
-  name: string
-  libraryName: string
-  path: string
-}
+export type MergeCandidate = ModelChoice
 
 /** Models that could be merged into this one: a search, or the newest when nothing is typed. */
 export async function listMergeCandidates(
@@ -523,38 +523,14 @@ export async function listMergeCandidates(
   targetId: string,
   query: string,
 ): Promise<MergeCandidate[]> {
-  const typed = query.trim() !== ''
-  const hits = typed
-    ? (await quickSearch(db, query, 40)).filter((hit) => hit.kind === 'model').map((hit) => hit.id)
-    : []
-  if (typed && hits.length === 0) return []
-
-  const rows = await db
-    .select({
-      id: schema.models.id,
-      publicId: schema.models.publicId,
-      name: schema.models.name,
-      libraryName: schema.libraries.name,
-      path: schema.models.path,
-    })
-    .from(schema.models)
-    .innerJoin(schema.libraries, eq(schema.libraries.id, schema.models.libraryId))
-    .where(
-      and(
-        ne(schema.models.id, targetId),
-        eq(schema.models.isPackage, false),
-        isNull(schema.models.missingAt),
-        isNull(schema.libraries.removalMode),
-        or(eq(schema.libraries.kind, 'managed'), eq(schema.libraries.allowWrites, true)),
-        typed ? inArray(schema.models.id, hits) : undefined,
-      ),
-    )
-    .orderBy(desc(schema.models.createdAt), schema.models.name)
-    .limit(typed ? 40 : 8)
-
-  // The search's own ranking, which the IN above does not keep.
-  if (typed) rows.sort((a, b) => hits.indexOf(a.id) - hits.indexOf(b.id))
-  return rows
-    .slice(0, 8)
-    .map(({ publicId, name, libraryName, path }) => ({ publicId, name, libraryName, path }))
+  return listModelChoices(
+    db,
+    query,
+    and(
+      ne(schema.models.id, targetId),
+      eq(schema.models.isPackage, false),
+      isNull(schema.libraries.removalMode),
+      or(eq(schema.libraries.kind, 'managed'), eq(schema.libraries.allowWrites, true)),
+    ),
+  )
 }

@@ -34,6 +34,20 @@ export function isValidIsoDate(value: string): boolean {
   )
 }
 
+export function isWebUrl(value: string): boolean {
+  return URL.canParse(value) && /^https?:$/.test(new URL(value).protocol)
+}
+
+const remixSourceSchema = z.object({
+  name: z.string().trim().min(1).max(500),
+  url: z.string().max(2000).optional(),
+  /** Name of the library holding the original, when it is not this model's own. */
+  library: z.string().max(500).optional(),
+  /** Where the original is in that library. Absent when it is not in one. */
+  path: z.string().max(4000).optional(),
+})
+export type SidecarRemixSource = z.infer<typeof remixSourceSchema>
+
 const sidecarSchema = z.object({
   version: z.number().int().positive(),
   /** Written for humans opening the file; never read back. */
@@ -56,6 +70,8 @@ const sidecarSchema = z.object({
     .array(z.object({ url: z.string().max(2000), title: z.string().max(300).optional() }))
     .max(50)
     .optional(),
+  /** What this model is a remix of. */
+  remixOf: z.array(remixSourceSchema).max(20).optional(),
   /** Model-relative path of the file chosen as the preview. */
   previewFile: z.string().max(1000).nullable().optional(),
 })
@@ -73,6 +89,7 @@ export interface SidecarContent {
   creator?: string | null
   tags?: string[]
   links?: { url: string; title?: string }[]
+  remixOf?: SidecarRemixSource[]
   previewFile?: string | null
 }
 
@@ -220,6 +237,12 @@ export function sidecarUnchanged(existing: SidecarContent | null, next: SidecarC
       links: [...(content.links ?? [])]
         .map((link) => ({ url: link.url, title: link.title ?? null }))
         .sort((a, b) => a.url.localeCompare(b.url)),
+      remixOf: (content.remixOf ?? []).map((source) => [
+        source.name,
+        source.url ?? null,
+        source.library ?? null,
+        source.path ?? null,
+      ]),
       previewFile: content.previewFile ?? null,
     })
   return normalize(existing) === normalize(next)

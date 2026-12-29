@@ -1667,7 +1667,7 @@
       "patch": {
         "operationId": "updateModel",
         "summary": "Change a model's details",
-        "description": "Fields left out are unchanged; `null` clears. `tags` and `links` replace the whole set. A creator or tag named that does not exist yet is created. Where the library allows it, the change is also written to the sidecar file beside the model.",
+        "description": "Fields left out are unchanged; `null` clears. `tags`, `links` and `remixOf` replace the whole set. A creator or tag named that does not exist yet is created. Where the library allows it, the change is also written to the sidecar file beside the model.",
         "tags": ["Models"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "model:write",
@@ -1710,6 +1710,18 @@
                         }
                       },
                       "required": ["url"]
+                    }
+                  },
+                  "remixOf": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "publicId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+                        "url": { "type": "string", "maxLength": 2000, "format": "uri" }
+                      }
                     }
                   },
                   "license": {
@@ -9636,6 +9648,18 @@
               "required": ["url", "title"]
             }
           },
+          "remixOf": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "publicId": { "type": ["string", "null"] },
+                "name": { "type": "string" },
+                "url": { "type": ["string", "null"] }
+              },
+              "required": ["publicId", "name", "url"]
+            }
+          },
           "license": {
             "anyOf": [
               {
@@ -9697,6 +9721,7 @@
           "missing",
           "tags",
           "links",
+          "remixOf",
           "license",
           "parentPackage",
           "liked",

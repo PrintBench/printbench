@@ -4,6 +4,7 @@ import { schema, type Database } from '@pb/db'
 import type { ScanOutcome } from '../scan/scan-service'
 import { createCollection } from './browse-service'
 import { bulkUpdateModels, syncSidecar } from './model-service'
+import { addRemixSources, remixSourcesSchema } from './remix-service'
 
 export const uploadMetadataSchema = z.object({
   creator: z.string().trim().min(1).max(225).optional(),
@@ -16,6 +17,8 @@ export const uploadMetadataSchema = z.object({
       }),
     )
     .max(50),
+  /** Optional: uploads begun before an upgrade are stored without it. */
+  remixOf: remixSourcesSchema.optional(),
 })
 export type UploadMetadata = z.infer<typeof uploadMetadataSchema>
 
@@ -70,6 +73,7 @@ export async function applyUploadMetadata(db: Database, ids: string[], metadata:
         { upload: true },
       )
     }
+    if (metadata.remixOf?.length) await addRemixSources(db, batch, metadata.remixOf)
     for (const collectionId of groups) {
       await db
         .insert(collectionModels)
@@ -127,7 +131,7 @@ export async function finishUploadMetadata(
       if (!ids.length) return []
       const metadata = uploadMetadataSchema.parse(upload.uploadMetadata)
       await applyUploadMetadata(tx, ids, metadata)
-      return metadata.creator || metadata.tags.length ? ids : []
+      return metadata.creator || metadata.tags.length || metadata.remixOf?.length ? ids : []
     })
     if (!changed.length) continue
     // A sidecar written before 3MF analysis would suppress embedded details.

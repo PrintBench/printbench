@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
+import type { RemixSourceInput } from '@pb/core'
+import { useRemixField } from '@/components/model/remix-field'
 import { cn } from '@/lib/cn'
 import { loadSuggestions, saveModel } from './edit-actions'
 
@@ -58,6 +60,7 @@ export interface ModelEditorProps {
     creator: string | null
     tags: string[]
     links: { title: string | null; url: string }[]
+    remixOf: RemixSourceInput[]
   }
   canEdit: boolean
 }
@@ -87,6 +90,8 @@ export function ModelEditor({ publicId, initial, canEdit }: ModelEditorProps) {
       url: link.url,
     })),
   )
+
+  const remix = useRemixField(initial.remixOf, publicId)
 
   const [suggestions, setSuggestions] = useState<{ tags: string[]; creators: string[] }>({
     tags: [],
@@ -136,6 +141,9 @@ export function ModelEditor({ publicId, initial, canEdit }: ModelEditorProps) {
             url: link.url.trim(),
           }))
           .filter((link) => link.url !== ''),
+        // Left out when untouched: one restored from a sidecar may still be waiting for a
+        // scan to find its original, and sending it back would drop where to look.
+        ...(remix.changed ? { remixOf: remix.sources } : {}),
       })
       if (!result.ok) {
         setError(result.error)
@@ -296,6 +304,8 @@ export function ModelEditor({ publicId, initial, canEdit }: ModelEditorProps) {
                 className="w-full rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2 text-sm focus:border-[var(--color-accent)]"
               />
             </Field>
+
+            {remix.field}
 
             <div className="space-y-2 border-y-2 border-[var(--color-border)] py-4">
               <div>

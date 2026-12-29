@@ -15,6 +15,14 @@ import {
   type SidecarContent,
 } from '../sidecar/sidecar'
 import { createStorageAdapter } from '../storage/factory'
+import {
+  remixSourcesForSidecar,
+  remixSourcesSchema,
+  renameRemixSource,
+  replaceRemixSources,
+  resolveRemixSources,
+  type RemixSourceInput,
+} from './remix-service'
 import { resolveLibraryLocation } from './s3-connection-service'
 
 /**
@@ -39,6 +47,8 @@ export interface ModelPatch {
   tags?: string[]
   /** Full replacement set of external links, preserved in display order. */
   links?: { title?: string | null; url: string }[]
+  /** Full replacement set of the models this one is a remix of. */
+  remixOf?: RemixSourceInput[]
   previewFileId?: string | null
 }
 
@@ -218,7 +228,29 @@ export async function updateModel(
     }
   }
 
+  let remixSources: Awaited<ReturnType<typeof resolveRemixSources>>['resolved'] | undefined
+  if (patch.remixOf !== undefined) {
+    const parsed = remixSourcesSchema.safeParse(patch.remixOf)
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0]!.message, sidecarWritten: false }
+    }
+    const { resolved, missing } = await resolveRemixSources(db, parsed.data)
+    if (missing > 0) {
+      return {
+        ok: false,
+        error: 'A model this is a remix of no longer exists.',
+        sidecarWritten: false,
+      }
+    }
+    if (resolved.some((source) => source.sourceModelId === modelId)) {
+      return { ok: false, error: 'A model cannot be a remix of itself.', sidecarWritten: false }
+    }
+    remixSources = resolved
+  }
+
   await db.update(schema.models).set(updates).where(eq(schema.models.id, modelId))
+  if (updates.name) await renameRemixSource(db, modelId, updates.name)
+  if (remixSources) await replaceRemixSources(db, modelId, remixSources)
 
   // The latest choice wins: a photo chosen earlier would otherwise hide this file.
   if (patch.previewFileId !== undefined) {
@@ -489,6 +521,7 @@ export async function buildSidecarContent(db: Database, modelId: string): Promis
       url: link.url,
       ...(link.title ? { title: link.title } : {}),
     })),
+    remixOf: await remixSourcesForSidecar(db, modelId),
     previewFile: row.preview_file,
   }
 }
