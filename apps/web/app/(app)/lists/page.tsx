@@ -55,6 +55,7 @@ export default async function LikedPage() {
               libraryName={model.libraryName}
               isPackage={model.isPackage}
               previewExtension={model.previewExtension}
+              previewPhotoId={model.previewPhotoId}
               previewImageFileId={model.previewImageFileId}
               thumbFileId={model.thumbFileId}
               thumbKey={model.thumbKey}

@@ -21,6 +21,7 @@ export function ModelGrid({ models }: { models: SearchHit[] }) {
           libraryName={model.libraryName}
           previewExtension={model.previewExtension}
           isPackage={model.isPackage}
+          previewPhotoId={model.previewPhotoId}
           previewImageFileId={model.previewImageFileId}
           thumbFileId={model.thumbFileId}
           thumbKey={model.thumbKey}
