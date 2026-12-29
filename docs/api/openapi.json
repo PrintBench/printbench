@@ -6594,7 +6594,7 @@
       "get": {
         "operationId": "getPrinterStatus",
         "summary": "Ask a printer whether it is online",
-        "description": "Contacts the printer now, waiting up to ten seconds, and updates its `lastSeenAt`. For a `bambu` printer it answers with the latest report from Bambu Cloud instead. A `reference` printer has nothing to ask, so the answer is 409. Needs the role that may send files to printers.",
+        "description": "Contacts the printer now, waiting up to ten seconds, and updates its `lastSeenAt`. For a `bambu` printer it answers with the latest report from Bambu Cloud instead, including its nozzle and bed temperatures while it is online. A `reference` printer has nothing to ask, so the answer is 409. Needs the role that may send files to printers.",
         "tags": ["Printers"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "printer:send",
@@ -6620,9 +6620,24 @@
                   "properties": {
                     "online": { "type": "boolean" },
                     "state": { "type": ["string", "null"] },
-                    "version": { "type": ["string", "null"] }
+                    "version": { "type": ["string", "null"] },
+                    "temperatures": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "nozzle": { "type": ["number", "null"] },
+                            "nozzleTarget": { "type": ["number", "null"] },
+                            "bed": { "type": ["number", "null"] },
+                            "bedTarget": { "type": ["number", "null"] }
+                          },
+                          "required": ["nozzle", "nozzleTarget", "bed", "bedTarget"]
+                        },
+                        { "type": "null" }
+                      ]
+                    }
                   },
-                  "required": ["online", "state", "version"]
+                  "required": ["online", "state", "version", "temperatures"]
                 }
               }
             }

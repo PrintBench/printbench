@@ -1,12 +1,13 @@
 'use client'
 
 import { useEffect, useState, useTransition } from 'react'
-import { Camera, Printer } from 'lucide-react'
-import type { BambuDashboardPrinter } from '@pb/core/bambu-monitor'
+import { Camera, Heater, Printer, Thermometer, type LucideIcon } from 'lucide-react'
+import type { BambuDashboardPrinter, BambuTemperatures } from '@pb/core/bambu-monitor'
 import type { CameraTile } from '@pb/core/camera-pictures'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { cn } from '@/lib/cn'
 import { demoPrinterStatus } from '@/lib/demo-printer-status'
 import { requestCameraPicture } from './camera-actions'
 
@@ -132,7 +133,7 @@ function PrinterStatus({
         {simulated && <Badge>Simulated</Badge>}
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {printers.map(({ id, name, model, availability, snapshot, reportAt }) => {
+        {printers.map(({ id, name, model, availability, snapshot, temperatures, reportAt }) => {
           const status = unavailable
             ? 'unknown'
             : availability === 'online'
@@ -149,8 +150,15 @@ function PrinterStatus({
             showJob && status !== 'finished' && status !== 'failed'
               ? snapshot?.minutesRemaining
               : null
-          return (
-            <Card key={id} className="min-w-0 p-4">
+          // Readings are only current while the printer reports, so they go with its status.
+          const readings =
+            status !== 'unknown' &&
+            availability === 'online' &&
+            (temperatures?.nozzle != null || temperatures?.bed != null)
+              ? temperatures
+              : null
+          const card = (
+            <Card key={id} className={cn('min-w-0 p-4', readings && 'sm:col-span-2 lg:col-span-1')}>
               <div className="flex items-start gap-3">
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--color-surface-2)] text-[var(--color-ink-muted)]">
                   <Printer aria-hidden className="size-4" />
@@ -206,9 +214,75 @@ function PrinterStatus({
               )}
             </Card>
           )
+          if (!readings) return card
+          // A row of its own keeps each printer's temperatures beside its status.
+          return (
+            <div
+              key={id}
+              role="group"
+              aria-label={name}
+              className="col-span-full grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            >
+              {card}
+              <TemperatureCard
+                label="Nozzle"
+                printer={name}
+                icon={Thermometer}
+                current={readings.nozzle}
+                target={readings.nozzleTarget}
+              />
+              <TemperatureCard
+                label="Bed"
+                printer={name}
+                icon={Heater}
+                current={readings.bed}
+                target={readings.bedTarget}
+              />
+            </div>
+          )
         })}
       </div>
     </section>
+  )
+}
+
+function formatTemperature(value: number) {
+  return `${Math.round(value)} °C`
+}
+
+function TemperatureCard({
+  label,
+  printer,
+  icon: Icon,
+  current,
+  target,
+}: {
+  label: string
+  printer: string
+  icon: LucideIcon
+  current: BambuTemperatures['nozzle']
+  target: BambuTemperatures['nozzleTarget']
+}) {
+  return (
+    <Card className="min-w-0 self-start p-4">
+      <div className="flex items-start gap-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] bg-[var(--color-surface-2)] text-[var(--color-ink-muted)]">
+          <Icon aria-hidden className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <h3 className="text-sm font-medium">{label}</h3>
+          <p className="break-words text-xs text-[var(--color-ink-muted)]">{printer}</p>
+        </div>
+      </div>
+      <p className="mt-3 text-2xl font-semibold tabular-nums">
+        {current == null ? '—' : formatTemperature(current)}
+      </p>
+      {target != null && (
+        <p className="mt-1 text-xs tabular-nums text-[var(--color-ink-muted)]">
+          {target > 0 ? `Target ${formatTemperature(target)}` : 'Heater off'}
+        </p>
+      )}
+    </Card>
   )
 }
 

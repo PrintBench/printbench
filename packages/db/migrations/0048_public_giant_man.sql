@@ -1,0 +1,1 @@
+ALTER TABLE "bambu_cloud_status" ADD COLUMN "temperatures" jsonb;

@@ -162,11 +162,13 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
       progress: 54,
       minutesRemaining: 23,
     } as const
+    const temperatures = { nozzle: 219.7, nozzleTarget: 220, bed: 65, bedTarget: 65 }
     const row = {
       printerId: id,
       connectionGeneration: account!.generation,
       availability: 'online',
       snapshot,
+      temperatures,
       reportAt,
       updatedAt: reportAt,
     } as const
@@ -182,12 +184,13 @@ describe('Bambu Cloud monitoring settings', { tags: ['integration'] }, () => {
     expect(await readBambuDashboard(db)).toMatchObject([{ availability: 'waiting' }])
     await writeBambuWorkerStatus(db, account!.generation, [row])
     const dashboard = await readBambuDashboard(db)
-    expect(dashboard).toMatchObject([{ availability: 'online', snapshot }])
+    expect(dashboard).toMatchObject([{ availability: 'online', snapshot, temperatures }])
     expect((await readBambuMonitorSettings(db)).brokerStatus).toBe('connected')
     expect(JSON.stringify(dashboard)).not.toContain(serial)
     expect(JSON.stringify(dashboard)).not.toContain(token)
+    // Readings from a printer no longer heard from are not current either.
     expect(await readBambuDashboard(db, new Date(reportAt.getTime() + 130_000))).toMatchObject([
-      { availability: 'stale', snapshot: null },
+      { availability: 'stale', snapshot: null, temperatures: null },
     ])
     await writeBambuWorkerStatus(db, account!.generation, [
       { ...row, availability: 'broker-unreachable' },

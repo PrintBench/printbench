@@ -64,7 +64,8 @@ export const getPrinterStatus = defineContract({
   summary: 'Ask a printer whether it is online',
   description:
     'Contacts the printer now, waiting up to ten seconds, and updates its `lastSeenAt`. For a ' +
-    '`bambu` printer it answers with the latest report from Bambu Cloud instead. A `reference` ' +
+    '`bambu` printer it answers with the latest report from Bambu Cloud instead, including its ' +
+    'nozzle and bed temperatures while it is online. A `reference` ' +
     'printer has nothing to ask, so the answer is 409. ' +
     'Needs the role that may send files to printers.',
   access: { scope: 'printer:send', action: 'printhost:send' },
@@ -75,6 +76,18 @@ export const getPrinterStatus = defineContract({
     state: z.string().nullable(),
     /** Its firmware or host software version, when it says. */
     version: z.string().nullable(),
+    /**
+     * Degrees Celsius, as a `bambu` printer last reported them. Null for other printers and
+     * while a `bambu` one is not online. A target of 0 means that heater is off.
+     */
+    temperatures: z
+      .object({
+        nozzle: z.number().nullable(),
+        nozzleTarget: z.number().nullable(),
+        bed: z.number().nullable(),
+        bedTarget: z.number().nullable(),
+      })
+      .nullable(),
   }),
 })
 

@@ -15,6 +15,7 @@ import {
   writeBambuWorkerStatus,
   type BambuAvailability,
   type BambuSnapshot,
+  type BambuTemperatures,
 } from '@pb/core/bambu-monitor'
 import { readBambuPrintEvents, type BambuPrintEvent } from '@pb/core/bambu-print-events'
 import {
@@ -47,6 +48,9 @@ export type Printer = Config['printers'][number] & {
   availability: BambuAvailability
   status: BambuPrintStatus | null
   reportAt: Date | null
+  temperatures: BambuTemperatures | null
+  /** When a report last carried a temperature. */
+  temperaturesAt: Date | null
   snapshotDue: number | null
   /** The finished print being shown, until a later check confirms nothing has followed it. */
   finished: { at: number; jobId: string | null; subtaskId: string | null; settled: boolean } | null
@@ -141,6 +145,28 @@ export function publishedSnapshot({ status, finished }: Printer): BambuSnapshot 
   return snapshotOf(status)
 }
 
+const noTemperatures: BambuTemperatures = {
+  nozzle: null,
+  nozzleTarget: null,
+  bed: null,
+  bedTarget: null,
+}
+
+/**
+ * Most reports name only the temperatures that changed. After a gap one may have
+ * changed unheard, a target most of all, so the readings start again from nothing.
+ */
+function updateTemperatures(printer: Printer, temperatures: Partial<BambuTemperatures>, now: Date) {
+  if (Object.keys(temperatures).length === 0) return
+  const recent =
+    printer.temperaturesAt && now.getTime() - printer.temperaturesAt.getTime() < BASELINE_MAX_AGE_MS
+  printer.temperatures = {
+    ...((recent && printer.temperatures) || noTemperatures),
+    ...temperatures,
+  }
+  printer.temperaturesAt = now
+}
+
 export function handleReport(printer: Printer, payload: Buffer, now = new Date()) {
   // A report after a long gap needs a new baseline. A short reconnect can
   // recover immediately from progress-only deltas for the same job.
@@ -152,6 +178,12 @@ export function handleReport(printer: Printer, payload: Buffer, now = new Date()
   if (!report) return
   printer.changed = true
   printer.offline = report.type === 'offline'
+  if (report.type === 'status' || report.type === 'heartbeat')
+    updateTemperatures(printer, report.temperatures, now)
+  else {
+    printer.temperatures = null
+    printer.temperaturesAt = null
+  }
   if (report.type === 'status') {
     printer.status = report.status
     // Only a state in this report counts, not one carried over from an earlier report.
@@ -305,6 +337,7 @@ export function startBambuMonitor(
           // Only shown while the printer is online, so with no current status
           // it can hold the last known job for a restarted worker to go on from.
           snapshot: publishedSnapshot(printer) ?? printer.job,
+          temperatures: printer.temperatures,
           reportAt: printer.reportAt,
           offline: printer.offline,
           updatedAt: stopping ? new Date(0) : now,
@@ -463,6 +496,8 @@ export function startBambuMonitor(
             availability: 'waiting',
             status: null,
             reportAt: null,
+            temperatures: null,
+            temperaturesAt: null,
             snapshotDue: null,
             finished: null,
             changed: true,

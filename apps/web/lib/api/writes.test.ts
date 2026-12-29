@@ -118,6 +118,46 @@ describe('API writes', { tags: ['integration'] }, () => {
     expect(refused.body.detail).toContain('already in that library')
   })
 
+  it('gives the latest temperatures of a Bambu printer it follows', async () => {
+    const db = getDb()
+    const serial = 'APITEST' + randomUUID().slice(0, 8).toUpperCase()
+    const [connection] = await db
+      .insert(schema.bambuCloudConnection)
+      .values({ id: 'instance', mqttUsername: 'u_1', credentials: 'unread' })
+      .onConflictDoUpdate({ target: schema.bambuCloudConnection.id, set: { mqttUsername: 'u_1' } })
+      .returning()
+    const [printer] = await db
+      .insert(schema.bambuCloudPrinters)
+      .values({ serial, name: 'API ' + serial, selected: true, watchedSince: new Date() })
+      .returning()
+    const id = randomUUID()
+    await db
+      .insert(schema.printHosts)
+      .values({ id, name: 'API ' + serial, manufacturer: 'Bambu Lab', bambuSerial: serial })
+    const temperatures = { nozzle: 219.7, nozzleTarget: 220, bed: 65, bedTarget: 65 }
+    await db.insert(schema.bambuCloudStatus).values({
+      printerId: printer!.id,
+      connectionGeneration: connection!.generation,
+      availability: 'online',
+      snapshot: { state: 'printing', jobName: 'Part', progress: 10, minutesRemaining: 30 },
+      temperatures,
+      reportAt: new Date(),
+      updatedAt: new Date(),
+    })
+    try {
+      const status = await send(printerStatus, 'GET', tokens.printers!, undefined, {
+        params: { id },
+      })
+      expect(status.body).toEqual({ online: true, state: 'printing', version: null, temperatures })
+    } finally {
+      await db.delete(schema.printHosts).where(eq(schema.printHosts.id, id))
+      await db
+        .delete(schema.bambuCloudPrinters)
+        .where(eq(schema.bambuCloudPrinters.id, printer!.id))
+      await db.delete(schema.bambuCloudConnection)
+    }
+  })
+
   it('lists a printer with no connection as one that takes no files', async () => {
     const id = randomUUID()
     await getDb()

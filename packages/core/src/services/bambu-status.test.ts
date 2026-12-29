@@ -112,6 +112,41 @@ describe('Bambu print reports', () => {
     expect(next.status).toMatchObject({ state: 'printing', subtaskName: null })
   })
 
+  it.each([
+    ['whole degrees', { nozzle_temper: 220, bed_temper: 65 }, { nozzle: 220, bed: 65 }],
+    [
+      'fractions, rounded to a tenth',
+      { nozzle_temper: 219.6875, nozzle_target_temper: 220.0 },
+      { nozzle: 219.7, nozzleTarget: 220 },
+    ],
+    [
+      'numbers sent as text',
+      { bed_temper: '64.5', bed_target_temper: '0' },
+      { bed: 64.5, bedTarget: 0 },
+    ],
+    [
+      'misread values, which are left out',
+      {
+        nozzle_temper: 9_999,
+        bed_temper: 'hot',
+        nozzle_target_temper: null,
+        bed_target_temper: '',
+      },
+      {},
+    ],
+  ])('reads temperatures given as %s', (_name, fields, expected) => {
+    const payload = Buffer.from(
+      JSON.stringify({ print: { command: 'push_status', msg: 1, ...fields } }),
+    )
+    expect(readBambuReport(payload, null)).toEqual({ type: 'heartbeat', temperatures: expected })
+  })
+
+  it('reads temperatures that arrive alongside print status', () => {
+    const report = status({ msg: 1, gcode_state: 'RUNNING', nozzle_temper: 215 })
+    expect(report.status.state).toBe('printing')
+    expect(report.temperatures).toEqual({ nozzle: 215 })
+  })
+
   it('ignores malformed telemetry and recognises printer disconnect events', () => {
     expect(readBambuReport(Buffer.from('{'), null)).toBeNull()
     expect(

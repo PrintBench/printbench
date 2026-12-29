@@ -45,6 +45,16 @@ export const bambuCloudStatus = pgTable('bambu_cloud_status', {
     progress: number | null
     minutesRemaining: number | null
   }>(),
+  /**
+   * Live temperatures in °C, kept apart from the snapshot because a restarted
+   * worker goes on from the snapshot's job and has no use for old readings.
+   */
+  temperatures: jsonb('temperatures').$type<{
+    nozzle: number | null
+    nozzleTarget: number | null
+    bed: number | null
+    bedTarget: number | null
+  }>(),
   reportAt: timestamp('report_at', { withTimezone: true }),
   /** The printer last said it was off, which an outage can hide from `availability`. */
   offline: boolean('offline').notNull().default(false),
