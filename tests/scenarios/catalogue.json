@@ -482,7 +482,7 @@
     },
     {
       "id": "PRINTER-002",
-      "title": "I opt in to Bambu Cloud and members can follow the current job on Home",
+      "title": "I opt in to Bambu Cloud and members can follow the current job and the nozzle and bed temperatures on Home",
       "persona": "admin",
       "tier": "nightly",
       "deployments": ["compose"],

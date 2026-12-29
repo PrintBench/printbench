@@ -465,6 +465,7 @@ export async function seedPrinter(db: Database) {
       progress: 62,
       minutesRemaining: 47,
     },
+    temperatures: { nozzle: 220, nozzleTarget: 220, bed: 65, bedTarget: 65 },
     reportAt: new Date(),
     updatedAt: new Date(),
   })

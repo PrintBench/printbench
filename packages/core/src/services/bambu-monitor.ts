@@ -31,12 +31,15 @@ const publicPrinter = { id: printers.id, name: bambuPrinterName, model: printers
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type BambuAvailability = (typeof statuses.$inferSelect)['availability']
 export type BambuSnapshot = NonNullable<(typeof statuses.$inferSelect)['snapshot']>
+export type BambuTemperatures = NonNullable<(typeof statuses.$inferSelect)['temperatures']>
 export type BambuDashboardPrinter = {
   id: string
   name: string
   model: string | null
   availability: Exclude<BambuAvailability, 'broker-unreachable' | 'broker-disconnected'>
   snapshot: BambuSnapshot | null
+  /** Null unless the printer is online and has reported them. */
+  temperatures: BambuTemperatures | null
   reportAt: string | null
 }
 
@@ -222,6 +225,7 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
       hasCredentials: sql<boolean>`${connection.credentials} is not null`,
       availability: statuses.availability,
       snapshot: statuses.snapshot,
+      temperatures: statuses.temperatures,
       reportAt: statuses.reportAt,
       heartbeat: statuses.updatedAt,
     })
@@ -253,6 +257,7 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
       hasCredentials,
       availability,
       snapshot,
+      temperatures,
       reportAt,
       heartbeat,
     }) => {
@@ -285,6 +290,7 @@ async function readBambuPrinterStatus(db: Database, now: Date, includeUnselected
         overdue,
         availability: current,
         snapshot: current === 'online' ? snapshot : null,
+        temperatures: current === 'online' ? temperatures : null,
         reportAt: reportAt?.toISOString() ?? null,
         workerMissed,
       }
@@ -409,6 +415,7 @@ export async function writeBambuWorkerStatus(
             connectionGeneration: sql`excluded.connection_generation`,
             availability: sql`excluded.availability`,
             snapshot: sql`excluded.snapshot`,
+            temperatures: sql`excluded.temperatures`,
             reportAt: sql`excluded.report_at`,
             offline: sql`excluded.offline`,
             updatedAt: sql`excluded.updated_at`,

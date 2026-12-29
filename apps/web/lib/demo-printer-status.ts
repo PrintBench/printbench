@@ -18,6 +18,13 @@ export function demoPrinterStatus(now = Date.now()): BambuDashboardPrinter {
       progress: Math.floor((elapsedMinutes / PRINT_DURATION_MINUTES) * 100),
       minutesRemaining: PRINT_DURATION_MINUTES - elapsedMinutes,
     },
+    // Close to the targets, as a printer mid-print reads.
+    temperatures: {
+      nozzle: 219 + (Math.floor(now / 10_000) % 3),
+      nozzleTarget: 220,
+      bed: 65,
+      bedTarget: 65,
+    },
     reportAt: null,
   }
 }

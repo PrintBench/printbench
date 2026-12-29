@@ -13,6 +13,7 @@ export const GET = apiRoute(getPrinterStatus, async ({ db, params }) => {
         online: report.availability === 'online',
         state: report.snapshot?.state ?? null,
         version: null,
+        temperatures: report.temperatures,
       }
     }
     throw new ApiError('conflict', 'PrintBench has no connection to this printer.')
@@ -21,5 +22,10 @@ export const GET = apiRoute(getPrinterStatus, async ({ db, params }) => {
    * The printer's own error text is not passed on: it can name the address or
    * port it was reached at, which only the admin is shown.
    */
-  return { online: status.ok, state: status.state ?? null, version: status.version ?? null }
+  return {
+    online: status.ok,
+    state: status.state ?? null,
+    version: status.version ?? null,
+    temperatures: null,
+  }
 })

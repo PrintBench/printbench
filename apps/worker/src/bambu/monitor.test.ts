@@ -32,6 +32,8 @@ function printer(): Printer {
     availability: 'waiting',
     status: null,
     reportAt: null,
+    temperatures: null,
+    temperaturesAt: null,
     snapshotDue: null,
     finished: null,
     changed: false,
@@ -66,6 +68,32 @@ describe('following a Bambu print', () => {
     expect(target.reportAt).toEqual(at(600))
     expect(target.availability).toBe('online')
     expect(target.status).toMatchObject({ state: 'paused', subtaskName: 'Example part' })
+  })
+
+  it('keeps each temperature until a report changes it, and forgets them after a silence', () => {
+    const target = printer()
+    report(target, 0, {
+      ...printing,
+      nozzle_temper: 218,
+      nozzle_target_temper: 220,
+      bed_temper: 65,
+      bed_target_temper: 65,
+    })
+    report(target, 1, { msg: 1, nozzle_temper: 220 })
+    expect(target.temperatures).toEqual({ nozzle: 220, nozzleTarget: 220, bed: 65, bedTarget: 65 })
+
+    // A target may have changed unheard, so only what this report says is known.
+    report(target, 600, { msg: 1, bed_temper: 40 })
+    expect(target.temperatures).toEqual({
+      nozzle: null,
+      nozzleTarget: null,
+      bed: 40,
+      bedTarget: null,
+    })
+
+    const offline = JSON.stringify({ event: { event: 'client.disconnected' } })
+    handleReport(target, Buffer.from(offline), at(601))
+    expect(target.temperatures).toBeNull()
   })
 
   it('asks for a snapshot when a long silence leaves only part of the status', () => {

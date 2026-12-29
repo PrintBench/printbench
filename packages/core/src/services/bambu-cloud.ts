@@ -7,7 +7,7 @@ import {
 
 export { BambuSignInError, beginBambuSignIn, finishBambuSignIn } from '../import/makerworld-auth'
 export { isActiveBambuState, readBambuReport } from './bambu-status'
-export type { BambuPrintStatus } from './bambu-status'
+export type { BambuPrintStatus, BambuTemperatures } from './bambu-status'
 
 export const BAMBU_MQTT_HOST = 'us.mqtt.bambulab.com'
 export const BAMBU_MQTT_PORT = 8883
