@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PrintBench API",
-    "version": "0.19.0",
+    "version": "0.20.0",
     "description": "Authenticate with `Authorization: Bearer <token>`, using a token made in Settings. A token acts as the user who made it, limited to its scopes. Clients must ignore response fields and enum values they do not recognise: version 1 only ever adds them."
   },
   "servers": [{ "url": "/api/v1" }],
@@ -1667,7 +1667,7 @@
       "patch": {
         "operationId": "updateModel",
         "summary": "Change a model's details",
-        "description": "Fields left out are unchanged; `null` clears. `tags` and `links` replace the whole set. A creator or tag named that does not exist yet is created. Where the library allows it, the change is also written to the sidecar file beside the model.",
+        "description": "Fields left out are unchanged; `null` clears. `tags`, `links` and `remixOf` replace the whole set. A creator or tag named that does not exist yet is created. Where the library allows it, the change is also written to the sidecar file beside the model.",
         "tags": ["Models"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "model:write",
@@ -1710,6 +1710,18 @@
                         }
                       },
                       "required": ["url"]
+                    }
+                  },
+                  "remixOf": {
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "publicId": { "type": "string", "minLength": 1, "maxLength": 128 },
+                        "name": { "type": "string", "minLength": 1, "maxLength": 300 },
+                        "url": { "type": "string", "maxLength": 2000, "format": "uri" }
+                      }
                     }
                   },
                   "license": {
@@ -4935,6 +4947,289 @@
         }
       }
     },
+    "/prints/{id}/photos": {
+      "get": {
+        "operationId": "listPrintPhotos",
+        "summary": "List photos attached to this print, newest first",
+        "tags": ["Prints"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "print:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "nextCursor": { "type": "null" },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "caption": { "type": ["string", "null"] },
+                          "createdAt": { "type": "string", "format": "date-time" }
+                        },
+                        "required": ["id", "caption", "createdAt"]
+                      }
+                    }
+                  },
+                  "required": ["nextCursor", "data"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "uploadPrintPhoto",
+        "summary": "Attach a photo to a logged print",
+        "description": "Send one JPEG, PNG or WebP as the raw request body, up to 25 MiB. The server derives the model from the print, strips metadata and stores display and thumbnail images.",
+        "tags": ["Prints"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "print:write",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Any unique string, up to 255 printable characters. Sending the same call again with the same key within 24 hours returns the first answer (marked `Idempotent-Replayed: true`) instead of doing the work twice. A failed call does not keep its key.",
+            "schema": { "type": "string", "maxLength": 255 }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/jpeg": { "schema": { "type": "string", "format": "binary" } },
+            "image/png": { "schema": { "type": "string", "format": "binary" } },
+            "image/webp": { "schema": { "type": "string", "format": "binary" } }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": ["id"]
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Where to read the resource or follow the work.",
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "409": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "413": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "415": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
+    "/prints/{id}/photos/{photoId}": {
+      "get": {
+        "operationId": "getPrintPhoto",
+        "summary": "View a photo attached to this print",
+        "tags": ["Prints"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "print:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "photoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          {
+            "name": "variant",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["image", "thumb"] }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bytes.",
+            "content": { "image/webp": { "schema": { "type": "string", "format": "binary" } } }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "404": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
     "/filaments": {
       "get": {
         "operationId": "listFilaments",
@@ -6299,7 +6594,7 @@
       "get": {
         "operationId": "getPrinterStatus",
         "summary": "Ask a printer whether it is online",
-        "description": "Contacts the printer now, waiting up to ten seconds, and updates its `lastSeenAt`. For a `bambu` printer it answers with the latest report from Bambu Cloud instead. A `reference` printer has nothing to ask, so the answer is 409. Needs the role that may send files to printers.",
+        "description": "Contacts the printer now, waiting up to ten seconds, and updates its `lastSeenAt`. For a `bambu` printer it answers with the latest report from Bambu Cloud instead, including its nozzle and bed temperatures while it is online. A `reference` printer has nothing to ask, so the answer is 409. Needs the role that may send files to printers.",
         "tags": ["Printers"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "printer:send",
@@ -6325,9 +6620,24 @@
                   "properties": {
                     "online": { "type": "boolean" },
                     "state": { "type": ["string", "null"] },
-                    "version": { "type": ["string", "null"] }
+                    "version": { "type": ["string", "null"] },
+                    "temperatures": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "nozzle": { "type": ["number", "null"] },
+                            "nozzleTarget": { "type": ["number", "null"] },
+                            "bed": { "type": ["number", "null"] },
+                            "bedTarget": { "type": ["number", "null"] }
+                          },
+                          "required": ["nozzle", "nozzleTarget", "bed", "bedTarget"]
+                        },
+                        { "type": "null" }
+                      ]
+                    }
                   },
-                  "required": ["online", "state", "version"]
+                  "required": ["online", "state", "version", "temperatures"]
                 }
               }
             }
@@ -9353,6 +9663,18 @@
               "required": ["url", "title"]
             }
           },
+          "remixOf": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "publicId": { "type": ["string", "null"] },
+                "name": { "type": "string" },
+                "url": { "type": ["string", "null"] }
+              },
+              "required": ["publicId", "name", "url"]
+            }
+          },
           "license": {
             "anyOf": [
               {
@@ -9414,6 +9736,7 @@
           "missing",
           "tags",
           "links",
+          "remixOf",
           "license",
           "parentPackage",
           "liked",
@@ -10577,7 +10900,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A PrintBench API token. Scopes: `library:read` List libraries and their scan status. `library:write` Create, change and remove libraries. `library:scan` Start library scans. `model:read` Browse and download models, and read creators, collections, tags and search. `model:write` Edit models, tags, collections and creators. `model:delete` Remove models. `model:upload` Upload files and import models from links. `like:write` Like and unlike models. `queue:read` Read the print queue. `queue:write` Add to the print queue, and work through it if your role allows. `print:read` Read print history. `print:write` Log, edit and delete prints, and record printer maintenance. `filament:read` Read filaments and spools. `filament:write` Add, change and archive filaments and spools. `printer:read` List printers and, from member up, the maintenance they are due. Never their addresses or credentials. `printer:send` Send files to printers. `health:read` Read library health problems. `health:write` Ignore and resolve library health problems. `user:read` List accounts. `settings:read` Read system settings. `settings:write` Change system settings. `diagnostics:read` Read the audit trail, logs and the debug report. `webhook:manage` Manage webhooks."
+        "description": "A PrintBench API token. Scopes: `library:read` List libraries and their scan status. `library:write` Create, change and remove libraries. `library:scan` Start library scans. `model:read` Browse and download models, and read creators, collections, tags and search. `model:write` Edit models, tags, collections and creators. `model:delete` Remove models. `model:upload` Upload files and import models from links. `like:write` Like and unlike models. `queue:read` Read the print queue. `queue:write` Add to the print queue, and work through it if your role allows. `print:read` Read print history and attached photos. `print:write` Log, edit and delete prints, upload print photos and record printer maintenance. `filament:read` Read filaments and spools. `filament:write` Add, change and archive filaments and spools. `printer:read` List printers and, from member up, the maintenance they are due. Never their addresses or credentials. `printer:send` Send files to printers. `health:read` Read library health problems. `health:write` Ignore and resolve library health problems. `user:read` List accounts. `settings:read` Read system settings. `settings:write` Change system settings. `diagnostics:read` Read the audit trail, logs and the debug report. `webhook:manage` Manage webhooks."
       }
     }
   }
