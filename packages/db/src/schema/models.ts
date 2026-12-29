@@ -164,6 +164,39 @@ export const modelFiles = pgTable(
 )
 
 /**
+ * What a model was made from: another model here, or something published elsewhere.
+ *
+ * `name` is kept even when `sourceModelId` is set, so a remix still credits its
+ * original after that model is removed from the library.
+ */
+export const modelRemixSources = pgTable(
+  'model_remix_sources',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    modelId: uuid('model_id')
+      .notNull()
+      .references(() => models.id, { onDelete: 'cascade' }),
+    sourceModelId: uuid('source_model_id').references(() => models.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    /** Where the original is published, when it is not in the library. */
+    url: text('url'),
+    /**
+     * Where a sidecar said the original is, until a scan finds a model there.
+     * A rebuild can index a remix before the model it came from. A null library
+     * means the remix's own.
+     */
+    pendingLibrary: text('pending_library'),
+    pendingPath: text('pending_path'),
+    position: integer('position').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('model_remix_sources_model_source_uq').on(t.modelId, t.sourceModelId),
+    index('model_remix_sources_source_idx').on(t.sourceModelId),
+  ],
+)
+
+/**
  * A model the user removed from a library.
  *
  * Deleting the model row alone is not enough: the files are still on disk, so

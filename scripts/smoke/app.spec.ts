@@ -1,4 +1,4 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 USER-003 API-001
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001
 // @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247 c348b40
 import { test, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
@@ -232,6 +232,11 @@ f 4 1 5
     await collections.fill('New set ' + run)
     await page.getByLabel('Tags', { exact: true }).fill('print-' + run)
     await page.getByLabel('Tags', { exact: true }).press('Enter')
+    const original = page.getByLabel('Remix of', { exact: true })
+    await original.fill('Smoke Model')
+    await page.getByRole('button', { name: /^Smoke Model/ }).click()
+    // Left in the box on purpose: a pasted link counts without being confirmed.
+    await original.fill('https://example.test/original')
     // Hold the first metadata ticket while removing both its row and the next
     // one. The remaining file must still reach the worker on its own.
     const file = (name: string) => ({ name, mimeType: 'application/octet-stream', buffer: mesh })
@@ -284,6 +289,13 @@ f 4 1 5
       ])
     await page.goto(`/models/${uploaded.public_id}`)
     await expect(page.getByRole('heading', { level: 1 })).toContainText(/uploaded.smoke/i)
+    await expect(page.getByRole('link', { name: 'example.test/original' })).toHaveAttribute(
+      'href',
+      'https://example.test/original',
+    )
+    await page.getByRole('link', { name: 'Smoke Model', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Smoke Model', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /uploaded.smoke/i })).toBeVisible()
 
     // Keep the admin page open, revoke the role, then click its existing
     // control. This exercises server enforcement, not just hiding a button.

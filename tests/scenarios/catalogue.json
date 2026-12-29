@@ -377,6 +377,14 @@
       "source": "guide/models.md"
     },
     {
+      "id": "REMIX-001",
+      "title": "I say what my model is a remix of, and each model's page links to the other",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/models.md"
+    },
+    {
       "id": "IMPORT-001",
       "title": "I paste a MakerWorld or Thingiverse link and the model is imported with attribution",
       "persona": "member",

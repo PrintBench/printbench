@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import Link from 'next/link'
 import type { Route } from 'next'
 import { notFound } from 'next/navigation'
@@ -8,6 +9,7 @@ import {
   FilePlus,
   FileStack,
   FolderOpen,
+  GitFork,
   HardDrive,
   Layers,
   Package,
@@ -86,6 +88,7 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
   const detail = await getModelDetail(db, publicId)
   if (!detail) notFound()
   const { model, packageChildren, parentPackage, files, links, creator, creatorId, tags } = detail
+  const { remixOf, remixes } = detail
 
   // The editor enforces a single Original model page link, but imported or
   // hand-edited sidecars can contain duplicates. Treat only the first matching
@@ -299,6 +302,40 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
       <PageHeader
         title={model.name}
+        description={
+          remixOf.length > 0 && (
+            <span className="flex items-start gap-1.5">
+              <GitFork aria-hidden className="mt-0.5 size-4 shrink-0" />
+              <span className="min-w-0 break-words">
+                Remix of{' '}
+                {remixOf.map((original, index) => (
+                  <Fragment key={original.publicId ?? original.url ?? original.name}>
+                    {index > 0 && ', '}
+                    {original.publicId ? (
+                      <Link
+                        href={`/models/${original.publicId}` as Route}
+                        className="text-[var(--color-accent)] hover:underline"
+                      >
+                        {original.name}
+                      </Link>
+                    ) : original.url ? (
+                      <a
+                        href={original.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[var(--color-accent)] hover:underline"
+                      >
+                        {original.name}
+                      </a>
+                    ) : (
+                      original.name
+                    )}
+                  </Fragment>
+                ))}
+              </span>
+            </span>
+          )
+        }
         actions={
           model.missing_at ? (
             <Badge tone="danger">Missing from disk</Badge>
@@ -382,6 +419,11 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                   links: links.map((link) => ({
                     title: link.title,
                     url: link.url,
+                  })),
+                  remixOf: remixOf.map((original) => ({
+                    publicId: original.publicId ?? undefined,
+                    name: original.name,
+                    url: original.url ?? undefined,
                   })),
                 }}
               />
@@ -743,6 +785,27 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
               )}
             </CardContent>
           </Card>
+
+          {remixes.length > 0 && (
+            <Card>
+              <CardContent className="space-y-3 p-4 text-sm">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-faint)]">
+                  Remixes
+                </p>
+                <div className="space-y-2">
+                  {remixes.map((remix) => (
+                    <Link
+                      key={remix.publicId}
+                      href={`/models/${remix.publicId}` as Route}
+                      className="block break-words text-[var(--color-accent)] hover:underline"
+                    >
+                      {remix.name}
+                    </Link>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {additionalLinks.length > 0 && (
             <Card>

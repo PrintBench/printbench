@@ -5,6 +5,7 @@ import { isSafeRelativePath, joinPath, normalizePath } from '../library/paths'
 import { moveFile, type MoveStrategy } from '../storage/move'
 import { sidecarPath } from '../sidecar/sidecar'
 import { syncSidecar } from './model-service'
+import { listRemixesOf } from './remix-service'
 import type { StorageAdapter } from '../storage/types'
 
 /**
@@ -205,6 +206,8 @@ export async function moveModelToLibrary(
   // happened either way, and the sidecar is a backup of the database rather
   // than the other way round.
   await syncSidecar(db, modelId)
+  // The sidecars of its remixes say where it is, which has just changed.
+  for (const remix of await listRemixesOf(db, modelId)) await syncSidecar(db, remix.id)
 
   return {
     modelId,

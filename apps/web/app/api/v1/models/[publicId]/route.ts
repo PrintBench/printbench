@@ -53,6 +53,7 @@ export const PATCH = apiRoute(updateModel, async ({ db, user, params, body, audi
     creator: body.creator === null ? '' : body.creator,
     tags: body.tags,
     links: body.links,
+    remixOf: body.remixOf,
     license: license.name,
     licenseUrl: license.url,
     commercialUse: license.commercialUse,
