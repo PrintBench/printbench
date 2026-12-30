@@ -3,6 +3,19 @@
 Pushing a version tag is the action that publishes a release. Merging to `main`
 does not publish anything. Prepare and finish one release at a time.
 
+## Release command
+
+Run `/printbench-release` in clients with skill slash commands or
+`$printbench-release` in Codex. The [release skill](../.agents/skills/printbench-release/SKILL.md)
+merges eligible `approved` PRs, skipping `do not merge` and `changes needed`,
+then prepares the release from everything new on `main`. It also works when
+you already merged the PRs. Append `already merged` to skip all merging or
+`audit only` for a read-only report.
+
+Stable releases include website news and a community draft for manual posting
+to Discord `#announcements`. The agent never logs into Discord or sends the post.
+Tagging requires separate authorization for the version and commit.
+
 ## Before tagging
 
 1. On `main`, update the root `package.json` version and the matching root
