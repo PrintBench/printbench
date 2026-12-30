@@ -1,0 +1,4 @@
+interface:
+  display_name: 'PrintBench Release'
+  short_description: 'Merge approved PRs and prepare the next PrintBench release'
+  default_prompt: 'Use $printbench-release to merge eligible approved PRs and prepare the next release from main, including website news and a manual Discord draft.'
