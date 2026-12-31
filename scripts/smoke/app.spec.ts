@@ -811,6 +811,20 @@ test('a filament saved without a spool is listed and can be given one', async ({
     const spool = page.getByRole('link').filter({ hasText: name })
     await expect(spool.getByText('640 g remaining')).toBeVisible()
     await expect(card).toHaveCount(0)
+
+    // A scale reading includes the empty spool. Save only the filament as stock.
+    await page.getByRole('button', { name: 'Add spool', exact: true }).click()
+    await page.getByLabel('Filament', { exact: true }).selectOption({ label: name })
+    await page.getByLabel('Weight includes the spool').check()
+    await page.getByLabel('Whole spool weight (g)').fill('986')
+    const tare = page.getByLabel('Empty spool weight (g)')
+    await expect(tare).toHaveAttribute('required', '')
+    await tare.fill('987')
+    await expect(page.locator('#spool-remaining:invalid')).toHaveCount(1)
+    await tare.fill('193')
+    await expect(page.getByText('793 g filament remaining')).toBeVisible()
+    await page.getByRole('button', { name: 'Save spool' }).click()
+    await expect(spool.getByText('793 g remaining')).toBeVisible()
   } finally {
     try {
       await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN
