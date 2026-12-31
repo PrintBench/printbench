@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 import { createAgentCommand, removeAgent } from './blink-actions'
 
-export type AgentStatus = { id: string; online: boolean } | null
+export type AgentStatus = { version: string | null; id: string; online: boolean } | null
 type Invite = { image: string; id: string; secret: string; expiresAt: string }
 
 function commandFor(invite: Invite) {
@@ -15,7 +15,7 @@ function commandFor(invite: Invite) {
   const origin = window.location.origin
   if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(origin)) return null
   const name = 'printbench-agent-' + invite.id.slice(0, 8)
-  return `docker run -d --name ${name} --restart unless-stopped -v ${name}:/data -e PRINTBENCH_URL=${origin} -e PRINTBENCH_PAIR=${invite.secret} ${invite.image} agent`
+  return `docker run -d --name ${name} --restart unless-stopped --stop-timeout 65 -v ${name}:/data -e PRINTBENCH_URL=${origin} -e PRINTBENCH_PAIR=${invite.secret} ${invite.image} agent`
 }
 
 export function AgentSetup({
@@ -132,6 +132,7 @@ export function AgentSetup({
           <Badge role="status" tone={agent.online ? 'accent' : 'danger'}>
             {agent.online ? 'Online' : 'Offline'}
           </Badge>
+          {agent.version && <span>v{agent.version}</span>}
           {connectedId === agent.id && <span>Used by Blink</span>}
           <Button
             type="button"
@@ -143,6 +144,14 @@ export function AgentSetup({
             Remove agent
           </Button>
         </div>
+      )}
+      {agent?.online && agent.version !== process.env.NEXT_PUBLIC_APP_VERSION && (
+        <p role="status">
+          Agent version {agent.version ?? 'unknown'} differs from PrintBench{' '}
+          {process.env.NEXT_PUBLIC_APP_VERSION}. Recreate the agent container with the matching
+          image and keep its volume <code>printbench-agent-{agent.id.slice(0, 8)}</code> to stay
+          paired.
+        </p>
       )}
       {agent && !agent.online && (
         <p>Check that the agent container is running and can reach PrintBench over HTTPS.</p>
@@ -159,7 +168,7 @@ export function AgentSetup({
           {command && invite ? (
             <>
               <p role="status">
-                Waiting for the agent. Run this private command once within 10 minutes, then sign in
+                Waiting for the agent. Run this private command once within 30 minutes, then sign in
                 below.
               </p>
               <textarea

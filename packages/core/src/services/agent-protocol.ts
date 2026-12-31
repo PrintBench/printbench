@@ -61,10 +61,31 @@ export const agentFailure = z.enum([
   'signed-out',
   'camera-failed',
 ])
-export const assignment = z.object({ id: z.uuid(), request: agentRequest })
+export const assignment = z.object({
+  id: z.uuid(),
+  request: agentRequest,
+  remainingMs: z.number().int().nonnegative().max(210000),
+})
+export const httpDetail = z.object({
+  status: z.number().int().min(400).max(599),
+  step: z.enum([
+    'starting sign-in',
+    'opening the sign-in page',
+    'signing in',
+    'checking the code',
+    'finishing sign-in',
+    'refreshing the sign-in',
+    'reading the account',
+    'listing cameras',
+    'reading camera power',
+    'requesting a picture',
+    'waiting for the picture',
+    'downloading the picture',
+  ]),
+})
 export const completion = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), value: z.unknown() }),
-  z.object({ ok: z.literal(false), error: agentFailure }),
+  z.object({ ok: z.literal(false), error: agentFailure, http: httpDetail.optional() }),
 ])
 
 export async function executeAgentRequest(req: AgentRequest, client = blink): Promise<unknown> {

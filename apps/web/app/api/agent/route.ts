@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { getDb } from '@pb/db'
 import {
+  heartbeat,
   authenticateAgent,
   completeAgentJob,
   pairAgent,
@@ -49,8 +50,21 @@ export async function POST(request: Request) {
     }
     const agentId = await authenticateAgent(db, token)
     if (!agentId) return empty(401)
+    if (action === 'heartbeat') {
+      const id = z.uuid().safeParse(await body(request, 64))
+      return empty(id.success && (await heartbeat(db, agentId, id.data)) ? 204 : 409)
+    }
     if (action === 'wait') {
-      return empty((await waitForAgentWork(db, agentId, request.signal)) ? 200 : 204)
+      const version = z
+        .string()
+        .regex(/^\d+\.\d+\.\d+([-][a-zA-Z0-9.-]+)?$/)
+        .max(64)
+        .safeParse(request.headers.get('x-printbench-version'))
+      return empty(
+        (await waitForAgentWork(db, agentId, request.signal, version.success ? version.data : null))
+          ? 200
+          : 204,
+      )
     }
     if (action === 'poll') {
       const job = await pollAgent(db, agentId)

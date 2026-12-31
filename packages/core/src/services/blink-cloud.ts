@@ -64,6 +64,7 @@ export class BlinkCloudError extends Error {
     message: string,
     /** Blink's own status code for a failed camera command, for the log. */
     readonly blinkStatus?: number,
+    readonly http?: { status: number; step: string },
   ) {
     super(message)
     this.name = 'BlinkCloudError'
@@ -200,12 +201,14 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** Turns an unexpected status into the right kind of error. */
 function statusError(status: number, what: string): BlinkCloudError {
+  const error = (code: BlinkErrorCode, message: string) =>
+    new BlinkCloudError(code, message, undefined, { status, step: what })
   if (status === 401 || status === 403) {
-    return new BlinkCloudError('signed-out', `Blink no longer accepts the saved sign-in (${what}).`)
+    return error('signed-out', `Blink no longer accepts the saved sign-in (${what}).`)
   }
-  if (status === 429) return new BlinkCloudError('blocked', `Blink is limiting requests (${what}).`)
-  if (status >= 500) return new BlinkCloudError('unavailable', `Blink is unavailable (${what}).`)
-  return new BlinkCloudError('unsupported', `Blink returned HTTP ${status} (${what}).`)
+  if (status === 429) return error('blocked', `Blink is limiting requests (${what}).`)
+  if (status >= 500) return error('unavailable', `Blink is unavailable (${what}).`)
+  return error('unsupported', `Blink returned HTTP ${status} (${what}).`)
 }
 
 function signInPageError(status: number, step: string): BlinkCloudError {
@@ -213,6 +216,8 @@ function signInPageError(status: number, step: string): BlinkCloudError {
     return new BlinkCloudError(
       'unsupported',
       `Blink refused the request (HTTP 406, ${step}) before PrintBench sent your email or password. Check the server’s outbound connection to api.oauth.blink.com.`,
+      undefined,
+      { status, step },
     )
   }
   return statusError(status, step)

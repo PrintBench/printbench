@@ -25,15 +25,17 @@ const recent = () => new Date(Date.now() - 45000)
 
 export async function agentStatus(db: Database) {
   const [row] = await db
-    .select({ id: agents.id, lastSeen: agents.lastSeen })
+    .select({ id: agents.id, lastSeen: agents.lastSeen, version: agents.version })
     .from(agents)
     .where(and(slot, isNotNull(agents.tokenHash)))
-  return row ? { id: row.id, online: !!row.lastSeen && row.lastSeen > recent() } : null
+  return row
+    ? { id: row.id, version: row.version, online: !!row.lastSeen && row.lastSeen > recent() }
+    : null
 }
 
 export async function inviteAgent(db: Database, userId: string) {
   const secret = randomBytes(32).toString('base64url')
-  const expiresAt = new Date(Date.now() + 600000)
+  const expiresAt = new Date(Date.now() + 30 * 60000)
   return db.transaction(async (tx) => {
     await lockCameraSettings(tx)
     await authorizeCameraAdmin(tx, userId)
@@ -97,14 +99,19 @@ export async function authenticateAgent(db: Database, token: string) {
 
 // Proxies can keep an old connection alive after the agent restarts.
 // An idle request may signal work, but must never consume a job itself.
-export async function waitForAgentWork(db: Database, agentId: string, signal: AbortSignal) {
+export async function waitForAgentWork(
+  db: Database,
+  agentId: string,
+  signal: AbortSignal,
+  version: string | null = null,
+) {
   const [agent] = await db
     .update(agents)
-    .set({ lastSeen: new Date() })
+    .set({ lastSeen: new Date(), version })
     .where(and(eq(agents.id, agentId), isNotNull(agents.tokenHash)))
     .returning({ id: agents.id })
   if (!agent) return false
-  await db.delete(jobs).where(lt(jobs.expiresAt, new Date()))
+  await cleanAgentJobs(db)
   // Idle agents make one outbound request every 15 seconds. Never hold a
   // database connection while waiting for work or for the agent to reply.
   const deadline = Date.now() + 15000
@@ -137,9 +144,30 @@ export async function pollAgent(db: Database, agentId: string) {
       .for('update', { skipLocked: true })
     if (!job) return null
     const request = agentRequest.parse(JSON.parse(decryptSecret(job.request) ?? 'null'))
-    await tx.update(jobs).set({ request: null }).where(eq(jobs.id, job.id))
-    return { id: job.id, request }
+    await tx.update(jobs).set({ request: null, activeAt: new Date() }).where(eq(jobs.id, job.id))
+    return { id: job.id, request, remainingMs: Math.max(0, job.expiresAt.getTime() - Date.now()) }
   })
+}
+
+export async function cleanAgentJobs(db: Database) {
+  await db.delete(jobs).where(lt(jobs.expiresAt, new Date()))
+}
+
+export async function heartbeat(db: Database, agentId: string, id: string) {
+  const [row] = await db
+    .update(jobs)
+    .set({ activeAt: new Date() })
+    .where(
+      and(
+        eq(jobs.agentId, agentId),
+        eq(jobs.id, id),
+        isNull(jobs.request),
+        isNull(jobs.response),
+        gt(jobs.expiresAt, new Date()),
+      ),
+    )
+    .returning({ id: jobs.id })
+  return !!row
 }
 
 export async function completeAgentJob(
@@ -171,11 +199,13 @@ function unavailable() {
   )
 }
 type Camera = Pick<BlinkCamera, 'blinkId' | 'networkId' | 'kind'>
-export function agentBlinkProvider(db: Database, agentId: string) {
+export function agentBlinkProvider(db: Database, agentId: string, signal?: AbortSignal) {
   async function call<T>(req: AgentRequest, validator: z.ZodType<T>): Promise<T> {
+    signal?.throwIfAborted()
     const agent = await agentStatus(db)
     if (!agent?.online || agent.id !== agentId) throw unavailable()
     const expiresAt = new Date(Date.now() + (req.op === 'snapshot' ? 210000 : 55000))
+    signal?.throwIfAborted()
     const [job] = await db
       .insert(jobs)
       .values({
@@ -185,20 +215,36 @@ export function agentBlinkProvider(db: Database, agentId: string) {
       })
       .returning({ id: jobs.id })
     if (!job) throw unavailable()
+    let graceUntil = 0
     try {
       while (Date.now() < expiresAt.getTime()) {
+        // A claimed refresh may have already rotated the credential. Give it
+        // a bounded chance to finish before the worker drains the other services.
+        if (signal?.aborted && req.op !== 'refresh') signal.throwIfAborted()
         await wait(300)
         const [row] = await db
-          .select({ response: jobs.response })
+          .select({ response: jobs.response, activeAt: jobs.activeAt, lastSeen: agents.lastSeen })
           .from(jobs)
+          .innerJoin(agents, eq(agents.id, jobs.agentId))
           .where(eq(jobs.id, job.id))
         if (!row) throw unavailable()
-        if (!row.response) continue
+        if (!row.response) {
+          if (signal?.aborted) {
+            if (!row.activeAt) signal.throwIfAborted()
+            graceUntil ||= Date.now() + 5000
+            if (Date.now() >= graceUntil) signal.throwIfAborted()
+          }
+          if (!row.activeAt && (!row.lastSeen || row.lastSeen < recent())) throw unavailable()
+          if (row.activeAt && req.op === 'snapshot' && row.activeAt < recent()) throw unavailable()
+          continue
+        }
         const result = completion.parse(JSON.parse(decryptSecret(row.response) ?? 'null'))
         if (!result.ok)
           throw new BlinkCloudError(
             result.error,
-            'PrintBench Agent could not complete the Blink request.',
+            result.http
+              ? `PrintBench Agent received HTTP ${result.http.status} from Blink while ${result.http.step}.${['starting sign-in', 'opening the sign-in page'].includes(result.http.step) ? ' Blink has not received your email or password.' : ''}`
+              : 'PrintBench Agent could not complete the Blink request.',
           )
         const data = validator.safeParse(result.value)
         if (!data.success)

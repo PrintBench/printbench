@@ -4,7 +4,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { closeDb, getDb, schema } from '@pb/db'
-import { agentBlinkProvider, agentStatus, inviteAgent, revokeAgent } from '@pb/core/agent'
+import {
+  cleanAgentJobs,
+  agentBlinkProvider,
+  agentStatus,
+  inviteAgent,
+  revokeAgent,
+} from '@pb/core/agent'
 import { assignment, agentRequest } from '@pb/core/agent-protocol'
 import { disconnectBlink, readBlinkWorkerConfig } from '@pb/core/blink-monitor'
 import { startBlinkSignIn, verifyBlinkSignIn } from '@pb/core/blink-monitor-sign-in'
@@ -19,7 +25,11 @@ describe('PrintBench Agent pairing and Blink delivery', { tags: ['integration'] 
     POST(
       new Request('https://example.test/api/agent', {
         method: 'POST',
-        headers: { authorization: 'Bearer ' + bearer, 'x-printbench-agent': action },
+        headers: {
+          authorization: 'Bearer ' + bearer,
+          'x-printbench-agent': action,
+          'x-printbench-version': '1.2.3',
+        },
         body: JSON.stringify(data),
       }),
     )
@@ -67,7 +77,7 @@ describe('PrintBench Agent pairing and Blink delivery', { tags: ['integration'] 
       expect((await send('poll', undefined, invite.secret)).status).toBe(401)
       expect((await send('poll')).status).toBe(204)
       await expect(revokeAgent(db, member, invite.id)).rejects.toThrow()
-      expect(await agentStatus(db)).toEqual({ id: invite.id, online: true })
+      expect(await agentStatus(db)).toEqual({ id: invite.id, online: true, version: null })
       const saved = JSON.stringify(await db.select().from(schema.printbenchAgents))
       expect(saved).not.toContain(invite.secret)
       expect(saved).not.toContain(token)
@@ -128,6 +138,7 @@ describe('PrintBench Agent pairing and Blink delivery', { tags: ['integration'] 
       // A stale long poll behind a reverse proxy cannot steal the login.
       expect((await send('wait')).status).toBe(200)
       expect((await send('wait')).status).toBe(200)
+      expect((await agentStatus(db))?.version).toBe('1.2.3')
       await answer('login', {
         state: 'verification',
         channel: 'sms',
@@ -150,6 +161,19 @@ describe('PrintBench Agent pairing and Blink delivery', { tags: ['integration'] 
       const picture = provider.takeBlinkSnapshot(session, camera)
       await answer('snapshot', { camera, jpeg: Buffer.from('test-image').toString('base64') })
       expect((await picture).jpeg.toString()).toBe('test-image')
+      expect(await db.select().from(schema.agentJobs)).toHaveLength(0)
+      const stale = provider.takeBlinkSnapshot(session, camera)
+      const failure = expect(stale).rejects.toMatchObject({ code: 'unavailable' })
+      await vi.waitFor(async () => expect(await db.select().from(schema.agentJobs)).toHaveLength(1))
+      const claim = assignment.parse(await (await send('poll')).json())
+      expect((await send('heartbeat', claim.id)).status).toBe(204)
+      await db.update(schema.agentJobs).set({ activeAt: new Date(0) })
+      await failure
+      expect((await send('heartbeat', claim.id)).status).toBe(409)
+      await db
+        .insert(schema.agentJobs)
+        .values({ agentId: invite.id, request: 'expired', expiresAt: new Date(0) })
+      await cleanAgentJobs(db)
       expect(await db.select().from(schema.agentJobs)).toHaveLength(0)
       await db.update(schema.printbenchAgents).set({ lastSeen: new Date(0) })
       await expect(provider.takeBlinkSnapshot(session, camera)).rejects.toMatchObject({

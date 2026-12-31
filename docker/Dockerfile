@@ -63,6 +63,9 @@ RUN npm run build -w @pb/web
 
 # ---- runtime ---------------------------------------------------------------
 FROM node-base AS runtime
+# Only the release workflow knows which published image matches this build.
+ARG PB_RELEASE_IMAGE=
+ENV PB_RELEASE_IMAGE=$PB_RELEASE_IMAGE
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 RUN apt-get update \

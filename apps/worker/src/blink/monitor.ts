@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client as PgClient } from 'pg'
 import type { Database } from '@pb/db'
-import { agentBlinkProvider } from '@pb/core/agent'
+import { agentBlinkProvider, cleanAgentJobs } from '@pb/core/agent'
 import { renderPhoto } from '@pb/mesh'
 import { readBambuDashboard } from '@pb/core/bambu-monitor'
 import {
@@ -273,7 +273,12 @@ export function startBlinkMonitor(
     }
   }
 
+  let cleanupAt = 0
   async function tick() {
+    if (Date.now() >= cleanupAt) {
+      await cleanAgentJobs(db)
+      cleanupAt = Date.now() + 60000
+    }
     if (leaseLost) {
       await lease?.end().catch(() => {})
       lease = undefined
@@ -294,7 +299,7 @@ export function startBlinkMonitor(
     if (!lease || signal.aborted) return
 
     if (generation !== config.generation) {
-      calls = config.agentId ? agentBlinkProvider(db, config.agentId) : directCalls
+      calls = config.agentId ? agentBlinkProvider(db, config.agentId, signal) : directCalls
       generation = config.generation
       tokens = config.tokens
       failures.clear()

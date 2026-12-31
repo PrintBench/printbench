@@ -153,6 +153,7 @@ export const printCameraSnapshots = pgTable(
 export const printbenchAgents = pgTable('printbench_agents', {
   slot: text('slot').primaryKey(),
   id: uuid('id').notNull().defaultRandom().unique(),
+  version: text('version'),
   pairingHash: text('pairing_hash'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   tokenHash: text('token_hash'),
@@ -164,6 +165,7 @@ export const agentJobs = pgTable('agent_jobs', {
   agentId: uuid('agent_id')
     .notNull()
     .references(() => printbenchAgents.id, { onDelete: 'cascade' }),
+  activeAt: timestamp('active_at', { withTimezone: true }),
   request: text('request'),
   response: text('response'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),

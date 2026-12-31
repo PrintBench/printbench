@@ -146,6 +146,7 @@ jobs:
           # The Dockerfile lives under docker/, but the context is the repo
           # root: the build copies every workspace package.
           file: docker/Dockerfile
+          build-args: PB_RELEASE_IMAGE=${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}
           push: true
           # arm64 matters for Apple Silicon and for the cheaper ARM instances
           # most small self-hosted deployments run on.

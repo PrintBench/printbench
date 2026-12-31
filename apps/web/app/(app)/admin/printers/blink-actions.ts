@@ -184,9 +184,11 @@ export async function createAgentCommand() {
   try {
     const actor = await admin()
     // Source builds can point at an image built from the same checkout.
-    const image =
-      process.env.PRINTBENCH_AGENT_IMAGE?.trim() ||
-      'ghcr.io/printbench/printbench:' + process.env.PB_VERSION
+    const image = process.env.PRINTBENCH_AGENT_IMAGE?.trim() || process.env.PB_RELEASE_IMAGE?.trim()
+    if (!image)
+      throw new CameraSettingsError(
+        'This source build needs a matching agent image. Set PRINTBENCH_AGENT_IMAGE on the web service before pairing.',
+      )
     if (!/^[a-z0-9][a-z0-9./:_-]{0,254}$/i.test(image))
       throw new CameraSettingsError('Check PRINTBENCH_AGENT_IMAGE on the web server.')
     const invitation = { ...(await inviteAgent(getDb(), actor.id)), image }
