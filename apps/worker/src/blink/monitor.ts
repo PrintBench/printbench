@@ -300,7 +300,7 @@ export function startBlinkMonitor(
       failures.clear()
       retryAt = 0
       backoff = timing.firstRetryMs
-      if (!tokens) {
+      if (!tokens && !config.signInRequired) {
         await setBlinkConnectionStatus(
           db,
           config.generation,
