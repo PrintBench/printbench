@@ -65,6 +65,7 @@ function openTokens(credentials: string | null): BlinkTokens | null {
 export async function storeBlinkAccount(
   tx: Transaction,
   account: {
+    agentId?: string | null
     hardwareId: string
     accountId: number
     tier: string
@@ -103,6 +104,7 @@ export async function storeBlinkAccount(
       .onConflictDoUpdate({ target: [cameras.networkId, cameras.blinkId], set: values })
   }
   const values = {
+    agentId: account.agentId ?? null,
     hardwareId: account.hardwareId,
     accountId: account.accountId,
     tier: account.tier,
@@ -249,6 +251,7 @@ export async function readBlinkSettings(db: Database) {
   const [account] = await db
     .select({
       status: connection.status,
+      agentId: connection.agentId,
       lastError: connection.lastError,
       credentials: connection.credentials,
     })
@@ -289,6 +292,7 @@ export async function readBlinkSettings(db: Database) {
   }
   return {
     connected: Boolean(account),
+    agentId: account?.agentId ?? null,
     status,
     lastError: account?.lastError ?? null,
     cameras: list.map((camera) => ({
@@ -334,6 +338,7 @@ export async function readBlinkWorkerConfig(db: Database) {
     .orderBy(asc(cameras.id))
   return {
     generation: account.generation,
+    agentId: account.agentId ?? null,
     hardwareId: account.hardwareId,
     accountId: account.accountId,
     tier: account.tier,

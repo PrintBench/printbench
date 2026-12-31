@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# One image, two commands: `web` runs Next.js, `worker` runs the job processor.
+# One image for the web server, the worker, and the optional outbound agent.
 # Debian slim rather than Alpine — sharp's prebuilt binaries are glibc-linked,
 # and fighting musl to save a few MB is a false economy.
 

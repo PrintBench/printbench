@@ -106,6 +106,8 @@ export const AUDIT_ACTIONS = {
   'printer.maintenance_changed': 'Changed which maintenance a printer needs',
   'printer.monitoring_connected': 'Connected Bambu Cloud',
   'printer.monitoring_disconnected': 'Disconnected Bambu Cloud',
+  'printer.agent_invited': 'Created a PrintBench Agent pairing command',
+  'printer.agent_removed': 'Removed a PrintBench Agent pairing',
   'printer.camera_connected': 'Connected Blink cameras',
   'printer.camera_disconnected': 'Disconnected Blink cameras',
 

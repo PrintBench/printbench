@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client as PgClient } from 'pg'
 import type { Database } from '@pb/db'
+import { agentBlinkProvider } from '@pb/core/agent'
 import { renderPhoto } from '@pb/mesh'
 import { readBambuDashboard } from '@pb/core/bambu-monitor'
 import {
@@ -120,13 +121,14 @@ async function claimLease(databaseUrl: string, onLost: () => void) {
 export function startBlinkMonitor(
   db: Database,
   databaseUrl: string,
-  calls: BlinkCalls = blinkCalls,
+  directCalls: BlinkCalls = blinkCalls,
   timing = TIMING,
 ) {
   const controller = new AbortController()
   const { signal } = controller
   let lease: PgClient | undefined
   let leaseLost = false
+  let calls = directCalls
   let generation: string | undefined
   let tokens: BlinkTokens | null = null
   let retryAt = 0
@@ -292,6 +294,7 @@ export function startBlinkMonitor(
     if (!lease || signal.aborted) return
 
     if (generation !== config.generation) {
+      calls = config.agentId ? agentBlinkProvider(db, config.agentId) : directCalls
       generation = config.generation
       tokens = config.tokens
       failures.clear()

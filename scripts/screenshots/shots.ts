@@ -404,6 +404,16 @@ export function cameraShots(models: Record<string, string>): Shot[] {
       act: (page) => see(page, 'Printer cam'),
     },
     {
+      file: 'admin/printers-agent.png',
+      url: '/admin/printers',
+      element: (page) => page.locator('#agent-setup'),
+      act: async (page) => {
+        const card = page.locator('#blink-cameras')
+        await card.getByRole('button', { name: 'Reconnect' }).click()
+        await card.getByRole('combobox', { name: 'Connection' }).selectOption('agent')
+      },
+    },
+    {
       file: 'guide/dashboard-camera.png',
       url: '/',
       element: (page) => page.locator('section[aria-labelledby="printer-status-heading"]'),

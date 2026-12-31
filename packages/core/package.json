@@ -18,6 +18,8 @@
     "./bambu-monitor": "./src/services/bambu-monitor.ts",
     "./bambu-print-events": "./src/services/bambu-print-events.ts",
     "./bambu-monitor-sign-in": "./src/services/bambu-monitor-sign-in.ts",
+    "./agent": "./src/services/agent.ts",
+    "./agent-protocol": "./src/services/agent-protocol.ts",
     "./blink-cloud": "./src/services/blink-cloud.ts",
     "./blink-monitor": "./src/services/blink-monitor.ts",
     "./blink-monitor-sign-in": "./src/services/blink-monitor-sign-in.ts",

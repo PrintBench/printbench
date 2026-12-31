@@ -9,6 +9,7 @@ import {
   SettingsValidationError,
   updateSettings,
 } from '@pb/core'
+import { inviteAgent, revokeAgent } from '@pb/core/agent'
 import { BlinkCloudError } from '@pb/core/blink-cloud'
 import {
   CameraSettingsError,
@@ -42,6 +43,7 @@ function blinkFailure(error: BlinkCloudError, step?: Step): string {
     case 'blocked':
       return 'Blink is limiting sign-ins for this account. Wait a few minutes and try again.'
     case 'unavailable':
+      if (error.message.startsWith('PrintBench Agent')) return error.message
       return 'Blink could not be reached. Check the server’s internet connection and try again later.'
     case 'signed-out':
       return 'Blink no longer accepts this sign-in. Connect the account again.'
@@ -74,10 +76,10 @@ function refresh() {
   revalidatePath('/')
 }
 
-export async function connectBlink(email: string, password: string) {
+export async function connectBlink(email: string, password: string, agentId: string | null = null) {
   try {
     const actor = await admin()
-    const state = await startBlinkSignIn(getDb(), actor.id, email, password)
+    const state = await startBlinkSignIn(getDb(), actor.id, email, password, undefined, agentId)
     if (state.state === 'connected') {
       await audit(actor, 'printer.camera_connected', { type: 'integration', label: 'Blink' })
       refresh()
@@ -175,5 +177,42 @@ export async function chooseCameraRetention(days: number) {
     return { ok: true } as const
   } catch (error) {
     return failure(error, 'Could not change how long camera pictures are kept.')
+  }
+}
+
+export async function createAgentCommand() {
+  try {
+    const actor = await admin()
+    // Source builds can point at an image built from the same checkout.
+    const image =
+      process.env.PRINTBENCH_AGENT_IMAGE?.trim() ||
+      'ghcr.io/printbench/printbench:' + process.env.PB_VERSION
+    if (!/^[a-z0-9][a-z0-9./:_-]{0,254}$/i.test(image))
+      throw new CameraSettingsError('Check PRINTBENCH_AGENT_IMAGE on the web server.')
+    const invitation = { ...(await inviteAgent(getDb(), actor.id)), image }
+    await audit(actor, 'printer.agent_invited', {
+      type: 'integration',
+      id: invitation.id,
+      label: 'PrintBench Agent',
+    })
+    return { ok: true, invitation } as const
+  } catch (error) {
+    return failure(error, 'Could not create a pairing command.')
+  }
+}
+
+export async function removeAgent(id: string) {
+  try {
+    const actor = await admin()
+    await revokeAgent(getDb(), actor.id, id)
+    await audit(actor, 'printer.agent_removed', {
+      type: 'integration',
+      id,
+      label: 'PrintBench Agent',
+    })
+    refresh()
+    return { ok: true } as const
+  } catch (error) {
+    return failure(error, 'Could not remove this agent.')
   }
 }

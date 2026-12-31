@@ -113,6 +113,12 @@ first admin account. That page stops working the moment a user exists.
 
 ---
 
+## PrintBench Agent for Blink
+
+Release installations use the matching PrintBench image. Pair it from **Manage → Printers → Blink cameras** over HTTPS. The optional home container runs the `agent` command without any database or server credentials. Its only persistent state is a private volume mounted at `/data`. Allow outbound HTTPS to Blink and to the PrintBench instance. A reverse proxy must allow authenticated POSTs to `/api/agent`, including requests lasting 15 seconds and image uploads of up to 14.1 MB.
+
+For an unreleased source build, build the image from that checkout on the agent machine with `docker build -f docker/Dockerfile -t printbench-agent:local .`. Set `PRINTBENCH_AGENT_IMAGE=printbench-agent:local` on the web service before generating the pairing command. A private registry tag also works. Leave this override empty for published releases.
+
 ## Coolify
 
 Coolify runs the repository's `docker-compose.yml`. Two things to know.

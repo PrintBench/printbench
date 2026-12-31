@@ -21,6 +21,8 @@ import { printRuns } from './prints'
  */
 export const blinkConnection = pgTable('blink_connection', {
   id: text('id').primaryKey(),
+  /** A missing or revoked agent must never silently select direct mode. */
+  agentId: uuid('agent_id'),
   /** Changes on every sign-in, so a worker holding older tokens notices. */
   generation: uuid('generation').notNull().defaultRandom(),
   /**
@@ -145,3 +147,24 @@ export const printCameraSnapshots = pgTable(
   },
   (t) => [index('print_camera_snapshots_job_idx').on(t.jobId, t.takenAt)],
 )
+
+// Pairings are local to an installation. Neither these nor outstanding work
+// should be restored from a backup on another server.
+export const printbenchAgents = pgTable('printbench_agents', {
+  slot: text('slot').primaryKey(),
+  id: uuid('id').notNull().defaultRandom().unique(),
+  pairingHash: text('pairing_hash'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  tokenHash: text('token_hash'),
+  lastSeen: timestamp('last_seen', { withTimezone: true }),
+})
+
+export const agentJobs = pgTable('agent_jobs', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  agentId: uuid('agent_id')
+    .notNull()
+    .references(() => printbenchAgents.id, { onDelete: 'cascade' }),
+  request: text('request'),
+  response: text('response'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+})
