@@ -119,7 +119,15 @@ Release installations use the matching PrintBench image. Pair it from **Manage â
 
 For an unreleased source build, build the image from that checkout on the agent machine with `docker build -f docker/Dockerfile -t printbench-agent:local .`. Set `PRINTBENCH_AGENT_IMAGE=printbench-agent:local` on the web service before generating the pairing command. A private registry tag also works. Only release images include the published tag automatically. Other builds require the override before pairing. To upgrade an agent, recreate its container using the matching image and the same named volume at `/data`. Keep `PRINTBENCH_URL` unchanged. Omit the expired `PRINTBENCH_PAIR` value.
 
+For example, after stopping and removing the old container, substitute your existing container name, volume, server and image in this command.
+
+```sh
+docker run -d --name printbench-agent-12345678 --restart unless-stopped --stop-timeout 65 -v printbench-agent-12345678:/data -e PRINTBENCH_URL=https://prints.example.com printbench-agent:local agent
+```
+
 ## Coolify
+
+Coolify builds from source. Set `PRINTBENCH_AGENT_IMAGE` on the web service before choosing **Add agent**. Use the exact tag that you built on the home computer or published to your registry.
 
 Coolify runs the repository's `docker-compose.yml`. Two things to know.
 

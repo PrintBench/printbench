@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { closeDb, getDb, schema } from '@pb/db'
 import {
   cleanAgentJobs,
+  readAgentResult,
   agentBlinkProvider,
   agentStatus,
   inviteAgent,
@@ -158,6 +159,40 @@ describe('PrintBench Agent pairing and Blink delivery', { tags: ['integration'] 
       const refresh = provider.refreshBlinkTokens('renew', randomUUID())
       await answer('refresh', { ...tokens, accessToken: 'new' })
       expect((await refresh).accessToken).toBe('new')
+      const shutdown = new AbortController()
+      let failed = false
+      const draining = agentBlinkProvider(db, invite.id, shutdown.signal, async (database, id) => {
+        if (!failed) {
+          failed = true
+          throw Error('transient database error')
+        }
+        return readAgentResult(database, id)
+      })
+      const rotation = draining.refreshBlinkTokens('renew', randomUUID())
+      await vi.waitFor(async () => expect(await db.select().from(schema.agentJobs)).toHaveLength(1))
+      const claimed = assignment.parse(await (await send('poll')).json())
+      expect(claimed.remainingMs).toBeGreaterThan(55000)
+      shutdown.abort()
+      await vi.waitFor(() => expect(failed).toBe(true))
+      const rotated = { ...tokens, refreshToken: 'rotated-on-shutdown' }
+      expect(
+        (await send('complete', { id: claimed.id, result: { ok: true, value: rotated } })).status,
+      ).toBe(204)
+      await expect(rotation).resolves.toEqual(rotated)
+      const refused = provider.beginBlinkSignIn('agent@example.test', 'test', randomUUID())
+      await vi.waitFor(async () => expect(await db.select().from(schema.agentJobs)).toHaveLength(1))
+      const signIn = assignment.parse(await (await send('poll')).json())
+      await send('complete', {
+        id: signIn.id,
+        result: {
+          ok: false,
+          error: 'unsupported',
+          http: { status: 406, step: 'starting sign-in' },
+        },
+      })
+      await expect(refused).rejects.toThrow(
+        /406.*starting sign-in.*not received your email or password/,
+      )
       const picture = provider.takeBlinkSnapshot(session, camera)
       await answer('snapshot', { camera, jpeg: Buffer.from('test-image').toString('base64') })
       expect((await picture).jpeg.toString()).toBe('test-image')

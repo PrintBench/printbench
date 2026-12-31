@@ -67,6 +67,7 @@ services:
       retries: 20
 
   worker:
+    stop_grace_period: 45s
     <<: *app
     command: [worker]
     restart: unless-stopped

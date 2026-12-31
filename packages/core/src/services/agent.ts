@@ -199,12 +199,36 @@ function unavailable() {
   )
 }
 type Camera = Pick<BlinkCamera, 'blinkId' | 'networkId' | 'kind'>
-export function agentBlinkProvider(db: Database, agentId: string, signal?: AbortSignal) {
+const failureText = {
+  rejected: 'Blink rejected the sign-in details sent by the agent.',
+  blocked: 'Blink is limiting requests from the agent.',
+  unavailable: 'PrintBench Agent could not reach Blink.',
+  unsupported: 'Blink sent an unexpected reply. Check for an agent update.',
+  'signed-out': 'Blink no longer accepts the sign-in. Reconnect the account.',
+  'camera-failed': 'Blink could not take a picture. Check the camera in the Blink app.',
+}
+
+export async function readAgentResult(db: Database, id: string) {
+  const [row] = await db
+    .select({ response: jobs.response, activeAt: jobs.activeAt, lastSeen: agents.lastSeen })
+    .from(jobs)
+    .innerJoin(agents, eq(agents.id, jobs.agentId))
+    .where(eq(jobs.id, id))
+  return row
+}
+export function agentBlinkProvider(
+  db: Database,
+  agentId: string,
+  signal?: AbortSignal,
+  readResult = readAgentResult,
+) {
   async function call<T>(req: AgentRequest, validator: z.ZodType<T>): Promise<T> {
     signal?.throwIfAborted()
     const agent = await agentStatus(db)
     if (!agent?.online || agent.id !== agentId) throw unavailable()
-    const expiresAt = new Date(Date.now() + (req.op === 'snapshot' ? 210000 : 55000))
+    const expiresAt = new Date(
+      Date.now() + (req.op === 'snapshot' || req.op === 'refresh' ? 210000 : 55000),
+    )
     signal?.throwIfAborted()
     const [job] = await db
       .insert(jobs)
@@ -222,18 +246,30 @@ export function agentBlinkProvider(db: Database, agentId: string, signal?: Abort
         // a bounded chance to finish before the worker drains the other services.
         if (signal?.aborted && req.op !== 'refresh') signal.throwIfAborted()
         await wait(300)
-        const [row] = await db
-          .select({ response: jobs.response, activeAt: jobs.activeAt, lastSeen: agents.lastSeen })
-          .from(jobs)
-          .innerJoin(agents, eq(agents.id, jobs.agentId))
-          .where(eq(jobs.id, job.id))
+        let row
+        if (signal?.aborted) {
+          graceUntil ||= Date.now() + 20000
+          if (Date.now() >= graceUntil) signal.throwIfAborted()
+        }
+        try {
+          if (signal?.aborted && req.op === 'refresh') {
+            // Compete with the claim under the same row lock. If the agent
+            // won, keep listening for its rotated credential during shutdown.
+            const cancelled = await db
+              .delete(jobs)
+              .where(and(eq(jobs.id, job.id), isNotNull(jobs.request)))
+              .returning({ id: jobs.id })
+            if (cancelled.length) signal.throwIfAborted()
+          }
+          row = await readResult(db, job.id)
+        } catch (error) {
+          if (req.op !== 'refresh' || (signal?.aborted && error === signal.reason)) throw error
+          // A temporary database failure must not discard the pending rotation.
+          await wait(500)
+          continue
+        }
         if (!row) throw unavailable()
         if (!row.response) {
-          if (signal?.aborted) {
-            if (!row.activeAt) signal.throwIfAborted()
-            graceUntil ||= Date.now() + 5000
-            if (Date.now() >= graceUntil) signal.throwIfAborted()
-          }
           if (!row.activeAt && (!row.lastSeen || row.lastSeen < recent())) throw unavailable()
           if (row.activeAt && req.op === 'snapshot' && row.activeAt < recent()) throw unavailable()
           continue
@@ -244,7 +280,7 @@ export function agentBlinkProvider(db: Database, agentId: string, signal?: Abort
             result.error,
             result.http
               ? `PrintBench Agent received HTTP ${result.http.status} from Blink while ${result.http.step}.${['starting sign-in', 'opening the sign-in page'].includes(result.http.step) ? ' Blink has not received your email or password.' : ''}`
-              : 'PrintBench Agent could not complete the Blink request.',
+              : failureText[result.error],
           )
         const data = validator.safeParse(result.value)
         if (!data.success)
@@ -256,7 +292,12 @@ export function agentBlinkProvider(db: Database, agentId: string, signal?: Abort
       }
       throw unavailable()
     } finally {
-      await db.delete(jobs).where(eq(jobs.id, job.id))
+      // The worker also prunes expired rows. A cleanup outage should not
+      // override a successfully returned replacement token.
+      await db
+        .delete(jobs)
+        .where(eq(jobs.id, job.id))
+        .catch(() => {})
     }
   }
   return {
