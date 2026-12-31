@@ -250,6 +250,69 @@ describe('Blink sign-in', () => {
 })
 
 describe('Blink token refresh', () => {
+  const endpoint = 'POST https://api.oauth.blink.com/oauth/token'
+
+  it('keeps the current refresh token when Blink returns only a new access token', async () => {
+    const { fetchImpl, seen } = blink([
+      [
+        endpoint,
+        () => ({ status: 200, body: JSON.stringify({ access_token: 'next', expires_in: 3600 }) }),
+      ],
+    ])
+    const hardware = newBlinkHardwareId()
+    const fresh = await refreshBlinkTokens('old', hardware, fetchImpl)
+    expect(fresh).toMatchObject({ accessToken: 'next', refreshToken: 'old' })
+    await refreshBlinkTokens(fresh.refreshToken, hardware, fetchImpl)
+    expect(seen).toHaveLength(2)
+  })
+
+  it('shares a rotation only for the same device and refresh token', async () => {
+    const { fetchImpl, seen } = blink([
+      [
+        endpoint,
+        () => ({
+          status: 200,
+          body: JSON.stringify({ ...tokens, refresh_token: newBlinkHardwareId() }),
+        }),
+      ],
+    ])
+    const hardware = newBlinkHardwareId()
+    const [first, duplicate, otherDevice, otherToken] = await Promise.all([
+      refreshBlinkTokens('old', hardware, fetchImpl),
+      refreshBlinkTokens('old', hardware, fetchImpl),
+      refreshBlinkTokens('old', newBlinkHardwareId(), fetchImpl),
+      refreshBlinkTokens('different', hardware, fetchImpl),
+    ])
+    expect(seen).toHaveLength(3)
+    expect(duplicate).toEqual(first)
+    expect(otherDevice.refreshToken).not.toBe(first.refreshToken)
+    expect(otherToken.refreshToken).not.toBe(first.refreshToken)
+  })
+
+  it('allows retry after a shared refresh fails', async () => {
+    let attempts = 0
+    const { fetchImpl } = blink([
+      [
+        endpoint,
+        () => (++attempts === 1 ? { status: 503 } : { status: 200, body: JSON.stringify(tokens) }),
+      ],
+    ])
+    const hardware = newBlinkHardwareId()
+    const refresh = () => refreshBlinkTokens('old', hardware, fetchImpl)
+    const results = await Promise.allSettled([refresh(), refresh()])
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected'])
+    await expect(refresh()).resolves.toMatchObject({ refreshToken: 'refresh-1' })
+  })
+
+  it('rejects an explicitly empty replacement token', async () => {
+    const { fetchImpl } = blink([
+      [endpoint, () => ({ status: 200, body: JSON.stringify({ ...tokens, refresh_token: '' }) })],
+    ])
+    await expect(refreshBlinkTokens('old', newBlinkHardwareId(), fetchImpl)).rejects.toMatchObject({
+      code: 'unsupported',
+    })
+  })
+
   it('returns the rotated refresh token', async () => {
     const { fetchImpl } = blink([
       [
