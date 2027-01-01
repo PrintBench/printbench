@@ -13,6 +13,7 @@ import { printRequestPriority, printRequestStatus } from './enums'
 import { user } from './auth'
 import { modelFiles, models } from './models'
 import { printHosts, printRuns } from './prints'
+import { projects } from './projects'
 
 /**
  * People who have asked for prints.
@@ -85,6 +86,9 @@ export const printRequests = pgTable(
     /** The specific file to print, when the model has more than one. */
     modelFileId: uuid('model_file_id').references(() => modelFiles.id, { onDelete: 'set null' }),
 
+    /** The one project this is for; see projects. */
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+
     quantity: integer('quantity').notNull().default(1),
     priority: printRequestPriority('priority').notNull().default('normal'),
     status: printRequestStatus('status').notNull().default('requested'),
@@ -128,6 +132,9 @@ export const printRequests = pgTable(
       .on(t.modelId)
       .where(sql`${t.modelId} IS NOT NULL`),
     uniqueIndex('print_requests_number_idx').on(t.number),
+    index('print_requests_project_idx')
+      .on(t.projectId)
+      .where(sql`${t.projectId} IS NOT NULL`),
     index('print_requests_requester_idx').on(t.requesterId),
     index('print_requests_creator_idx').on(t.createdBy),
     // Only ever looked up from a request that has one, and most never will.

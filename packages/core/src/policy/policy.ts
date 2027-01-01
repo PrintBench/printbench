@@ -26,6 +26,7 @@ export type Action =
   | 'filament:view'
   | 'filament:manage'
   | 'model:view'
+  | 'project:view'
   | 'file:download'
   // Curation — the day-to-day work
   | 'model:create'
@@ -33,6 +34,7 @@ export type Action =
   | 'model:delete'
   | 'tag:edit'
   | 'collection:edit'
+  | 'project:edit'
   | 'creator:edit'
   | 'file:upload'
   | 'print:log'
@@ -69,6 +71,7 @@ const MINIMUM: Record<Action, Role> = {
   'filament:view': ROLES.viewer,
   'filament:manage': ROLES.member,
   'model:view': ROLES.viewer,
+  'project:view': ROLES.viewer,
   'file:download': ROLES.viewer,
   'list:manage': ROLES.viewer,
   'like:toggle': ROLES.viewer,
@@ -90,6 +93,7 @@ const MINIMUM: Record<Action, Role> = {
   'model:delete': ROLES.member,
   'tag:edit': ROLES.member,
   'collection:edit': ROLES.member,
+  'project:edit': ROLES.member,
   'creator:edit': ROLES.member,
   'file:upload': ROLES.member,
   'print:log': ROLES.member,
