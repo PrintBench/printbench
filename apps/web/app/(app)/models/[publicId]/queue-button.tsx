@@ -114,11 +114,15 @@ export function QueueButton({
             </Field>
           </div>
 
+          {quantity > 1 && (
+            <p className="text-xs text-[var(--color-ink-muted)]">Each gets its own request.</p>
+          )}
+
           {error && <p className="text-xs text-[var(--color-danger)]">{error}</p>}
 
           <Button size="sm" disabled={pending} onClick={submit} className="w-full">
             {pending ? <Loader2 className="animate-spin" /> : <Check />}
-            Add to queue
+            {quantity > 1 ? `Add ${quantity} to queue` : 'Add to queue'}
           </Button>
         </div>
       </PopoverContent>

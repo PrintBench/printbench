@@ -37,6 +37,13 @@ const scrollTo = (page: Page, value: RegExp) =>
       window.scrollBy(0, -24)
     })
 
+/** By its name: a project's address holds an id that differs between runs. */
+async function openProject(page: Page) {
+  await page.getByRole('link', { name: /^Desk makeover/ }).click()
+  // The list names it too, so wait for what only its own page has.
+  await page.getByRole('heading', { name: /^Materials/ }).waitFor()
+}
+
 /** Steps through the add-library form, stopping at the named step. */
 async function addLibrary(page: Page, stop: 'where' | 'folder' | 'preview') {
   await click(page, /^Files I already have/)
@@ -163,6 +170,22 @@ export function shots(models: Record<string, string>): Shot[] {
       element: (page) => page.locator('form').filter({ hasText: 'How did it come out?' }),
     },
     {
+      file: 'guide/cost-estimate.png',
+      url: model('Phone Stand'),
+      height: 1200,
+      act: async (page) => {
+        await click(page, 'Estimate cost')
+        await page.getByLabel('Filament', { exact: true }).selectOption({ index: 1 })
+        await page.getByLabel('Weight (g)').fill('62')
+        await page.getByLabel('Print time (hours)').fill('3')
+        await page.getByLabel('and minutes').fill('20')
+        // Out of the last field, or its focus ring is cut by the edge of the picture.
+        await page.getByLabel('and minutes').blur()
+        await see(page, 'Estimated total')
+      },
+      element: (page) => page.getByRole('region', { name: 'Cost estimate' }),
+    },
+    {
       file: 'guide/queue-model.png',
       url: model('Chess Pawn'),
       act: async (page) => {
@@ -250,6 +273,34 @@ export function shots(models: Record<string, string>): Shot[] {
         await see(page, /requests will be added/)
       },
     },
+    { file: 'guide/projects.png', url: '/projects' },
+    {
+      file: 'guide/project.png',
+      url: '/projects',
+      height: 1100,
+      act: (page) => openProject(page),
+    },
+    {
+      file: 'guide/project-materials.png',
+      url: '/projects',
+      act: async (page) => {
+        await openProject(page)
+        await page
+          .getByRole('heading', { name: /^Materials/ })
+          .evaluate((element) => element.scrollIntoView({ block: 'center' }))
+      },
+      element: (page) =>
+        page.locator('section').filter({ has: page.getByRole('heading', { name: /^Materials/ }) }),
+    },
+    {
+      file: 'guide/model-projects.png',
+      url: model('Cable Clips'),
+      act: async (page) => {
+        await click(page, 'Projects')
+        await page.getByRole('textbox', { name: 'New project' }).waitFor()
+      },
+    },
+
     { file: 'guide/prints.png', url: '/prints' },
     {
       file: 'guide/prints-failures.png',

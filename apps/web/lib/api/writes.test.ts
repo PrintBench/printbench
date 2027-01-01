@@ -1,4 +1,4 @@
-// @covers API-001 API-002 MOVE-001
+// @covers API-001 API-002 MOVE-001 QUEUE-004
 // @contract api/contracts
 import sharp from 'sharp'
 import { deletePhoto } from '@pb/core'
@@ -250,6 +250,22 @@ describe('API writes', { tags: ['integration'] }, () => {
     } finally {
       await db.delete(schema.printHosts).where(eq(schema.printHosts.id, id))
     }
+  })
+
+  it('adds a request for each copy asked for, and says which', async () => {
+    const title = 'Several ' + randomUUID()
+    const added = await send(createRequest, 'POST', tokens.member!, { title, quantity: 3 })
+    expect(added.status).toBe(201)
+    expect(added.body.quantity).toBe(1)
+
+    const rows = await getDb()
+      .select({ id: schema.printRequests.id, quantity: schema.printRequests.quantity })
+      .from(schema.printRequests)
+      .where(eq(schema.printRequests.title, title))
+    expect(rows.map((row) => row.quantity)).toEqual([1, 1, 1])
+    expect(rows.map((row) => row.id).sort()).toEqual(
+      [added.body.id, ...added.body.alsoAdded.map((other: { id: string }) => other.id)].sort(),
+    )
   })
 
   describe('Idempotency-Key', () => {

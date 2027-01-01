@@ -59,6 +59,13 @@ describe('validation', () => {
     }
   })
 
+  // A tariff such as 0.2703 rounded to cents would skew every estimate.
+  it('keeps a fraction of a cent in the electricity price, and refuses nonsense', () => {
+    expect(validate('electricityPricePerKwh', '0.2703')).toBe(0.2703)
+    expect(() => validate('electricityPricePerKwh', -0.1)).toThrow(SettingsValidationError)
+    expect(() => validate('printerPowerWatts', 0)).toThrow(SettingsValidationError)
+  })
+
   it('refuses an unknown key', () => {
     expect(() => validate('nonsense' as never, 'x')).toThrow(SettingsValidationError)
   })

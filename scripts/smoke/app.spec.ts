@@ -1,13 +1,13 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001 COST-001
 // @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247 c348b40
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { sql } from 'drizzle-orm'
 import { createDb, schema } from '@pb/db'
-import { createCollection, createFilament, withLibraryScanLocks } from '@pb/core'
+import { createCollection, createFilament, createSpool, withLibraryScanLocks } from '@pb/core'
 import { createApiToken } from '@pb/auth/api-tokens'
 import { createThrowawayAccount } from '../lib/throwaway-account'
 
@@ -825,6 +825,33 @@ test('a filament saved without a spool is listed and can be given one', async ({
   }
 })
 
+async function signIn(page: Page, email: string, password: string) {
+  await page.goto('/login')
+  await page.locator('input[name="email"]').fill(email)
+  await page.locator('input[name="password"]').fill(password)
+  const submit = page.getByRole('button', { name: 'Sign in', exact: true })
+  async function attemptSignIn() {
+    const response = page.waitForResponse(
+      (result) =>
+        result.request().method() === 'POST' &&
+        new URL(result.url()).pathname === '/api/auth/sign-in/email',
+    )
+    await submit.click()
+    return response
+  }
+
+  let response = await attemptSignIn()
+  // The browser tests share one local IP and can fill Better Auth's sign-in window.
+  if (response.status() === 429) {
+    const seconds = Number(await response.headerValue('x-retry-after'))
+    expect(seconds).toBeGreaterThan(0)
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+    response = await attemptSignIn()
+  }
+  expect(response.ok()).toBe(true)
+  await page.waitForURL('http://localhost:3000/')
+}
+
 /*
  * Most LAN installs are plain HTTP, where the browser has no crypto.randomUUID.
  * These tests run on localhost, which does, so take it away before the page loads.
@@ -856,30 +883,7 @@ test('a print can be logged and edited over plain HTTP', async ({ page }) => {
     await page.addInitScript(() => {
       Reflect.deleteProperty(Crypto.prototype, 'randomUUID')
     })
-    await page.goto('/login')
-    await page.locator('input[name="email"]').fill(email)
-    await page.locator('input[name="password"]').fill(password)
-    const signIn = page.getByRole('button', { name: 'Sign in', exact: true })
-    async function attemptSignIn() {
-      const response = page.waitForResponse(
-        (result) =>
-          result.request().method() === 'POST' &&
-          new URL(result.url()).pathname === '/api/auth/sign-in/email',
-      )
-      await signIn.click()
-      return response
-    }
-
-    let response = await attemptSignIn()
-    // The browser tests share one local IP and can fill Better Auth's sign-in window.
-    if (response.status() === 429) {
-      const seconds = Number(await response.headerValue('x-retry-after'))
-      expect(seconds).toBeGreaterThan(0)
-      await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
-      response = await attemptSignIn()
-    }
-    expect(response.ok()).toBe(true)
-    await page.waitForURL('http://localhost:3000/')
+    await signIn(page, email, password)
 
     await page.goto(`/models/${run}`)
     expect(await page.evaluate(() => 'randomUUID' in crypto)).toBe(false)
@@ -896,6 +900,81 @@ test('a print can be logged and edited over plain HTTP', async ({ page }) => {
     await expect(page.getByRole('paragraph').filter({ hasText: 'Fixed with a brim' })).toBeVisible()
   } finally {
     try {
+      await db.execute(sql`DELETE FROM libraries WHERE id = ${library}`)
+      await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
+    } finally {
+      await pool.end()
+    }
+  }
+})
+
+test('a print is costed from its sliced file, a spool and the electricity price', async ({
+  page,
+}) => {
+  const { db, pool } = createDb()
+  const run = randomUUID()
+  const library = randomUUID()
+  const email = `cost-${run}@example.test`
+  const password = randomUUID()
+  const label = `Cost ${run}`
+  const root = path.join(process.env.SMOKE_ROOT!, `cost-${run}`)
+  const gcode = `; total filament used [g] = 85.00
+; estimated printing time (normal mode) = 5h 0m 0s
+`
+  try {
+    await createThrowawayAccount(db, { name: 'Cost Admin', email, password })
+    await db.execute(sql`UPDATE "user" SET role = 'admin' WHERE email = ${email}`)
+    await mkdir(path.join(root, 'Bracket'), { recursive: true })
+    await writeFile(path.join(root, 'Bracket', 'bracket.gcode'), gcode)
+    await db
+      .insert(schema.libraries)
+      .values({ id: library, name: 'Costs', kind: 'managed', backend: 'local', path: root })
+    const [model] = await db
+      .insert(schema.models)
+      .values({ libraryId: library, path: 'Bracket', name: 'Bracket', slug: 'b', publicId: run })
+      .returning({ id: schema.models.id })
+    await db.insert(schema.modelFiles).values({
+      modelId: model!.id,
+      filename: 'bracket.gcode',
+      extension: 'gcode',
+      category: 'slicer',
+      size: gcode.length,
+    })
+    await createSpool(db, {
+      filament: { name: label, material: 'PLA' },
+      label,
+      nominalWeightG: 1000,
+      purchaseCost: 20,
+    })
+
+    await signIn(page, email, password)
+    await page.goto('/admin/settings')
+    const price = page.getByLabel('Electricity price per kWh')
+    // Typed a key at a time: a decimal has to survive being half-entered.
+    await price.press('ControlOrMeta+a')
+    await price.pressSequentially('0.25')
+    await page.getByRole('button', { name: 'Save settings' }).click()
+    await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+
+    await page.goto(`/models/${run}`)
+    await page.getByRole('button', { name: 'Estimate cost' }).click()
+    const estimator = page.getByRole('region', { name: 'Cost estimate' })
+    await estimator.getByLabel('Sliced file').selectOption({ label: 'bracket.gcode' })
+    await expect(estimator.getByLabel('Weight (g)')).toHaveValue('85')
+    const spool = await estimator.getByRole('option', { name: label }).getAttribute('value')
+    await estimator.getByLabel('Filament', { exact: true }).selectOption(spool!)
+
+    // 85 g of a 20.00 kilo spool, and 120 W for five hours at 0.25 a unit.
+    await expect(estimator.getByText('1.70', { exact: true })).toBeVisible()
+    await expect(estimator.getByText('0.15', { exact: true })).toBeVisible()
+    await expect(estimator.getByText('1.85', { exact: true })).toBeVisible()
+  } finally {
+    try {
+      await db.execute(sql`DELETE FROM settings`)
+      await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN
+        (SELECT id FROM filament_spools WHERE label = ${label})`)
+      await db.execute(sql`DELETE FROM filament_spools WHERE label = ${label}`)
+      await db.execute(sql`DELETE FROM filaments WHERE name = ${label}`)
       await db.execute(sql`DELETE FROM libraries WHERE id = ${library}`)
       await db.execute(sql`DELETE FROM "user" WHERE email = ${email}`)
     } finally {

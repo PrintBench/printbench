@@ -48,6 +48,7 @@ export interface ModelListFilter {
   creatorId?: string
   tagId?: string
   collectionId?: string
+  projectId?: string
 }
 
 /**
@@ -72,6 +73,9 @@ export async function listModelPage(
         : sql``,
       filter.collectionId
         ? sql`AND EXISTS (SELECT 1 FROM collection_models cm WHERE cm.model_id = m.id AND cm.collection_id = ${filter.collectionId})`
+        : sql``,
+      filter.projectId
+        ? sql`AND EXISTS (SELECT 1 FROM project_models pm WHERE pm.model_id = m.id AND pm.project_id = ${filter.projectId})`
         : sql``,
     ],
     sql` `,
