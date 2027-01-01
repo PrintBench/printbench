@@ -111,10 +111,10 @@ describe('demo reset', { tags: ['integration'] }, () => {
     expect(await count(schema.models)).toBe(22)
     // Fifteen logged prints, plus one each for the queue requests marked done and failed.
     expect(await count(schema.printRuns)).toBe(17)
-    expect(await count(schema.printRequests)).toBe(9)
+    expect(await count(schema.printRequests)).toBe(16)
     // Every kind of open request is there to try, whatever day it is.
     expect(await queueStats(scratch.db)).toMatchObject({
-      open: 8,
+      open: 15,
       printing: 1,
       failed: 1,
       reprint: 1,
@@ -124,7 +124,7 @@ describe('demo reset', { tags: ['integration'] }, () => {
     const printers = await listManagedPrinters(scratch.db)
     expect(printers.map((printer) => printer.kind)).toEqual(Array(4).fill('reference'))
     expect(printers.reduce((total, printer) => total + printer.prints, 0)).toBe(17)
-    expect(printers.find((printer) => printer.name === 'Workshop printer')?.openRequests).toBe(1)
+    expect(printers.find((printer) => printer.name === 'Workshop printer')?.openRequests).toBe(3)
     expect(await countEmptySpools(scratch.db)).toBe(0)
 
     // Sidecar metadata came through the scan, not the seed.

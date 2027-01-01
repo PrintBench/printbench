@@ -129,8 +129,12 @@ try {
     lines.map((line) => ({ ...line, requestedBy: 'Nan' })),
     userId,
   )
-  check('all three land in the queue', batch.created === 3, `${batch.created}`)
-  check('the two that name a model are linked to it', batch.autoLinked === 2, `${batch.autoLinked}`)
+  check('every copy lands in the queue on its own', batch.created === 6, `${batch.created}`)
+  check(
+    'the ones that name a model are linked to it',
+    batch.autoLinked === 5,
+    `${batch.autoLinked}`,
+  )
 
   section('The auto-link knows what it does not know')
   check('an exact name resolves', (await findExactModelMatch(db, 'phase nine dragon')) === DRAGON)
@@ -154,7 +158,6 @@ try {
   check('renders', queuePage.status === 200, `HTTP ${queuePage.status}`)
   check('lists what was asked for', queueHtml.includes('Phase Nine Dragon'))
   check('shows who asked', queueHtml.includes('Nan'))
-  check('shows the count on a multiple', queueHtml.includes('4'))
   check('says when something has no file yet', queueHtml.includes('Not in the library yet'))
 
   section('A viewer is not offered the printer controls')
@@ -182,7 +185,7 @@ try {
 
   section('Counts')
   const stats = await queueStats(db)
-  check('waiting is counted', stats.waiting === 3, `${stats.waiting}`)
+  check('waiting is counted', stats.waiting === 6, `${stats.waiting}`)
   check('nothing is falsely overdue', stats.overdue === 0, `${stats.overdue}`)
 
   section('Marking printed reaches the print history')

@@ -4,7 +4,7 @@ import {
   addModelToCollection,
   createCollection,
   createPrinters,
-  createRequest,
+  createIndividualRequests,
   createSpool,
   logPrint,
   setRequestStatus,
@@ -104,7 +104,7 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
   }
 
   for (const [index, request] of REQUESTS.entries()) {
-    const { id } = await createRequest(
+    const { requests } = await createIndividualRequests(
       db,
       {
         title: request.title,
@@ -120,10 +120,13 @@ export async function seedDemo(db: Database, userId: string, now = new Date()): 
       },
       userId,
     )
-    if (request.status) await setRequestStatus(db, id, request.status, { userId })
+    // Only the first of several has got anywhere, which is what separate requests are for.
+    if (request.status) await setRequestStatus(db, requests[0]!.id, request.status, { userId })
     // Asked one a day, in reference order. All asked today, an overdue one would make no sense.
-    await db.execute(sql`
-      UPDATE print_requests SET created_at = ${ago(REQUESTS.length - index)} WHERE id = ${id}`)
+    for (const { id } of requests) {
+      await db.execute(sql`
+        UPDATE print_requests SET created_at = ${ago(REQUESTS.length - index)} WHERE id = ${id}`)
+    }
   }
 }
 
@@ -527,6 +530,7 @@ interface SeedRequest {
   title: string
   model?: string
   by: string
+  /** How many separate requests to add. */
   quantity: number
   priority: 'low' | 'normal' | 'high'
   /** Negative for one that is already overdue. */
@@ -568,7 +572,7 @@ const REQUESTS: SeedRequest[] = [
     title: 'Hill Terrain Tile',
     model: 'Tabletop/Hill Terrain Tile',
     by: 'Jordan',
-    quantity: 6,
+    quantity: 3,
     priority: 'normal',
     dueInDays: 9,
     material: 'PLA',
@@ -633,7 +637,7 @@ const REQUESTS: SeedRequest[] = [
     title: 'Cable Clips (12 mm)',
     model: 'Functional/Cable Clips',
     by: 'Jordan',
-    quantity: 10,
+    quantity: 2,
     priority: 'low',
     printer: 'Prusa MK4S',
     status: 'done',

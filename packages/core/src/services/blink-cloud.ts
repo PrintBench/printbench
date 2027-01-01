@@ -482,14 +482,31 @@ async function exchangeCode(pending: BlinkPendingSignIn, fetchImpl: BlinkFetch) 
   return readTokens(await readJson(response))
 }
 
-/**
- * Swaps a refresh token for new tokens. Blink rotates the refresh token, so the
- * caller must save the returned one before using the access token.
- */
-export async function refreshBlinkTokens(
+// Replaying a rotating token can sign the caller out. Share only overlapping
+// requests for the same device and credentials, never a completed result.
+const pendingRefreshes = new Map<string, Promise<BlinkTokens>>()
+
+/** Save the returned tokens before using the new access token. */
+export function refreshBlinkTokens(
   refreshToken: string,
   hardwareId: string,
   fetchImpl: BlinkFetch = fetch,
+): Promise<BlinkTokens> {
+  const key = JSON.stringify([hardwareId, refreshToken])
+  const pending = pendingRefreshes.get(key)
+  if (pending) return pending
+
+  const request = requestTokenRefresh(refreshToken, hardwareId, fetchImpl).finally(() => {
+    pendingRefreshes.delete(key)
+  })
+  pendingRefreshes.set(key, request)
+  return request
+}
+
+async function requestTokenRefresh(
+  refreshToken: string,
+  hardwareId: string,
+  fetchImpl: BlinkFetch,
 ): Promise<BlinkTokens> {
   const response = await send(fetchImpl, TOKEN_URL, {
     method: 'POST',
@@ -512,7 +529,12 @@ export async function refreshBlinkTokens(
     throw new BlinkCloudError('signed-out', 'Blink no longer accepts the saved sign-in.')
   }
   if (response.status !== 200) throw statusError(response.status, 'refreshing the sign-in')
-  return readTokens(await readJson(response))
+  const body = await readJson(response)
+  // Blink sometimes renews only the access token. An explicit replacement
+  // still has to pass the same validation as a token from initial sign-in.
+  return readTokens(
+    body && typeof body === 'object' ? { refresh_token: refreshToken, ...body } : body,
+  )
 }
 
 const tierInfo = z.object({

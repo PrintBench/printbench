@@ -73,6 +73,13 @@ export interface Settings {
    * already have a reference keep it.
    */
   queueReferencePrefix: string
+  /**
+   * What a kilowatt-hour costs, in the instance's one currency. Zero means not
+   * set, and cost estimates then ask for it.
+   */
+  electricityPricePerKwh: number
+  /** Average watts a printer draws over a print, where estimates start from. */
+  printerPowerWatts: number
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -93,6 +100,9 @@ export const DEFAULT_SETTINGS: Settings = {
   webhookAllowPrivateNetworks: true,
   cameraSnapshotRetentionDays: 14,
   queueReferencePrefix: 'PB',
+  electricityPricePerKwh: 0,
+  // About what a desktop printer with a heated bed averages over a PLA print.
+  printerPowerWatts: 120,
 }
 
 export class SettingsValidationError extends Error {
@@ -202,6 +212,25 @@ export function validate<K extends keyof Settings>(key: K, value: unknown): Sett
         )
       }
       return prefix as Settings[K]
+    }
+
+    case 'electricityPricePerKwh': {
+      const price = Number(value)
+      if (!Number.isFinite(price) || price < 0 || price > 100_000) {
+        throw new SettingsValidationError(
+          'The electricity price must be between 0 and 100,000 per kWh. Use 0 to leave it unset.',
+        )
+      }
+      // Not rounded to cents: tariffs are quoted to a fraction of one.
+      return price as Settings[K]
+    }
+
+    case 'printerPowerWatts': {
+      const watts = Number(value)
+      if (!Number.isFinite(watts) || watts < 1 || watts > 20_000) {
+        throw new SettingsValidationError('Printer power must be between 1 and 20,000 watts.')
+      }
+      return Math.round(watts) as Settings[K]
     }
 
     case 'viewerMaxBytes': {

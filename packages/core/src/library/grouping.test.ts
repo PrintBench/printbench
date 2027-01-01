@@ -583,6 +583,13 @@ describe('media types', () => {
     expect(extensionOf('noext')).toBe('')
   })
 
+  it('groups a SolidCraft-only folder without trying to render it', () => {
+    const { models } = groupModels(dir('', [], [dir('Bracket', ['part.SC'])]))
+    expect(models).toHaveLength(1)
+    expect(filePaths(models[0]!)).toEqual(['Bracket/part.SC'])
+    expect(isPreviewable('part.sc')).toBe(false)
+  })
+
   it('categorises the formats that matter', () => {
     expect(categoryOf('a.stl')).toBe('model')
     expect(categoryOf('a.3mf')).toBe('model')
