@@ -37,13 +37,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1193.0",
-    "@aws-sdk/lib-storage": "^3.1193.0",
-    "@aws-sdk/s3-request-presigner": "^3.1193.0",
+    "@aws-sdk/client-s3": "^3.1198.0",
+    "@aws-sdk/lib-storage": "^3.1198.0",
+    "@aws-sdk/s3-request-presigner": "^3.1198.0",
     "@pb/db": "*",
     "@pb/filament-catalog": "*",
     "@pb/printer-catalog": "*",
-    "cron-parser": "^5.10.7",
+    "cron-parser": "^5.12.1",
     "drizzle-orm": "^0.45.4",
     "nanoid": "^6.0.2",
     "zod": "^4.6.7"
