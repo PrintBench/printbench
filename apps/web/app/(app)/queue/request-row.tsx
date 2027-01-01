@@ -23,8 +23,6 @@ export interface QueueRow extends EditableRequest {
   createdAt: string
   /** Set once marking it printed or failed has written it to the print history. */
   printRunId: string | null
-  /** The Shopify order it came from, and what has changed there since. */
-  shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
   modelPublicId: string | null
   modelMissing: boolean
   previewPhotoId: string | null
