@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto'
-import { asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { schema, type Database } from '@pb/db'
 import { emitEvent } from '../webhooks/emit'
 import type { FilamentSnapshot } from '@pb/db'
@@ -238,6 +238,50 @@ export function newSpoolCode(): string {
   ).join('')
   return body + spoolCodeCheck(body)
 }
+/** Codes for a sheet of labels to stick on rolls later, none of them on a spool. */
+export async function blankSpoolCodes(db: FilamentDb, count: number): Promise<string[]> {
+  if (!Number.isInteger(count) || count < 1 || count > LABEL_LIMIT)
+    throw new FilamentValidationError(`Choose from 1 to ${LABEL_LIMIT} labels.`)
+  const codes = new Set<string>()
+  while (codes.size < count) {
+    while (codes.size < count) codes.add(newSpoolCode())
+    const taken = await db
+      .select({ code: schema.filamentSpools.code })
+      .from(schema.filamentSpools)
+      .where(inArray(schema.filamentSpools.code, [...codes]))
+    for (const { code } of taken) codes.delete(code!)
+  }
+  return [...codes]
+}
+/**
+ * The codes to print for these spools. Spools added before labels existed have
+ * none until now. One that already has a code keeps it, as it may be stuck on.
+ */
+export async function spoolLabelCodes(
+  db: FilamentDb,
+  ids: string[],
+): Promise<Record<string, string>> {
+  if (ids.length > LABEL_LIMIT)
+    throw new FilamentValidationError(`Choose up to ${LABEL_LIMIT} spools at a time.`)
+  if (ids.length === 0) return {}
+  const read = () =>
+    db
+      .select({ id: schema.filamentSpools.id, code: schema.filamentSpools.code })
+      .from(schema.filamentSpools)
+      .where(inArray(schema.filamentSpools.id, ids))
+  const missing = (await read()).filter((spool) => !spool.code)
+  if (missing.length) {
+    const codes = await blankSpoolCodes(db, missing.length)
+    for (const [i, { id }] of missing.entries())
+      // Only where there is still none, in case someone else is printing it too.
+      await db
+        .update(schema.filamentSpools)
+        .set({ code: codes[i]!, updatedAt: new Date() })
+        .where(and(eq(schema.filamentSpools.id, id), isNull(schema.filamentSpools.code)))
+  }
+  return Object.fromEntries((await read()).map(({ id, code }) => [id, code!]))
+}
+export const LABEL_LIMIT = 500
 const LABEL_TAKEN = 'That label is already on another spool.'
 /** Both are left out of the update when not mentioned, so a form without them clears neither. */
 function spoolCodes(input: SpoolInput): { code?: string | null; barcode?: string | null } {
@@ -308,16 +352,34 @@ export async function createSpool(
     return spool.id
   })
 }
+/** Puts a printed label on a spool. The code it had before stops working. */
+export async function attachSpoolLabel(db: Database, id: string, label: string) {
+  const { code } = spoolCodes({ code: label })
+  if (!code) throw new FilamentValidationError('Choose a label.')
+  await refuseTakenLabel(async () => {
+    const updated = await db
+      .update(schema.filamentSpools)
+      .set({ code, updatedAt: new Date() })
+      .where(eq(schema.filamentSpools.id, id))
+      .returning({ id: schema.filamentSpools.id })
+    if (updated.length === 0) throw new FilamentValidationError('Choose a spool.')
+  })
+}
 export async function editSpool(db: Database, id: string, input: SpoolInput) {
-  try {
-    await db.transaction(async (tx) => {
+  await refuseTakenLabel(() =>
+    db.transaction(async (tx) => {
       await lockSpools(tx, [id])
       await tx
         .update(schema.filamentSpools)
         .set({ ...spoolValues(input), updatedAt: new Date() })
         .where(eq(schema.filamentSpools.id, id))
       await spoolStockChanged(tx, id, 0)
-    })
+    }),
+  )
+}
+async function refuseTakenLabel(save: () => Promise<unknown>) {
+  try {
+    await save()
   } catch (error) {
     const cause = (error as { cause?: { code?: string; constraint?: string } }).cause
     if (cause?.code === '23505' && cause.constraint === 'filament_spools_code_idx')

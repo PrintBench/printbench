@@ -34,7 +34,8 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
     "three": "^0.187.0",
-    "tus-js-client": "^4.3.1"
+    "tus-js-client": "^4.3.1",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.5",

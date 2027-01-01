@@ -1,17 +1,23 @@
+import type { Route } from 'next'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import { getSessionUser } from '@pb/auth'
-import { demoConfig, isDemoMode } from '@pb/core'
+import { demoConfig, isDemoMode, labelReturnPath } from '@pb/core'
 import { needsFirstRunSetup } from '@/lib/setup'
 import { DemoIntro } from './demo-intro'
 import { LoginForm } from './login-form'
 
 export const dynamic = 'force-dynamic'
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>
+}) {
+  const next = (labelReturnPath((await searchParams).next) ?? '/') as Route
   // A brand-new instance has no account to sign in to; send them to setup.
   if (await needsFirstRunSetup()) redirect('/setup')
-  if (await getSessionUser()) redirect('/')
+  if (await getSessionUser()) redirect(next)
 
   // The demo's shared account is public on purpose; printing it is the whole sign-up flow.
   const demo = isDemoMode()
@@ -30,7 +36,7 @@ export default async function LoginPage() {
             : 'Sign in to browse your print library.'}
         </p>
       </div>
-      <LoginForm demo={demo} />
+      <LoginForm demo={demo} next={next} />
       {demo ? (
         <DemoIntro />
       ) : (

@@ -130,6 +130,9 @@ export function SpoolDetails({
           >
             Duplicate spool
           </Button>
+          <Button variant="secondary" asChild>
+            <Link href={`/filaments/labels?spool=${spool.id}`}>Print label</Link>
+          </Button>
           <Button variant="secondary" onClick={() => setMode('filament')}>
             Edit filament details
           </Button>

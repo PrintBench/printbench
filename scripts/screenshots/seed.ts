@@ -19,6 +19,7 @@ import {
   ensureBambuPrinter,
   getPreviewStore,
   reconcilePrintUsage,
+  spoolCodeCheck,
 } from '@pb/core'
 import { seedCameraJob, storeCameraPicture } from '@pb/core/camera-pictures'
 import { renderPhoto } from '@pb/mesh'
@@ -382,6 +383,8 @@ async function seedFilament(db: Database, userId: string) {
         filament: { name, brand, material, colorName: colour, colorHex: hex, diameterMm: 1.75 },
         label,
         location,
+        // Made up at random otherwise, which would change every picture of a label.
+        code: `PRB${index}XY` + spoolCodeCheck(`PRB${index}XY`),
         nominalWeightG: 1000,
         remainingG: opening,
         purchaseCost: 24.99,

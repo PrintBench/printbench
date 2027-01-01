@@ -609,6 +609,14 @@
       "source": "guide/filaments.md"
     },
     {
+      "id": "FILAMENT-003",
+      "title": "I print labels for my spools, and scanning one opens that spool, or lets me add a new roll with it, even if I have to sign in first",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/filaments.md"
+    },
+    {
       "id": "BUG-7ee3ec9",
       "title": "Logging more filament than a spool holds could make its stock negative",
       "persona": "member",

@@ -64,6 +64,7 @@ export function FilamentLibrary({
   initialPick = null,
   initialSizeUuid = null,
   initialStock = 'active',
+  initialCode = null,
 }: {
   spools: Spool[]
   filaments: Filament[]
@@ -73,13 +74,17 @@ export function FilamentLibrary({
   initialPick?: CatalogPick | null
   initialSizeUuid?: string | null
   initialStock?: 'active' | 'empty'
+  /** A printed label to put on a new spool. */
+  initialCode?: string | null
 }) {
   const router = useRouter()
-  const [form, setForm] = useState<OpenForm | null>(initialPick ? { mode: 'add' } : null)
+  const [form, setForm] = useState<OpenForm | null>(
+    initialPick || initialCode ? { mode: 'add' } : null,
+  )
   function closeForm() {
     setForm(null)
-    // Drop `?add=` from the catalogue so a reload does not reopen the form.
-    if (initialPick) router.replace('/filaments')
+    // Drop `?add=` or `?label=` so a reload does not reopen the form.
+    if (initialPick || initialCode) router.replace('/filaments')
   }
   const [query, setQuery] = useState('')
   const [material, setMaterial] = useState('')
@@ -139,9 +144,14 @@ export function FilamentLibrary({
             ` · ${spoollessCount} ${spoollessCount === 1 ? 'filament' : 'filaments'} without a spool`}
         </p>
         {canManage && (
-          <Button onClick={() => (form ? closeForm() : setForm({ mode: 'add' }))}>
-            {form ? 'Close form' : 'Add spool'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" asChild>
+              <Link href="/filaments/labels">Print labels</Link>
+            </Button>
+            <Button onClick={() => (form ? closeForm() : setForm({ mode: 'add' }))}>
+              {form ? 'Close form' : 'Add spool'}
+            </Button>
+          </div>
         )}
       </div>
       {form?.mode === 'add' && !form.filamentId && (
@@ -150,6 +160,7 @@ export function FilamentLibrary({
           materials={catalogMaterials}
           initialPick={initialPick}
           initialSizeUuid={initialSizeUuid}
+          code={initialCode}
           onCancel={closeForm}
         />
       )}
