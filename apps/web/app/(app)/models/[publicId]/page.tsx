@@ -551,6 +551,10 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                 .map((file) => ({ id: file.id, filename: file.filename }))}
               suggestions={suggestions}
               spools={spools}
+              electricity={{
+                pricePerKwh: settings.electricityPricePerKwh,
+                powerWatts: settings.printerPowerWatts,
+              }}
               cameraJobs={cameraJobs}
               suggestedCameraJobId={suggestCameraJob(
                 cameraJobs,

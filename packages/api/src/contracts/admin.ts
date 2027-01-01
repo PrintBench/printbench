@@ -86,6 +86,10 @@ const settingsFields = {
   cameraSnapshotRetentionDays: z.number().int().min(1).max(365),
   /** What new queue references start with: PB gives PB-001. Existing ones keep theirs. */
   queueReferencePrefix: z.string().regex(/^[A-Za-z0-9]{1,8}$/, '1 to 8 letters or numbers'),
+  /** Used by cost estimates, in the instance's own currency. 0 means not set. */
+  electricityPricePerKwh: z.number().min(0).max(100_000),
+  /** Average watts a printer draws over a print; where cost estimates start from. */
+  printerPowerWatts: z.number().int().min(1).max(20_000),
 }
 
 export const settingsSchema = z.object(settingsFields).meta({ id: 'Settings' })

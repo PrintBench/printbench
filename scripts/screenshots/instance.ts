@@ -133,6 +133,8 @@ export async function startSampleInstance(hooks: StartHooks = {}): Promise<Sampl
     await updateSettings(db, { updateChecks: false })
     // Off by default, and the sharing guide shows it in use.
     await updateSettings(db, { publicSharing: true })
+    // Unset by default, and the cost estimate shows it in use.
+    await updateSettings(db, { electricityPricePerKwh: 0.25 })
 
     const context = await browser.newContext({
       baseURL: origin,
