@@ -13,6 +13,7 @@ import {
   writeBambuWorkerStatus,
 } from '@pb/core/bambu-monitor'
 import { startBambuMonitorSignIn } from '@pb/core/bambu-monitor-sign-in'
+import { inviteAgent, pairAgent, revokeAgent } from '@pb/core/agent'
 import { BlinkCloudError, type BlinkTokens } from '@pb/core/blink-cloud'
 import {
   disconnectBlink,
@@ -238,5 +239,30 @@ describe('the Blink camera worker', { tags: ['integration'] }, () => {
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(snaps).toHaveLength(2)
     expect((await readBlinkSettings(db)).cameras[0]?.lastError).toMatch(/Thumbnail failed/)
+  })
+
+  it('cancels an unclaimed agent picture on shutdown without using the direct client', async () => {
+    await stop?.()
+    const invite = await inviteAgent(db, admin)
+    try {
+      await pairAgent(db, invite.secret, randomUUID())
+      await db.update(schema.blinkConnection).set({ agentId: invite.id, generation: randomUUID() })
+      await db.update(schema.blinkCameras).set({ lastAttemptAt: null, snapRequestedAt: new Date() })
+      snaps.length = 0
+      stop = startBlinkMonitor(db, process.env.DATABASE_URL!, calls, {
+        tickMs: 30,
+        firstRetryMs: 200,
+        retryJitterMs: 0,
+      })
+      await vi.waitFor(
+        async () => expect(await db.select().from(schema.agentJobs)).toHaveLength(1),
+        patience,
+      )
+      await stop()
+      expect(await db.select().from(schema.agentJobs)).toHaveLength(0)
+      expect(snaps).toHaveLength(0)
+    } finally {
+      await revokeAgent(db, admin, invite.id)
+    }
   })
 })

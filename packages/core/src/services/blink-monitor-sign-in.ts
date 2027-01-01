@@ -1,3 +1,4 @@
+import { agentBlinkProvider } from './agent'
 import { randomUUID } from 'node:crypto'
 import { and, count, eq, gt, lte, sql } from 'drizzle-orm'
 import { z } from 'zod'
@@ -40,6 +41,7 @@ const ATTEMPT_WINDOW_MS = 5 * 60_000
 const pendingSchema = z.object({
   userId: z.string(),
   requestId: z.uuid(),
+  agentId: z.uuid().nullish(),
   pending: z.object({
     hardwareId: z.string(),
     cookies: z.record(z.string(), z.string()),
@@ -126,6 +128,7 @@ async function saveConnection(
   hardwareId: string,
   tokens: BlinkTokens,
   provider: typeof blinkProvider,
+  agentId?: string | null,
 ) {
   const account = await provider.readBlinkAccount(tokens.accessToken)
   const session = { accessToken: tokens.accessToken, ...account }
@@ -145,7 +148,7 @@ async function saveConnection(
       .where(activeChallenge(reservation))
       .returning({ id: verification.id })
     if (!claimed) throw expired()
-    await storeBlinkAccount(tx, { hardwareId, ...account, tokens, cameras: withPower })
+    await storeBlinkAccount(tx, { agentId, hardwareId, ...account, tokens, cameras: withPower })
   })
   return { state: 'connected' } as const
 }
@@ -164,8 +167,14 @@ export async function startBlinkSignIn(
   email: string,
   password: string,
   provider = blinkProvider,
+  agentId: string | null = null,
 ): Promise<BlinkMonitorSignIn> {
   await authorizeCameraAdmin(db, userId)
+  if (agentId !== null) {
+    if (!z.uuid().safeParse(agentId).success)
+      throw new CameraSettingsError('Choose a paired agent.')
+    provider = agentBlinkProvider(db, agentId)
+  }
   const credentials = readCredentials(email, password)
   await consumeAttempt(db, userId)
   const hardwareId = (await readBlinkHardwareId(db)) ?? newBlinkHardwareId()
@@ -185,10 +194,20 @@ export async function startBlinkSignIn(
       hardwareId,
     )
     if (result.state === 'authenticated') {
-      return await saveConnection(db, userId, reservation, hardwareId, result.tokens, provider)
+      return await saveConnection(
+        db,
+        userId,
+        reservation,
+        hardwareId,
+        result.tokens,
+        provider,
+        agentId,
+      )
     }
     const requestId = randomUUID()
-    const value = encryptSecret(JSON.stringify({ userId, requestId, pending: result.pending }))
+    const value = encryptSecret(
+      JSON.stringify({ userId, requestId, agentId, pending: result.pending }),
+    )
     const [updated] = await db
       .update(verification)
       .set({ value })
@@ -233,6 +252,8 @@ export async function verifyBlinkSignIn(
     .where(activeChallenge(row.value))
     .returning({ id: verification.id })
   if (!claimed) throw expired()
+  const agentId = challenge.data.agentId
+  if (agentId) provider = agentBlinkProvider(db, agentId)
   let tokens: BlinkTokens
   try {
     tokens = await provider.finishBlinkSignIn(data.pending, code)
@@ -246,7 +267,15 @@ export async function verifyBlinkSignIn(
     throw error
   }
   try {
-    return await saveConnection(db, userId, reservation, data.pending.hardwareId, tokens, provider)
+    return await saveConnection(
+      db,
+      userId,
+      reservation,
+      data.pending.hardwareId,
+      tokens,
+      provider,
+      agentId,
+    )
   } catch (error) {
     await db.delete(verification).where(activeChallenge(reservation))
     throw error

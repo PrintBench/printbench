@@ -31,6 +31,7 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
       APP_URL: ${APP_URL:-}
+      PRINTBENCH_AGENT_IMAGE: ${PRINTBENCH_AGENT_IMAGE:-}
       FILE_DELIVERY: ${FILE_DELIVERY:-xaccel}
       DATA_DIR: /data
       # Where an admin may point a library. Confines the folder picker, so
@@ -63,6 +64,7 @@ services:
       start_period: 40s
 
   worker:
+    stop_grace_period: 45s
     build: { context: ., dockerfile: docker/Dockerfile }
     command: ['worker']
     restart: unless-stopped

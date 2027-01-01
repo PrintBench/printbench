@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
+import { AgentSetup, type AgentStatus } from './agent-setup'
 import { BatteryWarning } from 'lucide-react'
 import type { BlinkSettings } from '@pb/core/blink-monitor'
 import type { BlinkMonitorSignIn } from '@pb/core/blink-monitor-sign-in'
@@ -55,11 +56,14 @@ function codeLabel(challenge: Challenge) {
 export function BlinkCameraSettings({
   settings,
   retentionDays,
+  agent,
 }: {
+  agent: AgentStatus
   settings: BlinkSettings
   retentionDays: number
 }) {
   const router = useRouter()
+  const [viaAgent, setViaAgent] = useState(Boolean(settings.agentId))
   const [showForm, setShowForm] = useState(!settings.connected)
   const [challenge, setChallenge] = useState<Challenge | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -93,6 +97,7 @@ export function BlinkCameraSettings({
         : await connectBlink(
             String(data.get('blink-email') ?? ''),
             String(data.get('blink-password') ?? ''),
+            viaAgent ? (agent?.id ?? '') : null,
           )
       if (result.ok) {
         if (result.state.state === 'verification') setChallenge(result.state)
@@ -120,6 +125,16 @@ export function BlinkCameraSettings({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {!challenge && (
+          <AgentSetup
+            agent={agent}
+            connectedId={settings.agentId}
+            editing={showForm || !settings.connected}
+            viaAgent={viaAgent}
+            onSelect={setViaAgent}
+            disabled={pending}
+          />
+        )}
         {noPrinters && !settings.connected ? (
           <p className="text-sm text-[var(--color-ink-muted)]">
             Choose a Bambu printer to show on the Dashboard first. A camera watches one of those
@@ -139,6 +154,7 @@ export function BlinkCameraSettings({
                   disabled={pending}
                   onClick={() => {
                     setError(null)
+                    setViaAgent(Boolean(settings.agentId))
                     setShowForm(true)
                   }}
                 >
@@ -223,7 +239,11 @@ export function BlinkCameraSettings({
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <Button type="submit" size="sm" disabled={pending}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={pending || (!challenge && viaAgent && !agent?.online)}
+                  >
                     {pending ? 'Connecting…' : challenge ? 'Verify code' : 'Connect Blink account'}
                   </Button>
                   {(challenge || settings.connected) && (
@@ -253,7 +273,8 @@ export function BlinkCameraSettings({
                   <p className="text-xs text-[var(--color-ink-muted)]">
                     PrintBench uses Blink’s unofficial app API, which Blink can change without
                     notice. Blink may list PrintBench as a new phone signed in to your account. The
-                    password is used once to sign in and is not stored.
+                    password is used only for sign-in.{' '}
+                    {viaAgent && 'Your paired agent receives the sign-in details over HTTPS.'}
                   </p>
                 )}
               </form>
