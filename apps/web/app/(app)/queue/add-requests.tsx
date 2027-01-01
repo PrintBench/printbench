@@ -51,8 +51,9 @@ export function AddRequests({ options }: { options: FormOptions }) {
 /**
  * Adding a batch.
  *
- * One line becomes one request, and everything alongside it (who asked, when
- * they need it) is set once for the whole batch rather than repeated per row.
+ * One line becomes a request for each copy it asks for, and everything
+ * alongside it (who asked, when they need it) is set once for the whole batch
+ * rather than repeated per row.
  *
  * The preview underneath is the important part: line parsing has rules, and
  * rules the user cannot see are rules they cannot trust. Showing the split
@@ -71,6 +72,8 @@ function PasteList({ people, onClose }: { people: string[]; onClose: () => void 
   // The same parser the server will use, so the preview cannot disagree with
   // what gets saved.
   const parsed = useMemo(() => parseRequestLines(text), [text])
+
+  const total = parsed.reduce((sum, line) => sum + line.quantity, 0)
 
   function submit() {
     setError(null)
@@ -104,8 +107,8 @@ function PasteList({ people, onClose }: { people: string[]; onClose: () => void 
         <div>
           <h2 className="text-sm font-semibold">Paste a list</h2>
           <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
-            One thing per line. Add a count with &ldquo;x4&rdquo; at either end, and anything whose
-            name matches a model exactly is linked to it automatically.
+            One thing per line. Add a count with &ldquo;x4&rdquo; at either end to get that many
+            requests, and anything whose name matches a model exactly is linked to it automatically.
           </p>
         </div>
         <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
@@ -152,8 +155,9 @@ function PasteList({ people, onClose }: { people: string[]; onClose: () => void 
       {parsed.length > 0 && (
         <div className="rounded-[var(--radius-control)] bg-[var(--color-surface-2)] p-3">
           <p className="text-xs font-medium text-[var(--color-ink-muted)]">
-            {parsed.length} request{parsed.length === 1 ? '' : 's'} will be added
-            {parsed.length === MAX_BULK_REQUESTS && ' (the most that can go in at once)'}
+            {total} request{total === 1 ? '' : 's'} will be added
+            {parsed.length === MAX_BULK_REQUESTS &&
+              ` (only the first ${MAX_BULK_REQUESTS} lines can go in at once)`}
           </p>
           <ul className="mt-1.5 space-y-0.5">
             {parsed.map((line, index) => (
@@ -174,7 +178,7 @@ function PasteList({ people, onClose }: { people: string[]; onClose: () => void 
       <div className="flex items-center gap-2">
         <Button disabled={pending || parsed.length === 0} onClick={submit}>
           {pending ? <Loader2 className="animate-spin" /> : <Plus />}
-          Add {parsed.length > 0 ? parsed.length : ''} to queue
+          Add {total > 0 ? total : ''} to queue
         </Button>
         <Button variant="ghost" onClick={onClose}>
           Done

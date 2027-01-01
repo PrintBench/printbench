@@ -274,6 +274,7 @@ export const auditCategories = allOf<AuditCategory>()([
   'creator',
   'tag',
   'collection',
+  'project',
   'print',
   'request',
   'printer',

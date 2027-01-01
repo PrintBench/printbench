@@ -11,6 +11,7 @@ import { emitEvent, modelHref } from '../webhooks/emit'
 import { listModelChoices, type ModelChoice } from './model-query-service'
 import { syncSidecar } from './model-service'
 import { clearSourceFolder } from './move-service'
+import { mergeProjectModels } from './project-service'
 import { listRemixesOf, mergeRemixSources } from './remix-service'
 
 /**
@@ -478,6 +479,7 @@ async function mergeRows(
     ORDER BY source.name, link.position
     ON CONFLICT DO NOTHING`)
 
+  await mergeProjectModels(tx, target.id, from)
   await mergeRemixSources(tx, target.id, from)
 
   await tx

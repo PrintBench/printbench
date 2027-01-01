@@ -26,6 +26,7 @@
     "./shopify-orders": "./src/services/shopify-orders.ts",
     "./camera-pictures": "./src/services/camera-pictures.ts",
     "./print-cost": "./src/services/print-cost.ts",
+    "./projects": "./src/services/project-fields.ts",
     "./printers": "./src/services/printer-fields.ts",
     "./filaments": "./src/services/filament-fields.ts",
     "./filament-catalog-sync": "./src/services/filament-catalog-sync.ts",
