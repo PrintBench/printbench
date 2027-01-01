@@ -106,6 +106,18 @@ export function shots(models: Record<string, string>): Shot[] {
       },
     },
 
+    {
+      file: 'guide/spool-weight.png',
+      url: '/filaments',
+      act: async (page) => {
+        await click(page, 'Add spool')
+        await page.getByLabel('Weight includes the spool').check()
+        await page.getByLabel('Whole spool weight (g)').fill('986')
+        await page.getByLabel('Empty spool weight (g)').fill('193')
+        await see(page, '793 g filament remaining')
+        await scrollTo(page, /Nominal filament weight/)
+      },
+    },
     { file: 'guide/models-grid.png', url: '/models' },
     { file: 'guide/model-page.png', url: model('Cable Clips') },
     { file: 'guide/model-gallery.png', url: model('Fidget Gear Set'), height: 930 },

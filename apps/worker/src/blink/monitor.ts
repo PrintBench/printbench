@@ -149,7 +149,7 @@ export function startBlinkMonitor(
     if (!tokens) return null
     if (tokens.expiresAt - Date.now() < REFRESH_EARLY_MS) {
       const fresh = await calls.refreshBlinkTokens(tokens.refreshToken, config.hardwareId)
-      // Saved before use: Blink has already retired the old refresh token.
+      // Saved before use: Blink may have retired the old refresh token.
       if (!(await saveBlinkTokens(db, config.generation, fresh))) return null
       tokens = fresh
     }
