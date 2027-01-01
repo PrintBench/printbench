@@ -1,4 +1,4 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001 COST-001
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001 COST-001 FILAMENT-002
 // @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247 c348b40
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
@@ -825,6 +825,38 @@ test('a filament saved without a spool is listed and can be given one', async ({
     await expect(page.getByText('793 g filament remaining')).toBeVisible()
     await page.getByRole('button', { name: 'Save spool' }).click()
     await expect(spool.getByText('793 g remaining')).toBeVisible()
+
+    // A USB scanner types the barcode and presses Enter. That looks it up, and
+    // a barcode nothing knows is remembered once the roll is saved.
+    const barcode = `T-${run}`
+    await page.getByRole('button', { name: 'Add spool', exact: true }).click()
+    await page.getByLabel('Barcode').fill(barcode)
+    await page.getByLabel('Barcode').press('Enter')
+    await expect(page.getByText('this barcode will be remembered')).toBeVisible()
+    await page.getByLabel('Filament', { exact: true }).selectOption({ label: name })
+    await page.getByLabel('Nominal filament weight (g)').fill('750')
+    await page.getByLabel('Starting filament remaining (g)').fill('750')
+    await page.getByLabel('Storage location').fill('Shelf 4')
+    await page.getByRole('button', { name: 'Save spool' }).click()
+    await expect(spool.getByText('750 g remaining')).toHaveCount(1)
+
+    await page.getByRole('button', { name: 'Add spool', exact: true }).click()
+    await page.getByLabel('Barcode').fill(barcode)
+    await page.getByRole('button', { name: 'Look up' }).click()
+    await expect(page.getByText(`Same as your last roll of ${name}`)).toBeVisible()
+    await expect(page.getByLabel('Nominal filament weight (g)')).toHaveValue('750')
+    await expect(page.getByLabel('Storage location')).toHaveValue('Shelf 4')
+    // Another box, which nothing knows, must not be saved as the one before it.
+    await page.getByLabel('Barcode').fill(`${barcode}-2`)
+    await page.getByLabel('Barcode').press('Enter')
+    await expect(page.getByText('this barcode will be remembered')).toBeVisible()
+    await expect(page.getByLabel('Filament', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('Storage location')).toHaveValue('')
+    await page.getByLabel('Barcode').fill(barcode)
+    await page.getByLabel('Barcode').press('Enter')
+    await expect(page.getByLabel('Storage location')).toHaveValue('Shelf 4')
+    await page.getByRole('button', { name: 'Save spool' }).click()
+    await expect(spool.getByText('750 g remaining')).toHaveCount(2)
   } finally {
     try {
       await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN

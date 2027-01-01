@@ -103,6 +103,8 @@ export function FilamentLibrary({
       s.filament.material,
       s.filament.colorName,
       s.label,
+      s.code,
+      s.barcode,
     ]
       .join(' ')
       .toLowerCase()

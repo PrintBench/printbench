@@ -60,6 +60,8 @@ export function spoolInput(
     notes?: string | null
     lowStockThreshold?: number
     catalogSizeUuid?: string | null
+    code?: string | null
+    barcode?: string | null
   },
 ): SpoolInput {
   const pick = <T>(value: T | undefined, fallback: T): T => (value === undefined ? fallback : value)
@@ -72,6 +74,9 @@ export function spoolInput(
     notes: pick(body.notes, current?.notes ?? null),
     lowStockG: pick(body.lowStockThreshold, current?.lowStockG),
     catalogSizeUuid: pick(body.catalogSizeUuid, current?.catalogSizeUuid ?? null),
+    // The service keeps these when they are left out, and makes a code for a new spool.
+    code: body.code,
+    barcode: body.barcode,
   }
 }
 

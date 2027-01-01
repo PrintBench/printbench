@@ -118,6 +118,16 @@ export function shots(models: Record<string, string>): Shot[] {
         await scrollTo(page, /Nominal filament weight/)
       },
     },
+    {
+      file: 'guide/spool-barcode.png',
+      url: '/filaments',
+      act: async (page) => {
+        await click(page, 'Add spool')
+        await page.getByLabel('Barcode').fill('198973776067')
+        await click(page, 'Look up')
+        await see(page, /Filled in from the catalogue/)
+      },
+    },
     { file: 'guide/models-grid.png', url: '/models' },
     { file: 'guide/model-page.png', url: model('Cable Clips') },
     { file: 'guide/model-gallery.png', url: model('Fidget Gear Set'), height: 930 },

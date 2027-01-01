@@ -351,6 +351,13 @@
       "when": 1798811681565,
       "tag": "0049_hard_tag",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1798817088378,
+      "tag": "0050_sudden_shadowcat",
+      "breakpoints": true
     }
   ]
 }

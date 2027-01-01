@@ -1,4 +1,4 @@
-// @covers FILAMENT-001
+// @covers FILAMENT-001 FILAMENT-002
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,6 +17,7 @@ import {
   searchCatalog,
 } from './filament-catalog-service'
 import { createFilament, editFilament, listFilaments } from './filament-service'
+import { lookupFilamentCode } from './filament-lookup'
 import { prefillFromCatalog, recommendedTemp, type CatalogPick } from './filament-fields'
 
 const url = process.env.DATABASE_URL
@@ -355,6 +356,41 @@ describe('filament catalogue with Postgres', { tags: ['integration'] }, () => {
         nozzleTempC: 250,
         catalogVariantUuid: GALAXY,
       })
+    } finally {
+      await db.execute(sql`DELETE FROM filaments WHERE id = ${id}`)
+    }
+  })
+
+  it('finds a barcode in the catalogue, however it was written, and the filament you have', async () => {
+    const upc = '012345678905'
+    await db.execute(
+      sql`UPDATE filament_catalog_sizes SET gtin = ${upc} WHERE uuid = ${GALAXY_1KG}`,
+    )
+    for (const scanned of [upc, `0${upc}`, '0 12345 67890 5']) {
+      const found = await lookupFilamentCode(db, scanned)
+      expect(found).toMatchObject({
+        kind: 'product',
+        barcode: upc,
+        spool: null,
+        matches: [
+          { sizeUuid: GALAXY_1KG, filamentId: null, pick: { variantName: 'Galaxy Black' } },
+        ],
+      })
+    }
+
+    const [pick] = await catalogPicks(db, [GALAXY])
+    const id = await createFilament(db, prefillFromCatalog(pick!).filament)
+    try {
+      // One barcode on two colours: both are offered, and only one is already owned.
+      await db.execute(
+        sql`UPDATE filament_catalog_sizes SET gtin = ${`0${upc}`} WHERE uuid = ${u(31)}`,
+      )
+      const found = await lookupFilamentCode(db, upc)
+      const matches = found.kind === 'product' ? found.matches : []
+      expect(matches.map((m) => [m.pick.variantName, m.filamentId]).sort()).toEqual([
+        ['Galaxy Black', id],
+        ['Jet Black', null],
+      ])
     } finally {
       await db.execute(sql`DELETE FROM filaments WHERE id = ${id}`)
     }
