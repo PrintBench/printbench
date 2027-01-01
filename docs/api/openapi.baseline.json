@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "PrintBench API",
-    "version": "0.20.0",
+    "version": "0.21.0",
     "description": "Authenticate with `Authorization: Bearer <token>`, using a token made in Settings. A token acts as the user who made it, limited to its scopes. Clients must ignore response fields and enum values they do not recognise: version 1 only ever adds them."
   },
   "servers": [{ "url": "/api/v1" }],
@@ -3472,7 +3472,7 @@
       "post": {
         "operationId": "createQueueItem",
         "summary": "Ask for something to be printed",
-        "description": "Without `modelPublicId`, a model whose name matches the title exactly is linked automatically. One request per call; send several calls for a batch.",
+        "description": "Without `modelPublicId`, a model whose name matches the title exactly is linked automatically. Each copy is a request of its own, with its own reference and status: a `quantity` of 4 adds four requests with a `quantity` of 1. The response is the first, and `alsoAdded` lists the rest.",
         "tags": ["Queue"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "queue:write",
@@ -3546,7 +3546,7 @@
           "201": {
             "description": "Success",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/QueueItem" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/AddedQueueItem" } }
             },
             "headers": {
               "Location": {
@@ -5826,6 +5826,10 @@
                   "catalogSizeUuid": {
                     "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }]
                   },
+                  "code": { "anyOf": [{ "type": "string", "maxLength": 500 }, { "type": "null" }] },
+                  "barcode": {
+                    "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
+                  },
                   "remaining": { "type": "number", "minimum": 0, "maximum": 100000 }
                 }
               },
@@ -6156,6 +6160,128 @@
         }
       }
     },
+    "/filament-lookup": {
+      "get": {
+        "operationId": "lookupFilament",
+        "summary": "Look up a scanned label or barcode",
+        "description": "Takes what a scanner read: a spool label's link or code, or the manufacturer's barcode. Answers 200 with `kind: unknown` when nothing matches, so a 404 means the server is older than this endpoint.\n\n- `spool`: a label. `spool` and `filament` are the roll it is on.\n- `unused_label`: a label that is not on a roll yet. Save `code` with a spool to put it on one.\n- `product`: a barcode. `spool` is the last roll added with it, if any, and `matches` is what the catalogue sells under it, which can be several colours.\n- `unknown`: save `barcode` with a spool and it will be found next time. It is null when the code cannot be saved.",
+        "tags": ["Filaments"],
+        "security": [{ "bearerAuth": [] }],
+        "x-required-scope": "filament:read",
+        "parameters": [
+          {
+            "name": "code",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "string", "minLength": 1, "maxLength": 500 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": ["spool", "unused_label", "product", "unknown"]
+                    },
+                    "code": { "type": ["string", "null"] },
+                    "barcode": { "type": ["string", "null"] },
+                    "spool": {
+                      "anyOf": [{ "$ref": "#/components/schemas/Spool" }, { "type": "null" }]
+                    },
+                    "filament": {
+                      "anyOf": [{ "$ref": "#/components/schemas/Filament" }, { "type": "null" }]
+                    },
+                    "matches": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "filamentId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              { "type": "null" }
+                            ]
+                          },
+                          "catalogVariantUuid": { "type": "string" },
+                          "catalogSizeUuid": { "type": "string" },
+                          "name": { "type": "string" },
+                          "brand": { "type": "string" },
+                          "material": { "type": "string" },
+                          "colorName": { "type": "string" },
+                          "colorHex": { "type": ["string", "null"] },
+                          "diameterMm": { "type": "number" },
+                          "nozzleTempC": { "type": ["number", "null"] },
+                          "bedTempC": { "type": ["number", "null"] },
+                          "nominalWeight": { "type": ["number", "null"] },
+                          "emptyWeight": { "type": ["number", "null"] },
+                          "discontinued": { "type": "boolean" }
+                        },
+                        "required": [
+                          "filamentId",
+                          "catalogVariantUuid",
+                          "catalogSizeUuid",
+                          "name",
+                          "brand",
+                          "material",
+                          "colorName",
+                          "colorHex",
+                          "diameterMm",
+                          "nozzleTempC",
+                          "bedTempC",
+                          "nominalWeight",
+                          "emptyWeight",
+                          "discontinued"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["kind", "code", "barcode", "spool", "filament", "matches"]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "403": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "422": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "429": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          },
+          "500": {
+            "description": "See the problem body for which failure this is.",
+            "content": {
+              "application/problem+json": { "schema": { "$ref": "#/components/schemas/Problem" } }
+            }
+          }
+        }
+      }
+    },
     "/spools/{id}": {
       "patch": {
         "operationId": "updateSpool",
@@ -6208,6 +6334,10 @@
                   "lowStockThreshold": { "type": "number", "minimum": 0, "maximum": 100000 },
                   "catalogSizeUuid": {
                     "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }]
+                  },
+                  "code": { "anyOf": [{ "type": "string", "maxLength": 500 }, { "type": "null" }] },
+                  "barcode": {
+                    "anyOf": [{ "type": "string", "maxLength": 200 }, { "type": "null" }]
                   },
                   "archived": { "type": "boolean" }
                 }
@@ -7277,7 +7407,9 @@
                     "minimum": 1,
                     "maximum": 365
                   },
-                  "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
+                  "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" },
+                  "electricityPricePerKwh": { "type": "number", "minimum": 0, "maximum": 100000 },
+                  "printerPowerWatts": { "type": "integer", "minimum": 1, "maximum": 20000 }
                 }
               },
               "example": { "updateChecks": true }
@@ -7372,7 +7504,9 @@
                 "apiRequestsPerMinute",
                 "webhookAllowPrivateNetworks",
                 "cameraSnapshotRetentionDays",
-                "queueReferencePrefix"
+                "queueReferencePrefix",
+                "electricityPricePerKwh",
+                "printerPowerWatts"
               ]
             }
           }
@@ -8012,6 +8146,7 @@
                 "creator",
                 "tag",
                 "collection",
+                "project",
                 "print",
                 "request",
                 "printer",
@@ -10177,6 +10312,162 @@
         },
         "required": ["id", "name", "kind"]
       },
+      "AddedQueueItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reference": { "type": "string" },
+          "title": { "type": "string" },
+          "notes": { "type": ["string", "null"] },
+          "requestedBy": { "type": ["string", "null"] },
+          "requesterId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              { "type": "null" }
+            ]
+          },
+          "requestedByUserId": { "type": ["string", "null"] },
+          "model": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "publicId": { "type": "string" },
+                  "name": { "type": "string" },
+                  "missing": { "type": "boolean" }
+                },
+                "required": ["publicId", "name", "missing"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "filename": { "type": ["string", "null"] }
+                },
+                "required": ["id", "filename"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+          "status": {
+            "type": "string",
+            "enum": ["requested", "printing", "done", "cancelled", "failed", "reprint"]
+          },
+          "material": { "type": ["string", "null"] },
+          "colorHex": { "type": ["string", "null"] },
+          "printer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "name": { "type": "string" }
+                },
+                "required": ["id", "name"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "dueAt": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+          "closedAt": {
+            "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }]
+          },
+          "printId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              { "type": "null" }
+            ]
+          },
+          "createdBy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "name": { "type": ["string", "null"] }
+                },
+                "required": ["id", "name"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "alsoAdded": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "reference": { "type": "string" }
+              },
+              "required": ["id", "reference"]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "title",
+          "notes",
+          "requestedBy",
+          "requesterId",
+          "requestedByUserId",
+          "model",
+          "file",
+          "quantity",
+          "priority",
+          "status",
+          "material",
+          "colorHex",
+          "printer",
+          "dueAt",
+          "closedAt",
+          "printId",
+          "createdBy",
+          "createdAt",
+          "alsoAdded"
+        ]
+      },
       "Print": {
         "type": "object",
         "properties": {
@@ -10415,6 +10706,8 @@
           "lowStockThreshold": { "type": "number" },
           "lowStock": { "type": "boolean" },
           "catalogSizeUuid": { "type": ["string", "null"] },
+          "code": { "type": ["string", "null"] },
+          "barcode": { "type": ["string", "null"] },
           "archived": { "type": "boolean" }
         },
         "required": [
@@ -10430,6 +10723,8 @@
           "lowStockThreshold",
           "lowStock",
           "catalogSizeUuid",
+          "code",
+          "barcode",
           "archived"
         ]
       },
@@ -10651,7 +10946,9 @@
           "apiRequestsPerMinute": { "type": "integer", "minimum": 10, "maximum": 100000 },
           "webhookAllowPrivateNetworks": { "type": "boolean" },
           "cameraSnapshotRetentionDays": { "type": "integer", "minimum": 1, "maximum": 365 },
-          "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
+          "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" },
+          "electricityPricePerKwh": { "type": "number", "minimum": 0, "maximum": 100000 },
+          "printerPowerWatts": { "type": "integer", "minimum": 1, "maximum": 20000 }
         },
         "required": [
           "siteName",
@@ -10669,7 +10966,9 @@
           "apiRequestsPerMinute",
           "webhookAllowPrivateNetworks",
           "cameraSnapshotRetentionDays",
-          "queueReferencePrefix"
+          "queueReferencePrefix",
+          "electricityPricePerKwh",
+          "printerPowerWatts"
         ]
       },
       "HealthProblem": {
