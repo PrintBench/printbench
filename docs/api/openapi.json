@@ -7277,7 +7277,9 @@
                     "minimum": 1,
                     "maximum": 365
                   },
-                  "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
+                  "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" },
+                  "electricityPricePerKwh": { "type": "number", "minimum": 0, "maximum": 100000 },
+                  "printerPowerWatts": { "type": "integer", "minimum": 1, "maximum": 20000 }
                 }
               },
               "example": { "updateChecks": true }
@@ -7372,7 +7374,9 @@
                 "apiRequestsPerMinute",
                 "webhookAllowPrivateNetworks",
                 "cameraSnapshotRetentionDays",
-                "queueReferencePrefix"
+                "queueReferencePrefix",
+                "electricityPricePerKwh",
+                "printerPowerWatts"
               ]
             }
           }
@@ -10808,7 +10812,9 @@
           "apiRequestsPerMinute": { "type": "integer", "minimum": 10, "maximum": 100000 },
           "webhookAllowPrivateNetworks": { "type": "boolean" },
           "cameraSnapshotRetentionDays": { "type": "integer", "minimum": 1, "maximum": 365 },
-          "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" }
+          "queueReferencePrefix": { "type": "string", "pattern": "^[A-Za-z0-9]{1,8}$" },
+          "electricityPricePerKwh": { "type": "number", "minimum": 0, "maximum": 100000 },
+          "printerPowerWatts": { "type": "integer", "minimum": 1, "maximum": 20000 }
         },
         "required": [
           "siteName",
@@ -10826,7 +10832,9 @@
           "apiRequestsPerMinute",
           "webhookAllowPrivateNetworks",
           "cameraSnapshotRetentionDays",
-          "queueReferencePrefix"
+          "queueReferencePrefix",
+          "electricityPricePerKwh",
+          "printerPowerWatts"
         ]
       },
       "HealthProblem": {

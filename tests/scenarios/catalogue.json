@@ -601,6 +601,14 @@
       "source": "guide/print-history.md"
     },
     {
+      "id": "COST-001",
+      "title": "I see what a print will cost in filament and electricity before I start it",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/print-history.md"
+    },
+    {
       "id": "FILAMENT-001",
       "title": "I add spools from the catalogue and track what is left",
       "persona": "member",
