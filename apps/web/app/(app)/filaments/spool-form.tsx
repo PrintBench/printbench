@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation'
 import type { Filament, Spool } from '@pb/core'
 import {
   prefillFromCatalog,
+  remainingFromMeasurement,
   type CatalogPick,
   type FilamentInput,
   type SpoolInput,
@@ -145,6 +146,91 @@ function nullable(data: FormData, key: string) {
   const value = data.get(key)
   return value === null || value === '' ? null : Number(value)
 }
+function StartingWeights({
+  editing,
+  duplicate,
+  nominal,
+  emptyWeight,
+}: {
+  editing: boolean
+  duplicate: boolean
+  nominal: number
+  emptyWeight?: number | null
+}) {
+  const [includesSpool, setIncludesSpool] = useState(false)
+  const [direct, setDirect] = useState(duplicate ? '' : String(nominal))
+  const [whole, setWhole] = useState('')
+  const [empty, setEmpty] = useState(emptyWeight?.toString() ?? '')
+  let measured: number | undefined
+  let error: string | undefined
+  if (includesSpool && whole !== '' && empty !== '') {
+    try {
+      measured = remainingFromMeasurement(Number(whole), Number(empty))
+    } catch {
+      error = 'Check the weights. The scale reading must be at least the empty spool weight.'
+    }
+  }
+  return (
+    <>
+      {!editing && (
+        <div className="space-y-2">
+          <Field
+            label={includesSpool ? 'Whole spool weight (g)' : 'Starting filament remaining (g)'}
+            htmlFor="spool-remaining"
+            error={error}
+            hint={
+              includesSpool
+                ? measured == null
+                  ? 'Enter the scale reading and the empty spool weight.'
+                  : `${measured} g filament remaining`
+                : duplicate
+                  ? 'Enter the starting weight of this new roll.'
+                  : 'For a partially used roll, enter what is left.'
+            }
+          >
+            <Input
+              id="spool-remaining"
+              type="number"
+              min={includesSpool && empty ? empty : '0'}
+              max="99999999"
+              step="0.01"
+              required
+              value={includesSpool ? whole : direct}
+              onChange={(e) => (includesSpool ? setWhole : setDirect)(e.target.value)}
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={includesSpool}
+              onChange={(e) => setIncludesSpool(e.target.checked)}
+            />
+            Weight includes the spool
+          </label>
+          <input
+            type="hidden"
+            name="remainingG"
+            value={includesSpool ? (measured ?? '') : direct}
+          />
+        </div>
+      )}
+      <Field label="Empty spool weight (g)" htmlFor="spool-empty">
+        <Input
+          id="spool-empty"
+          name="emptyWeightG"
+          type="number"
+          min="0"
+          max="99999999"
+          step="0.01"
+          required={includesSpool}
+          value={empty}
+          onChange={(e) => setEmpty(e.target.value)}
+        />
+      </Field>
+    </>
+  )
+}
+
 export function SpoolForm({
   filaments,
   initial,
@@ -189,7 +275,7 @@ export function SpoolForm({
       filament: filamentId ? undefined : filamentInput(data),
       label: String(data.get('label') ?? ''),
       nominalWeightG: Number(data.get('nominalWeightG')),
-      remainingG: Number(data.get('remainingG')),
+      remainingG: nullable(data, 'remainingG') ?? undefined,
       emptyWeightG: nullable(data, 'emptyWeightG'),
       purchaseCost: nullable(data, 'purchaseCost'),
       location: String(data.get('location') ?? ''),
@@ -293,37 +379,12 @@ export function SpoolForm({
             defaultValue={initial?.nominalWeightG ?? prefill?.spool.nominalWeightG ?? 1000}
           />
         </Field>
-        {!editing && (
-          <Field
-            label="Starting filament remaining (g)"
-            htmlFor="spool-remaining"
-            hint={
-              duplicate
-                ? 'Enter the starting weight of this new roll.'
-                : 'For a partially used roll, enter what is left.'
-            }
-          >
-            <Input
-              id="spool-remaining"
-              name="remainingG"
-              type="number"
-              min="0"
-              step="0.01"
-              required
-              defaultValue={duplicate ? undefined : (prefill?.spool.nominalWeightG ?? 1000)}
-            />
-          </Field>
-        )}
-        <Field label="Empty spool weight (g)" htmlFor="spool-empty">
-          <Input
-            id="spool-empty"
-            name="emptyWeightG"
-            type="number"
-            min="0"
-            step="0.01"
-            defaultValue={initial?.emptyWeightG ?? prefill?.spool.emptyWeightG ?? ''}
-          />
-        </Field>
+        <StartingWeights
+          editing={!!editing}
+          duplicate={duplicate}
+          nominal={prefill?.spool.nominalWeightG ?? 1000}
+          emptyWeight={initial?.emptyWeightG ?? prefill?.spool.emptyWeightG}
+        />
         <Field label="Purchase cost" htmlFor="spool-cost">
           <Input
             id="spool-cost"
