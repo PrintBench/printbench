@@ -186,7 +186,9 @@ export const createQueueItem = defineContract({
   summary: 'Ask for something to be printed',
   description:
     'Without `modelPublicId`, a model whose name matches the title exactly is linked ' +
-    'automatically. One request per call; send several calls for a batch.',
+    'automatically. Each copy is a request of its own, with its own reference and status: a ' +
+    '`quantity` of 4 adds four requests with a `quantity` of 1. The response is the first, and ' +
+    '`alsoAdded` lists the rest.',
   access: { scope: 'queue:write', action: 'request:create' },
   bodyExample: {
     title: 'Cable clips',
@@ -204,7 +206,12 @@ export const createQueueItem = defineContract({
       /** A file of that model, when one part is wanted. Needs `modelPublicId`. */
       fileId: z.uuid().optional(),
     }),
-  response: queueItemSchema,
+  response: queueItemSchema
+    .extend({
+      /** The other requests added when `quantity` was more than 1. */
+      alsoAdded: z.array(z.object({ id: z.uuid(), reference: z.string() })),
+    })
+    .meta({ id: 'AddedQueueItem' }),
   status: 201,
   idempotent: true,
   audited: true,

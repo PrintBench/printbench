@@ -3472,7 +3472,7 @@
       "post": {
         "operationId": "createQueueItem",
         "summary": "Ask for something to be printed",
-        "description": "Without `modelPublicId`, a model whose name matches the title exactly is linked automatically. One request per call; send several calls for a batch.",
+        "description": "Without `modelPublicId`, a model whose name matches the title exactly is linked automatically. Each copy is a request of its own, with its own reference and status: a `quantity` of 4 adds four requests with a `quantity` of 1. The response is the first, and `alsoAdded` lists the rest.",
         "tags": ["Queue"],
         "security": [{ "bearerAuth": [] }],
         "x-required-scope": "queue:write",
@@ -3546,7 +3546,7 @@
           "201": {
             "description": "Success",
             "content": {
-              "application/json": { "schema": { "$ref": "#/components/schemas/QueueItem" } }
+              "application/json": { "schema": { "$ref": "#/components/schemas/AddedQueueItem" } }
             },
             "headers": {
               "Location": {
@@ -10176,6 +10176,162 @@
           "kind": { "type": "string", "enum": ["network", "bambu", "reference"] }
         },
         "required": ["id", "name", "kind"]
+      },
+      "AddedQueueItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "reference": { "type": "string" },
+          "title": { "type": "string" },
+          "notes": { "type": ["string", "null"] },
+          "requestedBy": { "type": ["string", "null"] },
+          "requesterId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              { "type": "null" }
+            ]
+          },
+          "requestedByUserId": { "type": ["string", "null"] },
+          "model": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "publicId": { "type": "string" },
+                  "name": { "type": "string" },
+                  "missing": { "type": "boolean" }
+                },
+                "required": ["publicId", "name", "missing"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "filename": { "type": ["string", "null"] }
+                },
+                "required": ["id", "filename"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+          "status": {
+            "type": "string",
+            "enum": ["requested", "printing", "done", "cancelled", "failed", "reprint"]
+          },
+          "material": { "type": ["string", "null"] },
+          "colorHex": { "type": ["string", "null"] },
+          "printer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      { "type": "null" }
+                    ]
+                  },
+                  "name": { "type": "string" }
+                },
+                "required": ["id", "name"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "dueAt": { "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }] },
+          "closedAt": {
+            "anyOf": [{ "type": "string", "format": "date-time" }, { "type": "null" }]
+          },
+          "printId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              },
+              { "type": "null" }
+            ]
+          },
+          "createdBy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "name": { "type": ["string", "null"] }
+                },
+                "required": ["id", "name"]
+              },
+              { "type": "null" }
+            ]
+          },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "alsoAdded": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "reference": { "type": "string" }
+              },
+              "required": ["id", "reference"]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "reference",
+          "title",
+          "notes",
+          "requestedBy",
+          "requesterId",
+          "requestedByUserId",
+          "model",
+          "file",
+          "quantity",
+          "priority",
+          "status",
+          "material",
+          "colorHex",
+          "printer",
+          "dueAt",
+          "closedAt",
+          "printId",
+          "createdBy",
+          "createdAt",
+          "alsoAdded"
+        ]
       },
       "Print": {
         "type": "object",
