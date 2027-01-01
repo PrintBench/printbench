@@ -3,7 +3,12 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2, Plus, X } from 'lucide-react'
-import { MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
+import {
+  MAX_NOTES,
+  MAX_TITLE,
+  type PrintRequestPriority,
+  type ShopifyChange,
+} from '@pb/core/requests'
 import { materialLabel, type FilamentOnHand } from '@pb/core/filaments'
 import type { ProjectChoice, QueuePrinter } from '@pb/core'
 import { Button } from '@/components/ui/button'
@@ -44,6 +49,8 @@ export interface EditableRequest {
   dueAt: string | null
   printer: { id: string | null; name: string } | null
   project: ProjectChoice | null
+  /** The Shopify order it came from, and what has changed there since. */
+  shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
 }
 
 /**
@@ -121,10 +128,15 @@ export function RequestForm({
       } else {
         const result = await addRequest(fields)
         if (!result.ok) return setError(result.error)
+        const { references, linkedTo } = result
+        const added =
+          references.length === 1
+            ? references[0]
+            : `${references.length} requests, ${references[0]} to ${references.at(-1)},`
         setNotice(
-          result.linkedTo
-            ? `Added ${result.reference} and linked it to ${result.linkedTo}.`
-            : `Added ${result.reference}.`,
+          linkedTo
+            ? `Added ${added} and linked ${references.length === 1 ? 'it' : 'them'} to ${linkedTo}.`
+            : `Added ${added} to the queue.`,
         )
         // Who asked and when they need it are kept: one person often wants several things.
         setModel(null)
@@ -207,9 +219,19 @@ export function RequestForm({
       </Field>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="Quantity" htmlFor={`${prefix}-quantity`}>
-          <QuantityStepper id={`${prefix}-quantity`} value={quantity} onChange={setQuantity} />
-        </Field>
+        {/*
+         * A request is for one copy, so an existing one has no quantity to change.
+         * The exceptions follow a Shopify order, or are older than that rule.
+         */}
+        {(!request || request.quantity > 1 || request.shopify) && (
+          <Field
+            label="Quantity"
+            htmlFor={`${prefix}-quantity`}
+            hint={!request && quantity > 1 ? 'Each gets its own request.' : undefined}
+          >
+            <QuantityStepper id={`${prefix}-quantity`} value={quantity} onChange={setQuantity} />
+          </Field>
+        )}
 
         <Field label="Requested by" htmlFor={`${prefix}-person`}>
           <PersonInput
@@ -285,7 +307,7 @@ export function RequestForm({
       <div className="flex items-center gap-2">
         <Button type="submit" disabled={pending || !ready}>
           {pending ? <Loader2 className="animate-spin" /> : request ? <Check /> : <Plus />}
-          {request ? 'Save changes' : 'Add to queue'}
+          {request ? 'Save changes' : quantity > 1 ? `Add ${quantity} to queue` : 'Add to queue'}
         </Button>
         <Button type="button" variant="ghost" onClick={onClose}>
           {request ? 'Cancel' : 'Done'}
