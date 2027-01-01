@@ -195,6 +195,9 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Verify outbound agent pairing and shutdown
+        run: sh scripts/verify-agent.sh printbench-ci:app
+
       - name: Verify clean local Compose startup and recreation
         env:
           PRINTBENCH_IMAGE: printbench-ci:app

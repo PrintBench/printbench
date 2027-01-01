@@ -47,6 +47,7 @@ const TABLE: Record<string, MediaTypeInfo> = {
   iges: { category: 'model', mediaType: 'model/iges', label: 'IGES' },
   igs: { category: 'model', mediaType: 'model/iges', label: 'IGES' },
   scad: { category: 'model', mediaType: 'text/x-scad', label: 'OpenSCAD' },
+  sc: { category: 'model', mediaType: 'application/octet-stream', label: 'SolidCraft' },
   f3d: { category: 'model', mediaType: 'application/octet-stream', label: 'Fusion 360' },
   fcstd: { category: 'model', mediaType: 'application/octet-stream', label: 'FreeCAD' },
   blend: { category: 'model', mediaType: 'application/x-blender', label: 'Blender' },

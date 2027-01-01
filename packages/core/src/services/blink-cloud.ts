@@ -64,6 +64,7 @@ export class BlinkCloudError extends Error {
     message: string,
     /** Blink's own status code for a failed camera command, for the log. */
     readonly blinkStatus?: number,
+    readonly http?: { status: number; step: string },
   ) {
     super(message)
     this.name = 'BlinkCloudError'
@@ -200,12 +201,14 @@ async function readJson(response: Response): Promise<unknown> {
 
 /** Turns an unexpected status into the right kind of error. */
 function statusError(status: number, what: string): BlinkCloudError {
+  const error = (code: BlinkErrorCode, message: string) =>
+    new BlinkCloudError(code, message, undefined, { status, step: what })
   if (status === 401 || status === 403) {
-    return new BlinkCloudError('signed-out', `Blink no longer accepts the saved sign-in (${what}).`)
+    return error('signed-out', `Blink no longer accepts the saved sign-in (${what}).`)
   }
-  if (status === 429) return new BlinkCloudError('blocked', `Blink is limiting requests (${what}).`)
-  if (status >= 500) return new BlinkCloudError('unavailable', `Blink is unavailable (${what}).`)
-  return new BlinkCloudError('unsupported', `Blink returned HTTP ${status} (${what}).`)
+  if (status === 429) return error('blocked', `Blink is limiting requests (${what}).`)
+  if (status >= 500) return error('unavailable', `Blink is unavailable (${what}).`)
+  return error('unsupported', `Blink returned HTTP ${status} (${what}).`)
 }
 
 function signInPageError(status: number, step: string): BlinkCloudError {
@@ -213,6 +216,8 @@ function signInPageError(status: number, step: string): BlinkCloudError {
     return new BlinkCloudError(
       'unsupported',
       `Blink refused the request (HTTP 406, ${step}) before PrintBench sent your email or password. Check the server’s outbound connection to api.oauth.blink.com.`,
+      undefined,
+      { status, step },
     )
   }
   return statusError(status, step)
@@ -482,14 +487,31 @@ async function exchangeCode(pending: BlinkPendingSignIn, fetchImpl: BlinkFetch) 
   return readTokens(await readJson(response))
 }
 
-/**
- * Swaps a refresh token for new tokens. Blink rotates the refresh token, so the
- * caller must save the returned one before using the access token.
- */
-export async function refreshBlinkTokens(
+// Replaying a rotating token can sign the caller out. Share only overlapping
+// requests for the same device and credentials, never a completed result.
+const pendingRefreshes = new Map<string, Promise<BlinkTokens>>()
+
+/** Save the returned tokens before using the new access token. */
+export function refreshBlinkTokens(
   refreshToken: string,
   hardwareId: string,
   fetchImpl: BlinkFetch = fetch,
+): Promise<BlinkTokens> {
+  const key = JSON.stringify([hardwareId, refreshToken])
+  const pending = pendingRefreshes.get(key)
+  if (pending) return pending
+
+  const request = requestTokenRefresh(refreshToken, hardwareId, fetchImpl).finally(() => {
+    pendingRefreshes.delete(key)
+  })
+  pendingRefreshes.set(key, request)
+  return request
+}
+
+async function requestTokenRefresh(
+  refreshToken: string,
+  hardwareId: string,
+  fetchImpl: BlinkFetch,
 ): Promise<BlinkTokens> {
   const response = await send(fetchImpl, TOKEN_URL, {
     method: 'POST',
@@ -512,7 +534,12 @@ export async function refreshBlinkTokens(
     throw new BlinkCloudError('signed-out', 'Blink no longer accepts the saved sign-in.')
   }
   if (response.status !== 200) throw statusError(response.status, 'refreshing the sign-in')
-  return readTokens(await readJson(response))
+  const body = await readJson(response)
+  // Blink sometimes renews only the access token. An explicit replacement
+  // still has to pass the same validation as a token from initial sign-in.
+  return readTokens(
+    body && typeof body === 'object' ? { refresh_token: refreshToken, ...body } : body,
+  )
 }
 
 const tierInfo = z.object({

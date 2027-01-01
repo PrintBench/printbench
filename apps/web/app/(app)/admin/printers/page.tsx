@@ -1,3 +1,4 @@
+import { agentStatus } from '@pb/core/agent'
 import { getSessionUser } from '@pb/auth'
 import { can, getSetting, listManagedPrinters } from '@pb/core'
 import { readBambuMonitorSettings } from '@pb/core/bambu-monitor'
@@ -69,9 +70,10 @@ export default async function PrintersPage() {
 
 async function ConnectedServices() {
   const db = getDb()
-  const [bambu, blink, retentionDays] = await Promise.all([
+  const [bambu, blink, agent, retentionDays] = await Promise.all([
     readBambuMonitorSettings(db),
     readBlinkSettings(db),
+    agentStatus(db),
     getSetting(db, 'cameraSnapshotRetentionDays'),
   ])
   return (
@@ -80,7 +82,7 @@ async function ConnectedServices() {
         <BambuCloudSettings settings={bambu} />
       </div>
 
-      <BlinkCameraSettings settings={blink} retentionDays={retentionDays} />
+      <BlinkCameraSettings settings={blink} agent={agent} retentionDays={retentionDays} />
     </>
   )
 }

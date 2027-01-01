@@ -1,7 +1,7 @@
 import { ApiError, createQueueItem, listQueue, positionOf, positionPage } from '@pb/api'
 import {
   assertCan,
-  createRequest,
+  createIndividualRequests,
   getRequest,
   listRequests,
   modelIdByPublicId,
@@ -9,6 +9,8 @@ import {
 } from '@pb/core'
 import { apiRoute } from '@/lib/api/handler'
 import { queueItemView } from '@/lib/api/serialise'
+
+type Added = { id: string; reference: string }
 
 export const GET = apiRoute(listQueue, async ({ db, query }) => {
   const modelId = query.modelPublicId ? await modelIdByPublicId(db, query.modelPublicId) : undefined
@@ -43,7 +45,7 @@ export const POST = apiRoute(createQueueItem, async ({ db, body, user, audit, se
   if (body.printerId) assertCan(user, 'request:manage')
 
   const requestedBy = body.requestedBy?.trim() || null
-  const { id } = await createRequest(
+  const { requests } = await createIndividualRequests(
     db,
     {
       title: body.title,
@@ -62,14 +64,15 @@ export const POST = apiRoute(createQueueItem, async ({ db, body, user, audit, se
     },
     user!.id,
   )
+  const [{ id }, ...alsoAdded] = requests as [Added, ...Added[]]
   const created = await getRequest(db, id)
   if (!created) throw new ApiError('not_found')
 
   await audit(
     'request.created',
     { type: 'request', id, label: created.title },
-    { requests: 1, requestedFor: requestedBy ?? undefined },
+    { requests: requests.length, requestedFor: requestedBy ?? undefined },
   )
   setLocation(`/queue/${id}`)
-  return queueItemView(created)
+  return { ...queueItemView(created), alsoAdded }
 })

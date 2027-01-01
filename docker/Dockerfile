@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 #
-# One image, two commands: `web` runs Next.js, `worker` runs the job processor.
+# One image for the web server, the worker, and the optional outbound agent.
 # Debian slim rather than Alpine — sharp's prebuilt binaries are glibc-linked,
 # and fighting musl to save a few MB is a false economy.
 
@@ -63,6 +63,9 @@ RUN npm run build -w @pb/web
 
 # ---- runtime ---------------------------------------------------------------
 FROM node-base AS runtime
+# Only the release workflow knows which published image matches this build.
+ARG PB_RELEASE_IMAGE=
+ENV PB_RELEASE_IMAGE=$PB_RELEASE_IMAGE
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 RUN apt-get update \

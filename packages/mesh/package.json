@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "fflate": "^0.8.4",
-    "fast-xml-parser": "^5.12.1",
+    "fast-xml-parser": "^5.12.2",
     "sharp": "^0.35.5"
   }
 }

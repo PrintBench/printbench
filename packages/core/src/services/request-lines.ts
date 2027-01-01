@@ -51,7 +51,7 @@ export const MAX_NAME = 120
 export const MAX_QUANTITY = 999
 
 /**
- * How many requests one submission may create.
+ * How many lines one submission may add.
  *
  * The bulk box exists for a message with a handful of things in it. A cap
  * keeps a stray paste of an entire document from becoming a thousand rows that
@@ -77,7 +77,8 @@ const TRAILING_QUANTITY = /\s+[x×]\s*(\d{1,3})$/i
 const LEADING_QUANTITY = /^(\d{1,3})\s*[x×]\s+/i
 
 /**
- * Turns a pasted message into requests, one per line.
+ * Reads a pasted message, one thing per line. The quantity is how many separate
+ * requests that line will add.
  *
  * Blank lines are dropped, and so is the list punctuation that comes along
  * with the text — a leading "-", "*" or "1." is formatting, not part of what

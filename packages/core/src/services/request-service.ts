@@ -220,11 +220,44 @@ export async function fileBelongsToModel(
  * Writes
  * ------------------------------------------------------------------ */
 
+/**
+ * Creates exactly one request, holding its quantity as a number.
+ *
+ * For a caller that has to keep one request per thing it is following, as a
+ * Shopify order line does. Anyone adding to the queue wants
+ * `createIndividualRequests`.
+ */
 export async function createRequest(
   db: Database,
   input: RequestInput,
   createdBy: string | null,
 ): Promise<{ id: string; reference: string; autoLinked: boolean }> {
+  const { requests, autoLinked } = await insertRequests(db, input, createdBy, 1)
+  return { ...requests[0]!, autoLinked }
+}
+
+/**
+ * Adds `quantity` separate requests for one of the thing each.
+ *
+ * Every copy is printed on its own: one of four can be on the printer while
+ * another has failed, and a single request for four has only one status to say
+ * that with. So each gets its own reference, status, printer and print history.
+ */
+export async function createIndividualRequests(
+  db: Database,
+  input: RequestInput,
+  createdBy: string | null,
+): Promise<{ requests: { id: string; reference: string }[]; autoLinked: boolean }> {
+  const copies = cleanQuantity(input.quantity)
+  return insertRequests(db, { ...input, quantity: 1 }, createdBy, copies)
+}
+
+async function insertRequests(
+  db: Database,
+  input: RequestInput,
+  createdBy: string | null,
+  copies: number,
+): Promise<{ requests: { id: string; reference: string }[]; autoLinked: boolean }> {
   const title = cleanTitle(input.title)
 
   /*
@@ -253,31 +286,35 @@ export async function createRequest(
   const prefix = await getSetting(db, 'queueReferencePrefix')
   const requester = await rememberRequester(db, trimTo(input.requestedBy, MAX_NAME))
 
-  const rows = await db.execute<{ id: string; reference: string }>(sql`
+  // One statement, so asking for ten can never leave seven behind.
+  const { rows } = await db.execute<{ id: string; reference: string }>(sql`
     INSERT INTO print_requests AS r
       (reference_prefix, title, notes, requester_id, requested_by, requested_by_user_id,
        model_id, model_file_id, quantity, priority, material, color_hex, due_at,
        print_host_id, printer_name, project_id, created_by)
-    VALUES (${prefix}, ${title}, ${trimTo(input.notes, MAX_NOTES)},
+    SELECT ${prefix}, ${title}, ${trimTo(input.notes, MAX_NOTES)},
             ${requester?.id ?? null}, ${requester?.name ?? null},
             ${input.requestedByUserId ?? null}, ${modelId}, ${modelFileId},
             ${quantity}, ${priority}::print_request_priority,
             ${trimTo(input.material, MAX_NAME)}, ${colorHex},
             ${input.dueAt ?? null},
-            ${printer?.id ?? null}, ${printer?.name ?? null}, ${input.projectId ?? null}, ${createdBy})
+            ${printer?.id ?? null}, ${printer?.name ?? null}, ${input.projectId ?? null}, ${createdBy}
+    FROM generate_series(1, ${copies}::int)
     RETURNING id, ${REFERENCE} AS reference`)
 
-  const { id, reference } = rows.rows[0]!
-  await emitEvent(db, 'queue.created', { id, href: queueHref(id), title, reference })
-  return { id, reference, autoLinked }
+  for (const { id, reference } of rows) {
+    await emitEvent(db, 'queue.created', { id, href: queueHref(id), title, reference })
+  }
+  return { requests: rows, autoLinked }
 }
 
 /**
  * Creates a batch in one go, which is the case this feature exists for.
  *
- * Each row is inserted on its own rather than as one multi-row statement:
+ * Each line is inserted on its own rather than as one multi-row statement:
  * every title needs its own auto-link lookup anyway, and one bad line should
- * not cost the person the other nine.
+ * not cost the person the other nine. The counts returned are of requests, so
+ * a line asking for four adds four.
  */
 export async function createRequests(
   db: Database,
@@ -288,6 +325,10 @@ export async function createRequests(
   if (inputs.length > MAX_BULK_REQUESTS) {
     throw new RequestValidationError(`Add at most ${MAX_BULK_REQUESTS} requests at a time.`)
   }
+  // Fifty lines of x999 is the thousand-row accident the cap above is there to stop.
+  if (inputs.reduce((total, input) => total + (input.quantity ?? 1), 0) > MAX_QUANTITY) {
+    throw new RequestValidationError(`Add at most ${MAX_QUANTITY} prints at a time.`)
+  }
 
   let created = 0
   let autoLinked = 0
@@ -295,9 +336,9 @@ export async function createRequests(
 
   for (const input of inputs) {
     try {
-      const result = await createRequest(db, input, createdBy)
-      created += 1
-      if (result.autoLinked) autoLinked += 1
+      const result = await createIndividualRequests(db, input, createdBy)
+      created += result.requests.length
+      if (result.autoLinked) autoLinked += result.requests.length
     } catch (error) {
       failed.push({
         title: input.title,
@@ -816,7 +857,8 @@ export async function listRequests(
    * Two orderings, because the two halves of the queue are read for different
    * reasons. An open list is a work queue — most urgent first, and among
    * equals whatever has been waiting longest. A closed list is a record, and a
-   * record is read newest first.
+   * record is read newest first. The number settles ties: copies added together
+   * share a creation time, and pages have to agree on their order.
    */
   const closedOnly =
     options.status != null &&
@@ -824,11 +866,12 @@ export async function listRequests(
     options.status.every((status) => CLOSED.includes(status))
 
   const order = closedOnly
-    ? sql`ORDER BY r.closed_at DESC NULLS LAST, r.created_at DESC`
+    ? sql`ORDER BY r.closed_at DESC NULLS LAST, r.created_at DESC, r.number DESC`
     : sql`ORDER BY (r.status IN ('done', 'cancelled')) ASC,
                    r.priority DESC,
                    r.due_at ASC NULLS LAST,
-                   r.created_at ASC`
+                   r.created_at ASC,
+                   r.number ASC`
 
   const rows = await db.execute<Row>(sql`
     ${SELECT_REQUEST}
@@ -841,7 +884,7 @@ export async function listRequests(
 
 /** Open requests against one model, for the "someone is waiting for this" note. */
 export async function openRequestsForModel(db: Database, modelId: string): Promise<PrintRequest[]> {
-  return listRequests(db, { modelId, status: [...OPEN_REQUEST_STATUSES], limit: 20 })
+  return listRequests(db, { modelId, status: [...OPEN_REQUEST_STATUSES], limit: 200 })
 }
 
 export async function queueStats(db: Database): Promise<QueueStats> {

@@ -64,7 +64,8 @@ export interface RequestTextInput {
 
 /**
  * Adds a whole message at once: "the dragon, two cable clips and a phone
- * stand" becomes one request per line. The caller checks 'request:create'.
+ * stand" becomes four requests, one for each print. The caller checks
+ * 'request:create'.
  */
 export async function createRequestsFromText(
   db: Database,

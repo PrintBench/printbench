@@ -225,7 +225,7 @@ export async function seed(db: Database, userId: string) {
       'Wall mounted, about 28 cm wide. Needs designing.',
     ],
     ['Phone Stand', 'Phone Stand', 1, 'requested', 'Priya', null, '2026-11-30', null],
-    ['Chess Pawn', 'Chess Pawn', 8, 'done', 'Jordan', 'Voron 2.4', null, null],
+    ['Chess Pawn', 'Chess Pawn', 1, 'done', 'Jordan', 'Voron 2.4', null, null],
   ] as const
   const people = await db
     .insert(schema.requesters)
@@ -234,12 +234,12 @@ export async function seed(db: Database, userId: string) {
   const hosts = await db.select().from(schema.printHosts)
   for (const [index, request] of requests.entries()) {
     const [title, name, quantity, status, person, printer, due, notes] = request
-    await db.insert(schema.printRequests).values({
+    // As the app adds them: a request for each copy, of which only the first has been started.
+    const copies = Array.from({ length: quantity }, (_, copy) => ({
       title,
       notes,
       modelId: name ? byName(name).id : null,
-      quantity,
-      status,
+      status: copy === 0 ? status : ('requested' as const),
       requesterId: people.find((row) => row.name === person)!.id,
       requestedBy: person,
       printHostId: hosts.find((row) => row.name === printer)?.id ?? null,
@@ -249,7 +249,8 @@ export async function seed(db: Database, userId: string) {
       closedAt: status === 'done' ? daysAgo(1) : null,
       createdBy: userId,
       createdAt: daysAgo(6 - index),
-    })
+    }))
+    await db.insert(schema.printRequests).values(copies)
   }
 
   const [created] = await db

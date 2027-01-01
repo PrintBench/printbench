@@ -5,6 +5,9 @@ set -eu
 # schema rather than racing to apply it — two processes running migrate
 # concurrently is a classic self-hosting failure.
 case "${1:-web}" in
+  agent)
+    exec node --import tsx apps/worker/src/blink/agent.ts
+    ;;
   web)
     echo "[entrypoint] applying database migrations"
     node --import tsx packages/db/src/migrate.ts
