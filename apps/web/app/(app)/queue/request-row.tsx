@@ -46,10 +46,13 @@ export function RequestRow({
   request,
   options,
   canRun,
+  showProject = true,
 }: {
   request: QueueRow
   options: FormOptions
   canRun: boolean
+  /** Off on the project's own page, where it would say the same on every row. */
+  showProject?: boolean
 }) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
@@ -189,6 +192,17 @@ export function RequestRow({
                 ) : (
                   request.requestedBy
                 )}
+                {' · '}
+              </>
+            )}
+            {request.project && showProject && (
+              <>
+                <Link
+                  href={`/projects/${request.project.id}` as Route}
+                  className="text-[var(--color-ink)] hover:underline"
+                >
+                  {request.project.name}
+                </Link>
                 {' · '}
               </>
             )}
@@ -415,7 +429,7 @@ function StartButton({
  * A date in the reader's own time zone. The server usually renders in UTC, so
  * the two can disagree near midnight, hence the suppression.
  */
-function Day({ value }: { value: string }) {
+export function Day({ value }: { value: string }) {
   return (
     <time
       dateTime={value}

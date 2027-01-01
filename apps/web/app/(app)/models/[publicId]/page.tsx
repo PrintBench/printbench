@@ -26,6 +26,7 @@ import {
   listNotes,
   listPhotos,
   listPrints,
+  listProjectChoices,
   listSpools,
   getModelDetail,
   modelNameByPublicId,
@@ -33,6 +34,7 @@ import {
   openRequestsForModel,
   requesterSuggestions,
   printStats,
+  projectsForModel,
   printSuggestions,
   slicersFor,
   MAX_PHOTOS_PER_MODEL,
@@ -59,6 +61,7 @@ import { MoveButton } from './move-button'
 import { MergeButton } from './merge-button'
 import { LikeButton } from './like-button'
 import { CollectionPicker } from './collection-picker'
+import { ProjectPicker } from './project-picker'
 import { QueueButton } from './queue-button'
 import { OpenInSlicer } from './open-in-slicer'
 import { ModelNotes } from './notes'
@@ -212,6 +215,11 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
 
   const canCollect = can(policyUser, 'collection:edit')
   const allCollections = canCollect ? await listCollections(db) : []
+  const canPlan = can(policyUser, 'project:edit')
+  const [inProjects, openProjects] = await Promise.all([
+    projectsForModel(db, model.id),
+    canPlan ? listProjectChoices(db) : [],
+  ])
 
   const previews = previewItems(
     files.filter((file) => !file.missing_at),
@@ -369,6 +377,9 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                   collections={allCollections.map((c) => ({ id: c.id, name: c.name }))}
                   memberOf={memberships.map((c) => c.id)}
                 />
+              )}
+              {canPlan && (
+                <ProjectPicker modelId={model.id} projects={openProjects} memberOf={inProjects} />
               )}
               {settings.publicSharing && canEdit && !model.is_package && (
                 <ShareButton
@@ -683,6 +694,25 @@ export default async function ModelPage({ params }: { params: Promise<{ publicId
                         className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
                       >
                         {collection.name}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {inProjects.length > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--color-ink-faint)]">
+                    Projects
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {inProjects.map((project) => (
+                      <Link
+                        key={project.id}
+                        href={`/projects/${project.id}` as Route}
+                        className="rounded-full bg-[var(--color-surface-2)] px-2 py-0.5 text-xs text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
+                      >
+                        {project.name}
                       </Link>
                     ))}
                   </div>

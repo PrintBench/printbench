@@ -10,7 +10,7 @@
  * same pixels, or every pull request would report changed screenshots.
  */
 import { createHash } from 'node:crypto'
-import { asc, eq, sql } from 'drizzle-orm'
+import { asc, eq, inArray, sql } from 'drizzle-orm'
 import sharp from 'sharp'
 import { schema, type Database } from '@pb/db'
 import {
@@ -275,6 +275,7 @@ export async function seed(db: Database, userId: string) {
   }
 
   await seedFilament(db, userId)
+  await seedProjects(db, userId)
   await seedPrinter(db)
 
   /** The address of each model's page, by name. */
@@ -475,6 +476,50 @@ export async function seedPrinter(db: Database) {
     reportAt: new Date(),
     updatedAt: new Date(),
   })
+}
+
+/** After the spools, because a project plans filament as well as holding the rest. */
+export async function seedProjects(db: Database, userId: string) {
+  const add = async (values: Omit<typeof schema.projects.$inferInsert, 'createdBy'>) => {
+    const [row] = await db
+      .insert(schema.projects)
+      .values({ ...values, createdBy: userId, createdAt: daysAgo(14), updatedAt: daysAgo(14) })
+      .returning()
+    return row!.id
+  }
+  const modelIds = async (names: string[]) =>
+    (await db.select().from(schema.models).where(inArray(schema.models.name, names))).map(
+      (model) => model.id,
+    )
+
+  const desk = await add({
+    name: 'Desk makeover',
+    notes: 'Everything for the new desk. Teal where there is a choice.',
+    // Far off, so that being overdue does not depend on today.
+    dueAt: new Date('2099-03-14T12:00:00Z'),
+  })
+  const deskModels = await modelIds(['Cable Clips', 'Phone Stand', 'Hex Pencil Cup', 'Bud Vase'])
+  await db
+    .insert(schema.projectModels)
+    .values(deskModels.map((modelId) => ({ projectId: desk, modelId, createdAt: daysAgo(14) })))
+  for (const table of [schema.printRequests, schema.printRuns]) {
+    await db.update(table).set({ projectId: desk }).where(inArray(table.modelId, deskModels))
+  }
+  const filaments = await db.select().from(schema.filaments).orderBy(asc(schema.filaments.name))
+  for (const [index, filament] of filaments.slice(0, 2).entries()) {
+    await db
+      .insert(schema.projectFilaments)
+      .values({ projectId: desk, filamentId: filament.id, plannedG: index === 0 ? '250' : '120' })
+  }
+
+  const games = await add({ name: 'Games night', status: 'on_hold' })
+  await db.insert(schema.projectModels).values(
+    (await modelIds(['Dice Tower', 'Chess Pawn'])).map((modelId) => ({
+      projectId: games,
+      modelId,
+    })),
+  )
+  await add({ name: 'Christmas presents', status: 'done' })
 }
 
 /**

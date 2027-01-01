@@ -561,6 +561,22 @@
       "source": "admin/shopify.md"
     },
     {
+      "id": "PROJECT-001",
+      "title": "I group models, requests and prints into a project, and deleting it leaves them all where they were",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/projects.md"
+    },
+    {
+      "id": "PROJECT-002",
+      "title": "I plan how much filament a project needs and see what its prints used and what is left",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/projects.md"
+    },
+    {
       "id": "HISTORY-001",
       "title": "I log a print and see success rates and filament used",
       "persona": "member",

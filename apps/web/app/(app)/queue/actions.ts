@@ -111,6 +111,8 @@ export interface RequestFields {
   dueAt: string | null
   /** Left out by anyone who may not choose the printer. */
   printerId?: string | null
+  /** Left out by anyone who may not edit projects. */
+  projectId?: string | null
 }
 
 /** Adds one request, from the queue or from a model's own page. */
@@ -124,6 +126,7 @@ export async function addRequest(
     const policyUser = { id: user.id, role: user.role ?? null, banned: user.banned ?? false }
     assertCan(policyUser, 'request:create')
     if (input.printerId) assertCan(policyUser, 'request:manage')
+    if (input.projectId) assertCan(policyUser, 'project:edit')
 
     const requestedBy = input.requestedBy?.trim() || null
     const created = await createRequest(
@@ -201,7 +204,8 @@ export async function editRequest(requestId: string, fields: RequestFields): Pro
   const { modelId, dueAt, ...rest } = fields
   return change(
     requestId,
-    fields.printerId === undefined ? 'edit' : 'run',
+    // Filing it under a project is a member's job, like choosing its printer.
+    fields.printerId === undefined && fields.projectId === undefined ? 'edit' : 'run',
     { ...rest, dueAt: dueAt ? new Date(dueAt) : null },
     modelId,
   )

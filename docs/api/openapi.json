@@ -8012,6 +8012,7 @@
                 "creator",
                 "tag",
                 "collection",
+                "project",
                 "print",
                 "request",
                 "printer",

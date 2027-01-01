@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Check, Loader2, Plus, X } from 'lucide-react'
 import { MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
 import { materialLabel, type FilamentOnHand } from '@pb/core/filaments'
-import type { QueuePrinter } from '@pb/core'
+import type { ProjectChoice, QueuePrinter } from '@pb/core'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -25,6 +25,8 @@ export interface FormOptions {
   printers: QueuePrinter[]
   /** What there is to print with, offered as the material. */
   filaments: FilamentOnHand[]
+  /** Empty when there are none, or when this person may not edit them. */
+  projects: ProjectChoice[]
 }
 
 /** A request as the form starts from it when editing. */
@@ -41,6 +43,7 @@ export interface EditableRequest {
   colorHex: string | null
   dueAt: string | null
   printer: { id: string | null; name: string } | null
+  project: ProjectChoice | null
 }
 
 /**
@@ -53,10 +56,13 @@ export interface EditableRequest {
 export function RequestForm({
   request,
   options,
+  initialProjectId = '',
   onClose,
 }: {
   request?: EditableRequest
   options: FormOptions
+  /** Where a new request starts out, when it is added from a project. */
+  initialProjectId?: string
   onClose: () => void
 }) {
   const router = useRouter()
@@ -73,6 +79,9 @@ export function RequestForm({
   const [material, setMaterial] = useState(request?.material ?? '')
   const [colorHex, setColorHex] = useState<string | null>(request?.colorHex ?? null)
   const [printerId, setPrinterId] = useState(request?.printer?.id ?? '')
+
+  const startProjectId = request ? (request.project?.id ?? '') : ''
+  const [projectId, setProjectId] = useState(request ? startProjectId : initialProjectId)
 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -101,6 +110,7 @@ export function RequestForm({
       dueAt: request && due === dayOf(request.dueAt) ? request.dueAt : endOfDay(due),
       // Sent only if it moved, so saving does not disturb a printer that has since been removed.
       ...(printerId !== (request?.printer?.id ?? '') && { printerId: printerId || null }),
+      ...(projectId !== startProjectId && { projectId: projectId || null }),
     }
 
     startTransition(async () => {
@@ -243,6 +253,24 @@ export function RequestForm({
               value={printerId}
               onChange={(event) => setPrinterId(event.target.value)}
             />
+          </Field>
+        )}
+
+        {options.projects.length > 0 && (
+          <Field label="Project" htmlFor={`${prefix}-project`} className="sm:col-span-2">
+            <Select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+              <option value="">None</option>
+              {/* One that is done is no longer on offer, but this may still be in it. */}
+              {request?.project &&
+                !options.projects.some((project) => project.id === request.project!.id) && (
+                  <option value={request.project.id}>{request.project.name}</option>
+                )}
+              {options.projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </Select>
           </Field>
         )}
       </div>
