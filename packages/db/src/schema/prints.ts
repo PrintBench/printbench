@@ -15,6 +15,7 @@ import {
 } from 'drizzle-orm/pg-core'
 import { bedAdhesion, nozzleType, printHostProtocol, printStatus } from './enums'
 import { user } from './auth'
+import { projects } from './projects'
 
 /**
  * Print history — a log of actual prints against a model. Drives "printed 3x,
@@ -28,6 +29,9 @@ export const printRuns = pgTable(
     /** Which file was actually printed, when known. */
     modelFileId: uuid('model_file_id'),
     userId: text('user_id').references(() => user.id, { onDelete: 'set null' }),
+
+    /** The one project this is for; see projects. */
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
 
     /**
      * The printer it came off, when that is one PrintBench knows. The name is kept
@@ -84,6 +88,9 @@ export const printRuns = pgTable(
     index('print_runs_model_idx').on(t.modelId, t.startedAt),
     index('print_runs_user_idx').on(t.userId),
     index('print_runs_print_host_idx').on(t.printHostId),
+    index('print_runs_project_idx')
+      .on(t.projectId)
+      .where(sql`${t.projectId} IS NOT NULL`),
     uniqueIndex('print_runs_recording_key_idx').on(t.recordingKey),
   ],
 )

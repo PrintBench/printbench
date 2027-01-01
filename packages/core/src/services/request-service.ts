@@ -3,6 +3,7 @@ import type { Database } from '@pb/db'
 import { emitEvent } from '../webhooks/emit'
 import { getSetting } from '../settings/settings-service'
 import { deletePrint, logPrint, type PrintStatus } from './print-service'
+import { projectExists, setRequestProject } from './project-service'
 import { resolveQueuePrinter, type QueuePrinter } from './request-printers'
 import { rememberRequester } from './requester-service'
 import {
@@ -57,6 +58,8 @@ export interface RequestInput {
   dueAt?: Date | null
   /** Any printer on the list; see request-printers. */
   printerId?: string | null
+  /** The project this is for. Whoever may not edit projects may not send it. */
+  projectId?: string | null
 }
 
 export class RequestValidationError extends Error {
@@ -98,6 +101,8 @@ export interface PrintRequest {
 
   /** `id` is null when the printer has since been removed. */
   printer: { id: string | null; name: string } | null
+
+  project: { id: string; name: string } | null
 
   dueAt: Date | null
   closedAt: Date | null
@@ -215,11 +220,44 @@ export async function fileBelongsToModel(
  * Writes
  * ------------------------------------------------------------------ */
 
+/**
+ * Creates exactly one request, holding its quantity as a number.
+ *
+ * For a caller that has to keep one request per thing it is following, as a
+ * Shopify order line does. Anyone adding to the queue wants
+ * `createIndividualRequests`.
+ */
 export async function createRequest(
   db: Database,
   input: RequestInput,
   createdBy: string | null,
 ): Promise<{ id: string; reference: string; autoLinked: boolean }> {
+  const { requests, autoLinked } = await insertRequests(db, input, createdBy, 1)
+  return { ...requests[0]!, autoLinked }
+}
+
+/**
+ * Adds `quantity` separate requests for one of the thing each.
+ *
+ * Every copy is printed on its own: one of four can be on the printer while
+ * another has failed, and a single request for four has only one status to say
+ * that with. So each gets its own reference, status, printer and print history.
+ */
+export async function createIndividualRequests(
+  db: Database,
+  input: RequestInput,
+  createdBy: string | null,
+): Promise<{ requests: { id: string; reference: string }[]; autoLinked: boolean }> {
+  const copies = cleanQuantity(input.quantity)
+  return insertRequests(db, { ...input, quantity: 1 }, createdBy, copies)
+}
+
+async function insertRequests(
+  db: Database,
+  input: RequestInput,
+  createdBy: string | null,
+  copies: number,
+): Promise<{ requests: { id: string; reference: string }[]; autoLinked: boolean }> {
   const title = cleanTitle(input.title)
 
   /*
@@ -244,34 +282,39 @@ export async function createRequest(
   const priority = cleanPriority(input.priority)
   const colorHex = cleanColor(input.colorHex)
   const printer = await printerFor(db, input.printerId)
+  await assertProject(db, input.projectId)
   const prefix = await getSetting(db, 'queueReferencePrefix')
   const requester = await rememberRequester(db, trimTo(input.requestedBy, MAX_NAME))
 
-  const rows = await db.execute<{ id: string; reference: string }>(sql`
+  // One statement, so asking for ten can never leave seven behind.
+  const { rows } = await db.execute<{ id: string; reference: string }>(sql`
     INSERT INTO print_requests AS r
       (reference_prefix, title, notes, requester_id, requested_by, requested_by_user_id,
        model_id, model_file_id, quantity, priority, material, color_hex, due_at,
-       print_host_id, printer_name, created_by)
-    VALUES (${prefix}, ${title}, ${trimTo(input.notes, MAX_NOTES)},
+       print_host_id, printer_name, project_id, created_by)
+    SELECT ${prefix}, ${title}, ${trimTo(input.notes, MAX_NOTES)},
             ${requester?.id ?? null}, ${requester?.name ?? null},
             ${input.requestedByUserId ?? null}, ${modelId}, ${modelFileId},
             ${quantity}, ${priority}::print_request_priority,
             ${trimTo(input.material, MAX_NAME)}, ${colorHex},
             ${input.dueAt ?? null},
-            ${printer?.id ?? null}, ${printer?.name ?? null}, ${createdBy})
+            ${printer?.id ?? null}, ${printer?.name ?? null}, ${input.projectId ?? null}, ${createdBy}
+    FROM generate_series(1, ${copies}::int)
     RETURNING id, ${REFERENCE} AS reference`)
 
-  const { id, reference } = rows.rows[0]!
-  await emitEvent(db, 'queue.created', { id, href: queueHref(id), title, reference })
-  return { id, reference, autoLinked }
+  for (const { id, reference } of rows) {
+    await emitEvent(db, 'queue.created', { id, href: queueHref(id), title, reference })
+  }
+  return { requests: rows, autoLinked }
 }
 
 /**
  * Creates a batch in one go, which is the case this feature exists for.
  *
- * Each row is inserted on its own rather than as one multi-row statement:
+ * Each line is inserted on its own rather than as one multi-row statement:
  * every title needs its own auto-link lookup anyway, and one bad line should
- * not cost the person the other nine.
+ * not cost the person the other nine. The counts returned are of requests, so
+ * a line asking for four adds four.
  */
 export async function createRequests(
   db: Database,
@@ -282,6 +325,10 @@ export async function createRequests(
   if (inputs.length > MAX_BULK_REQUESTS) {
     throw new RequestValidationError(`Add at most ${MAX_BULK_REQUESTS} requests at a time.`)
   }
+  // Fifty lines of x999 is the thousand-row accident the cap above is there to stop.
+  if (inputs.reduce((total, input) => total + (input.quantity ?? 1), 0) > MAX_QUANTITY) {
+    throw new RequestValidationError(`Add at most ${MAX_QUANTITY} prints at a time.`)
+  }
 
   let created = 0
   let autoLinked = 0
@@ -289,9 +336,9 @@ export async function createRequests(
 
   for (const input of inputs) {
     try {
-      const result = await createRequest(db, input, createdBy)
-      created += 1
-      if (result.autoLinked) autoLinked += 1
+      const result = await createIndividualRequests(db, input, createdBy)
+      created += result.requests.length
+      if (result.autoLinked) autoLinked += result.requests.length
     } catch (error) {
       failed.push({
         title: input.title,
@@ -320,6 +367,7 @@ export type RequestPatch = Partial<
     | 'colorHex'
     | 'dueAt'
     | 'printerId'
+    | 'projectId'
   >
 >
 
@@ -329,6 +377,8 @@ export async function updateRequest(
   patch: RequestPatch,
 ): Promise<void> {
   const sets: ReturnType<typeof sql>[] = []
+
+  await assertProject(db, patch.projectId)
 
   if (patch.title !== undefined) sets.push(sql`title = ${cleanTitle(patch.title)}`)
   if (patch.notes !== undefined) sets.push(sql`notes = ${trimTo(patch.notes, MAX_NOTES)}`)
@@ -359,6 +409,8 @@ export async function updateRequest(
     sets.push(sql`requester_id = ${requester?.id ?? null}`)
     sets.push(sql`requested_by = ${requester?.name ?? null}`)
   }
+
+  if (patch.projectId !== undefined) await setRequestProject(db, requestId, patch.projectId)
 
   // Nothing to change is not an error — it is a form submitted untouched.
   if (sets.length === 0) return
@@ -415,10 +467,11 @@ export async function setRequestStatus(
     print_host_id: string | null
     printer_name: string | null
     print_run_id: string | null
+    project_id: string | null
   }>(sql`
     SELECT ${REFERENCE} AS reference, r.status, r.model_id, r.model_file_id, r.material,
            r.color_hex, r.quantity, coalesce(p.name, r.requested_by) AS requested_by,
-           r.notes, r.print_host_id, r.printer_name, r.print_run_id
+           r.notes, r.print_host_id, r.printer_name, r.print_run_id, r.project_id
     FROM print_requests r LEFT JOIN requesters p ON p.id = r.requester_id
     WHERE r.id = ${requestId} LIMIT 1`)
 
@@ -456,6 +509,7 @@ export async function setRequestStatus(
         modelId: current.model_id,
         modelFileId: current.model_file_id,
         userId: options.userId ?? null,
+        projectId: current.project_id,
         // By id where there is one: the name alone may be shared or since reused.
         ...(printer.id ? { printerId: printer.id } : { printerName: printer.name }),
         material: current.material,
@@ -581,6 +635,12 @@ function assignPrinter(printer: QueuePrinter | null): ReturnType<typeof sql>[] {
   return [sql`print_host_id = ${printer?.id ?? null}`, sql`printer_name = ${printer?.name ?? null}`]
 }
 
+async function assertProject(db: Database, projectId: string | null | undefined): Promise<void> {
+  if (projectId && !(await projectExists(db, projectId))) {
+    throw new RequestValidationError('That project no longer exists.')
+  }
+}
+
 /** Attaches the request to a model, or clears the link when modelId is null. */
 export async function linkRequest(
   db: Database,
@@ -646,6 +706,8 @@ type Row = {
   color_hex: string | null
   printer_id: string | null
   printer_name: string | null
+  project_id: string | null
+  project_name: string | null
   due_at: string | null
   closed_at: string | null
   print_run_id: string | null
@@ -682,6 +744,7 @@ const SELECT_REQUEST = sql`
          r.model_file_id, mf.filename,
          r.quantity, r.priority, r.status, r.material, r.color_hex,
          r.print_host_id AS printer_id, coalesce(ph.name, r.printer_name) AS printer_name,
+         r.project_id, pr.name AS project_name,
          r.due_at, r.closed_at, r.print_run_id,
          so.order_name AS shopify_order, so.wanted AS shopify_wanted,
          ${SHOPIFY_CHANGE} AS shopify_change,
@@ -689,6 +752,7 @@ const SELECT_REQUEST = sql`
   FROM print_requests r
   LEFT JOIN requesters p ON p.id = r.requester_id
   LEFT JOIN print_hosts ph ON ph.id = r.print_host_id
+  LEFT JOIN projects pr ON pr.id = r.project_id
   LEFT JOIN models m ON m.id = r.model_id
   LEFT JOIN model_photos cover ON cover.model_id = m.id AND cover.is_cover
   LEFT JOIN model_files mf ON mf.id = r.model_file_id
@@ -718,6 +782,7 @@ function toRequest(row: Row): PrintRequest {
     material: row.material,
     colorHex: row.color_hex,
     printer: row.printer_name ? { id: row.printer_id, name: row.printer_name } : null,
+    project: row.project_id ? { id: row.project_id, name: row.project_name! } : null,
     dueAt: row.due_at ? new Date(row.due_at) : null,
     closedAt: row.closed_at ? new Date(row.closed_at) : null,
     printRunId: row.print_run_id,
@@ -752,6 +817,8 @@ export async function listRequests(
     modelId?: string
     requesterId?: string
     printerId?: string
+    /** Null finds the requests that are in no project. */
+    projectId?: string | null
     /** Open requests past their due date, or due within DUE_SOON_DAYS. */
     due?: 'overdue' | 'soon'
     /** Matches the reference, what was asked for, the linked model, who asked or the Shopify order. */
@@ -774,6 +841,8 @@ export async function listRequests(
     options.modelId ? sql`r.model_id = ${options.modelId}` : null,
     options.requesterId ? sql`r.requester_id = ${options.requesterId}` : null,
     options.printerId ? sql`r.print_host_id = ${options.printerId}` : null,
+    options.projectId ? sql`r.project_id = ${options.projectId}` : null,
+    options.projectId === null ? sql`r.project_id IS NULL` : null,
     options.due === 'overdue' ? OVERDUE : options.due === 'soon' ? DUE_SOON : null,
     // strpos rather than LIKE, so a % or _ in the search means itself.
     search
@@ -788,7 +857,8 @@ export async function listRequests(
    * Two orderings, because the two halves of the queue are read for different
    * reasons. An open list is a work queue — most urgent first, and among
    * equals whatever has been waiting longest. A closed list is a record, and a
-   * record is read newest first.
+   * record is read newest first. The number settles ties: copies added together
+   * share a creation time, and pages have to agree on their order.
    */
   const closedOnly =
     options.status != null &&
@@ -796,11 +866,12 @@ export async function listRequests(
     options.status.every((status) => CLOSED.includes(status))
 
   const order = closedOnly
-    ? sql`ORDER BY r.closed_at DESC NULLS LAST, r.created_at DESC`
+    ? sql`ORDER BY r.closed_at DESC NULLS LAST, r.created_at DESC, r.number DESC`
     : sql`ORDER BY (r.status IN ('done', 'cancelled')) ASC,
                    r.priority DESC,
                    r.due_at ASC NULLS LAST,
-                   r.created_at ASC`
+                   r.created_at ASC,
+                   r.number ASC`
 
   const rows = await db.execute<Row>(sql`
     ${SELECT_REQUEST}
@@ -813,7 +884,7 @@ export async function listRequests(
 
 /** Open requests against one model, for the "someone is waiting for this" note. */
 export async function openRequestsForModel(db: Database, modelId: string): Promise<PrintRequest[]> {
-  return listRequests(db, { modelId, status: [...OPEN_REQUEST_STATUSES], limit: 20 })
+  return listRequests(db, { modelId, status: [...OPEN_REQUEST_STATUSES], limit: 200 })
 }
 
 export async function queueStats(db: Database): Promise<QueueStats> {

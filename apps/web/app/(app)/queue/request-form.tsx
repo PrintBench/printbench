@@ -3,9 +3,14 @@
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { Check, Loader2, Plus, X } from 'lucide-react'
-import { MAX_NOTES, MAX_TITLE, type PrintRequestPriority } from '@pb/core/requests'
+import {
+  MAX_NOTES,
+  MAX_TITLE,
+  type PrintRequestPriority,
+  type ShopifyChange,
+} from '@pb/core/requests'
 import { materialLabel, type FilamentOnHand } from '@pb/core/filaments'
-import type { QueuePrinter } from '@pb/core'
+import type { ProjectChoice, QueuePrinter } from '@pb/core'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -25,6 +30,8 @@ export interface FormOptions {
   printers: QueuePrinter[]
   /** What there is to print with, offered as the material. */
   filaments: FilamentOnHand[]
+  /** Empty when there are none, or when this person may not edit them. */
+  projects: ProjectChoice[]
 }
 
 /** A request as the form starts from it when editing. */
@@ -41,6 +48,9 @@ export interface EditableRequest {
   colorHex: string | null
   dueAt: string | null
   printer: { id: string | null; name: string } | null
+  project: ProjectChoice | null
+  /** The Shopify order it came from, and what has changed there since. */
+  shopify: { orderName: string; wanted: number; change: ShopifyChange | null } | null
 }
 
 /**
@@ -53,10 +63,13 @@ export interface EditableRequest {
 export function RequestForm({
   request,
   options,
+  initialProjectId = '',
   onClose,
 }: {
   request?: EditableRequest
   options: FormOptions
+  /** Where a new request starts out, when it is added from a project. */
+  initialProjectId?: string
   onClose: () => void
 }) {
   const router = useRouter()
@@ -73,6 +86,9 @@ export function RequestForm({
   const [material, setMaterial] = useState(request?.material ?? '')
   const [colorHex, setColorHex] = useState<string | null>(request?.colorHex ?? null)
   const [printerId, setPrinterId] = useState(request?.printer?.id ?? '')
+
+  const startProjectId = request ? (request.project?.id ?? '') : ''
+  const [projectId, setProjectId] = useState(request ? startProjectId : initialProjectId)
 
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -101,6 +117,7 @@ export function RequestForm({
       dueAt: request && due === dayOf(request.dueAt) ? request.dueAt : endOfDay(due),
       // Sent only if it moved, so saving does not disturb a printer that has since been removed.
       ...(printerId !== (request?.printer?.id ?? '') && { printerId: printerId || null }),
+      ...(projectId !== startProjectId && { projectId: projectId || null }),
     }
 
     startTransition(async () => {
@@ -111,10 +128,15 @@ export function RequestForm({
       } else {
         const result = await addRequest(fields)
         if (!result.ok) return setError(result.error)
+        const { references, linkedTo } = result
+        const added =
+          references.length === 1
+            ? references[0]
+            : `${references.length} requests, ${references[0]} to ${references.at(-1)},`
         setNotice(
-          result.linkedTo
-            ? `Added ${result.reference} and linked it to ${result.linkedTo}.`
-            : `Added ${result.reference}.`,
+          linkedTo
+            ? `Added ${added} and linked ${references.length === 1 ? 'it' : 'them'} to ${linkedTo}.`
+            : `Added ${added} to the queue.`,
         )
         // Who asked and when they need it are kept: one person often wants several things.
         setModel(null)
@@ -197,9 +219,19 @@ export function RequestForm({
       </Field>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="Quantity" htmlFor={`${prefix}-quantity`}>
-          <QuantityStepper id={`${prefix}-quantity`} value={quantity} onChange={setQuantity} />
-        </Field>
+        {/*
+         * A request is for one copy, so an existing one has no quantity to change.
+         * The exceptions follow a Shopify order, or are older than that rule.
+         */}
+        {(!request || request.quantity > 1 || request.shopify) && (
+          <Field
+            label="Quantity"
+            htmlFor={`${prefix}-quantity`}
+            hint={!request && quantity > 1 ? 'Each gets its own request.' : undefined}
+          >
+            <QuantityStepper id={`${prefix}-quantity`} value={quantity} onChange={setQuantity} />
+          </Field>
+        )}
 
         <Field label="Requested by" htmlFor={`${prefix}-person`}>
           <PersonInput
@@ -245,6 +277,24 @@ export function RequestForm({
             />
           </Field>
         )}
+
+        {options.projects.length > 0 && (
+          <Field label="Project" htmlFor={`${prefix}-project`} className="sm:col-span-2">
+            <Select value={projectId} onChange={(event) => setProjectId(event.target.value)}>
+              <option value="">None</option>
+              {/* One that is done is no longer on offer, but this may still be in it. */}
+              {request?.project &&
+                !options.projects.some((project) => project.id === request.project!.id) && (
+                  <option value={request.project.id}>{request.project.name}</option>
+                )}
+              {options.projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
       </div>
 
       {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
@@ -257,7 +307,7 @@ export function RequestForm({
       <div className="flex items-center gap-2">
         <Button type="submit" disabled={pending || !ready}>
           {pending ? <Loader2 className="animate-spin" /> : request ? <Check /> : <Plus />}
-          {request ? 'Save changes' : 'Add to queue'}
+          {request ? 'Save changes' : quantity > 1 ? `Add ${quantity} to queue` : 'Add to queue'}
         </Button>
         <Button type="button" variant="ghost" onClick={onClose}>
           {request ? 'Cancel' : 'Done'}
