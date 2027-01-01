@@ -1,4 +1,4 @@
-// @covers FILAMENT-001 FILAMENT-002
+// @covers FILAMENT-001 FILAMENT-002 FILAMENT-003
 // @bug 7ee3ec9
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
@@ -7,6 +7,8 @@ import { createDb } from '@pb/db'
 import {
   archiveFilament,
   archiveSpool,
+  attachSpoolLabel,
+  blankSpoolCodes,
   countEmptySpools,
   createSpool,
   editFilament,
@@ -18,6 +20,7 @@ import {
   materialLabel,
   measureSpool,
   spoolHistory,
+  spoolLabelCodes,
   spoolPrints,
   remainingFromMeasurement,
   combineUsage,
@@ -520,6 +523,31 @@ describe('filament inventory with Postgres', { tags: ['integration'] }, () => {
     // An edit that does not mention the code keeps it.
     await editSpool(db, a.id, { label: 'Renamed' })
     expect((await listSpools(db)).find((s) => s.id === a.id)!.code).toBe(a.code)
+  })
+  it('gives an old spool a code when its label is printed, and keeps it after that', async () => {
+    const labelled = await add()
+    const old = await add()
+    await db.execute(sql`UPDATE filament_spools SET code = NULL WHERE id = ${old.id}`)
+    const [one, two] = await Promise.all([
+      spoolLabelCodes(db, [labelled.id, old.id]),
+      spoolLabelCodes(db, [old.id]),
+    ])
+    expect(one[labelled.id]).toBe(labelled.code)
+    expect(scannedSpoolCode(one[old.id]!)).toBe(one[old.id])
+    expect(two[old.id]).toBe(one[old.id])
+    expect(await spoolLabelCodes(db, [old.id])).toEqual(two)
+  })
+  it('puts a blank label on a spool you have, unless another has it', async () => {
+    const [a, b] = [await add({ label: 'Kept', location: 'Shelf' }), await add()]
+    const blanks = await blankSpoolCodes(db, 200)
+    expect(new Set(blanks).size).toBe(200)
+    await expect(blankSpoolCodes(db, 501)).rejects.toThrow('from 1 to 500')
+    await attachSpoolLabel(db, a.id, blanks[0]!)
+    expect(await lookupFilamentCode(db, blanks[0]!)).toMatchObject({
+      spool: { id: a.id, label: 'Kept', location: 'Shelf', remainingG: 1000 },
+    })
+    await expect(attachSpoolLabel(db, b.id, blanks[0]!)).rejects.toThrow('already on another')
+    await expect(attachSpoolLabel(db, b.id, '')).rejects.toThrow('Choose a label')
   })
   it('restores a spool whose label has since moved to another, without the label', async () => {
     const barcode = `T-${randomUUID()}`

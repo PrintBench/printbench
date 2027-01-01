@@ -358,6 +358,7 @@ export function SpoolForm({
   initialPick = null,
   initialSizeUuid = null,
   initialFilamentId = '',
+  code = null,
   onCancel,
 }: {
   filaments: Filament[]
@@ -368,6 +369,8 @@ export function SpoolForm({
   initialSizeUuid?: string | null
   /** A filament you already have, to add a spool of it. */
   initialFilamentId?: string
+  /** The code on a printed label that is going on this roll. Left out, it is given a new one. */
+  code?: string | null
   onCancel: () => void
 }) {
   const router = useRouter()
@@ -431,6 +434,7 @@ export function SpoolForm({
       lowStockG: Number(data.get('lowStockG')),
       catalogSizeUuid: editing ? undefined : String(data.get('catalogSizeUuid') ?? '') || null,
       barcode: String(data.get('barcode') ?? ''),
+      ...(code ? { code } : {}),
     }
     setError(null)
     startTransition(async () => {
@@ -451,6 +455,11 @@ export function SpoolForm({
       <h2 className="font-semibold">
         {editing ? 'Edit spool' : duplicate ? 'Duplicate spool' : 'Add spool'}
       </h2>
+      {code && (
+        <p className="text-sm text-[var(--color-ink-muted)]">
+          Label <span className="font-mono">{code}</span> will open this spool.
+        </p>
+      )}
       <BarcodeField
         initial={initial?.barcode ?? ''}
         lookup={!editing && !duplicate}

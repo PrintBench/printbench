@@ -182,3 +182,23 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Spool labels are put at the end of the body, and are all that is printed. */
+.label-print {
+  display: none;
+}
+@media print {
+  body:has(> .label-print) {
+    min-height: 0;
+    background: #fff;
+  }
+  body:has(> .label-print) > :not(.label-print) {
+    display: none !important;
+  }
+  .label-print {
+    display: block;
+  }
+  .label-print > .label-page:not(:last-child) {
+    break-after: page;
+  }
+}

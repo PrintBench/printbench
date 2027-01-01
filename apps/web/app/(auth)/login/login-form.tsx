@@ -1,5 +1,6 @@
 'use client'
 
+import type { Route } from 'next'
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { LogIn } from 'lucide-react'
@@ -8,7 +9,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Field } from '@/components/ui/field'
 
-export function LoginForm({ demo }: { demo?: { email: string; password: string } }) {
+export function LoginForm({
+  demo,
+  next = '/',
+}: {
+  demo?: { email: string; password: string }
+  /** A scanned label to carry on to. Checked by the page. */
+  next?: Route
+}) {
   const router = useRouter()
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
@@ -29,7 +37,7 @@ export function LoginForm({ demo }: { demo?: { email: string; password: string }
       return
     }
     startTransition(() => {
-      router.push('/')
+      router.push(next)
       router.refresh()
     })
   }

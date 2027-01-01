@@ -1,4 +1,4 @@
-// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001 COST-001 FILAMENT-002
+// @covers SETUP-001 ACCOUNT-001 SCAN-001 BROWSE-001 BROWSE-002 MOVE-001 DELETE-001 UPLOAD-001 UPLOAD-005 MERGE-001 REMIX-001 USER-003 API-001 COST-001 FILAMENT-002 FILAMENT-003
 // @bug db999b1 609569b b16b8da 9224bfd daf970a a24a11f #247 c348b40
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
@@ -46,6 +46,30 @@ endsolid smoke
 `)
 
 test.describe.configure({ mode: 'serial' })
+
+/** Presses Sign in on a filled-in form, waiting its turn when other tests have just done so. */
+async function submitSignIn(page: Page) {
+  const button = page.getByRole('button', { name: 'Sign in', exact: true })
+  async function attemptSignIn() {
+    const response = page.waitForResponse(
+      (result) =>
+        result.request().method() === 'POST' &&
+        new URL(result.url()).pathname === '/api/auth/sign-in/email',
+    )
+    await button.click()
+    return response
+  }
+
+  let response = await attemptSignIn()
+  // The browser tests share one local IP and can fill Better Auth's sign-in window.
+  if (response.status() === 429) {
+    const seconds = Number(await response.headerValue('x-retry-after'))
+    expect(seconds).toBeGreaterThan(0)
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
+    response = await attemptSignIn()
+  }
+  expect(response.ok()).toBe(true)
+}
 
 test('existing authentication checks against the production web server', async () => {
   const { db, pool } = createDb()
@@ -857,6 +881,58 @@ test('a filament saved without a spool is listed and can be given one', async ({
     await expect(page.getByLabel('Storage location')).toHaveValue('Shelf 4')
     await page.getByRole('button', { name: 'Save spool' }).click()
     await expect(spool.getByText('750 g remaining')).toHaveCount(2)
+
+    // A printed label opens its spool, and a blank one goes on a new roll. The
+    // print window itself would stop the test, so note what it was given.
+    await page.evaluate(() => {
+      window.print = () => {
+        const labels = document.querySelectorAll('.label-print [data-label]')
+        document.body.dataset.printed = Array.from(labels, (l) =>
+          l.getAttribute('data-label'),
+        ).join()
+        window.dispatchEvent(new Event('afterprint'))
+      }
+    })
+    const printed = async () => {
+      await expect(page.locator('body')).toHaveAttribute('data-printed', /./)
+      return (await page.locator('body').getAttribute('data-printed'))!.split(',')
+    }
+    await page.getByRole('link', { name: 'Print labels' }).click()
+    await page.getByLabel('Search spools').fill('640 g left')
+    await page.getByRole('button', { name: 'Select all' }).click()
+    await page.getByRole('button', { name: 'Print 1 label' }).click()
+    const [own] = await printed()
+    await page.evaluate(() => delete document.body.dataset.printed)
+    await page.getByLabel('Blank labels for new rolls').check()
+    await page.getByLabel('Number of labels').fill('2')
+    await page.getByRole('button', { name: 'Print 2 labels' }).click()
+    const [forNew, forOld] = await printed()
+
+    // Scanned on a phone that is signed out, a label is still where you end up.
+    await page.context().clearCookies()
+    await page.goto(`/s/${own}`)
+    await page.locator('input[name="email"]').fill(email)
+    await page.locator('input[name="password"]').fill(password)
+    await submitSignIn(page)
+    await expect(page.getByText('640 g remaining')).toBeVisible()
+    await expect(page.getByText(own!, { exact: true })).toBeVisible()
+
+    await page.goto(`/s/${forNew}`)
+    await page.getByRole('link', { name: 'Add a new roll' }).click()
+    await page.getByLabel('Filament', { exact: true }).selectOption({ label: name })
+    await page.getByLabel('Starting filament remaining (g)').fill('512')
+    await page.getByRole('button', { name: 'Save spool' }).click()
+    await expect(spool.getByText('512 g remaining')).toBeVisible()
+    await page.goto(`/s/${forNew}`)
+    await expect(page.getByText('512 g remaining')).toBeVisible()
+
+    await page.goto(`/s/${forOld}`)
+    const choice = page.getByRole('option').filter({ hasText: name }).filter({ hasText: '793 g' })
+    await page
+      .getByLabel('Or put it on a spool you have')
+      .selectOption((await choice.getAttribute('value'))!)
+    await page.getByRole('button', { name: 'Use this label' }).click()
+    await expect(page.getByText('793 g remaining')).toBeVisible()
   } finally {
     try {
       await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN
@@ -875,26 +951,7 @@ async function signIn(page: Page, email: string, password: string) {
   await page.goto('/login')
   await page.locator('input[name="email"]').fill(email)
   await page.locator('input[name="password"]').fill(password)
-  const submit = page.getByRole('button', { name: 'Sign in', exact: true })
-  async function attemptSignIn() {
-    const response = page.waitForResponse(
-      (result) =>
-        result.request().method() === 'POST' &&
-        new URL(result.url()).pathname === '/api/auth/sign-in/email',
-    )
-    await submit.click()
-    return response
-  }
-
-  let response = await attemptSignIn()
-  // The browser tests share one local IP and can fill Better Auth's sign-in window.
-  if (response.status() === 429) {
-    const seconds = Number(await response.headerValue('x-retry-after'))
-    expect(seconds).toBeGreaterThan(0)
-    await new Promise((resolve) => setTimeout(resolve, seconds * 1000))
-    response = await attemptSignIn()
-  }
-  expect(response.ok()).toBe(true)
+  await submitSignIn(page)
   await page.waitForURL('http://localhost:3000/')
 }
 

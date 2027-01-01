@@ -128,6 +128,16 @@ export function shots(models: Record<string, string>): Shot[] {
         await see(page, /Filled in from the catalogue/)
       },
     },
+    {
+      // Only the label: the address beside it is this machine's, with a warning about that.
+      file: 'guide/spool-label.png',
+      url: '/filaments/labels',
+      act: async (page) => {
+        await page.getByRole('checkbox', { name: /^Shelf A2/ }).check()
+        await page.locator('#label-paper').selectOption('roll-50x30')
+      },
+      element: (page) => page.locator('.label-page'),
+    },
     { file: 'guide/models-grid.png', url: '/models' },
     { file: 'guide/model-page.png', url: model('Cable Clips') },
     { file: 'guide/model-gallery.png', url: model('Fidget Gear Set'), height: 930 },
