@@ -1,4 +1,4 @@
-// @covers API-001 API-002 MOVE-001
+// @covers API-001 API-002 MOVE-001 FILAMENT-002
 // @contract api/contracts
 import sharp from 'sharp'
 import { deletePhoto } from '@pb/core'
@@ -9,6 +9,10 @@ import { eq, inArray, sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createApiToken, revokeAnyApiToken } from '@pb/auth/api-tokens'
 import { getDb, schema } from '@pb/db'
+import { GET as lookupFilament } from '@/app/api/v1/filament-lookup/route'
+import { POST as addSpool } from '@/app/api/v1/filaments/[id]/spools/route'
+import { POST as addFilament } from '@/app/api/v1/filaments/route'
+import { PATCH as patchSpool } from '@/app/api/v1/spools/[id]/route'
 import { GET as listMaintenance } from '@/app/api/v1/maintenance/route'
 import { DELETE as undoMaintenance } from '@/app/api/v1/maintenance/records/[id]/route'
 import { POST as recordMaintenance } from '@/app/api/v1/maintenance/records/route'
@@ -92,6 +96,7 @@ describe('API writes', { tags: ['integration'] }, () => {
     tokens.settings = await mint(admin, 'admin', ['settings:read', 'settings:write'])
     tokens.printers = await mint(member, 'member', ['printer:read', 'printer:send', 'print:write'])
     tokens.users = await mint(admin, 'admin', ['user:read'])
+    tokens.filament = await mint(member, 'member', ['filament:read', 'filament:write'])
     tokens.demoted = await mint(demoted, 'admin', ['settings:read'])
   })
 
@@ -380,6 +385,66 @@ describe('API writes', { tags: ['integration'] }, () => {
       })
     } finally {
       await deletePhoto(getDb(), photoId)
+    }
+  })
+
+  it('finds a spool again by its barcode and by its label', async () => {
+    const barcode = `T-${randomUUID()}`
+    const lookup = async (code: string, token = tokens.filament!) => {
+      const response = await lookupFilament(
+        new Request('http://localhost/api/v1/filament-lookup?code=' + encodeURIComponent(code), {
+          headers: { Authorization: 'Bearer ' + token },
+        }),
+        { params: Promise.resolve({}) },
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    const nothing = { code: null, spool: null, filament: null, matches: [] }
+    expect((await lookup(barcode, tokens.viewer)).status).toBe(403)
+    expect((await lookup(barcode)).body).toEqual({ kind: 'unknown', barcode, ...nothing })
+
+    const filament = await send(addFilament, 'POST', tokens.filament!, {
+      name: 'Scanned PETG',
+      material: 'PETG',
+    })
+    const params = { id: filament.body.id as string }
+    try {
+      const spool = await send(addSpool, 'POST', tokens.filament!, { barcode }, { params })
+      expect(spool).toMatchObject({ status: 201, body: { barcode } })
+      expect((await lookup(barcode)).body).toMatchObject({
+        kind: 'product',
+        spool: { id: spool.body.id },
+        filament: { id: params.id, spoolCount: 1 },
+      })
+      const link = `https://prints.example.com/s/${spool.body.code}`
+      expect((await lookup(link)).body).toMatchObject({
+        kind: 'spool',
+        spool: { id: spool.body.id },
+      })
+
+      // Pocket edits spools without knowing about either field, and must not clear them.
+      const moved = await send(
+        patchSpool,
+        'PATCH',
+        tokens.filament!,
+        { location: 'Dry box' },
+        { params: { id: spool.body.id } },
+      )
+      expect(moved.body).toMatchObject({ location: 'Dry box', barcode, code: spool.body.code })
+      const taken = await send(
+        addSpool,
+        'POST',
+        tokens.filament!,
+        { code: spool.body.code },
+        { params },
+      )
+      expect(taken.status).toBe(422)
+    } finally {
+      const db = getDb()
+      await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id IN
+        (SELECT id FROM filament_spools WHERE filament_id = ${params.id})`)
+      await db.execute(sql`DELETE FROM filament_spools WHERE filament_id = ${params.id}`)
+      await db.execute(sql`DELETE FROM filaments WHERE id = ${params.id}`)
     }
   })
 

@@ -372,6 +372,8 @@ export function spoolView(spool: Spool) {
     lowStockThreshold: spool.lowStockG,
     lowStock: spool.remainingG <= spool.lowStockG,
     catalogSizeUuid: spool.catalogSizeUuid,
+    code: spool.code,
+    barcode: spool.barcode,
     archived: spool.archived,
   }
 }

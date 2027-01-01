@@ -601,6 +601,14 @@
       "source": "guide/filaments.md"
     },
     {
+      "id": "FILAMENT-002",
+      "title": "I scan the barcode on a new roll to add it, and a barcode PrintBench did not know is remembered for the next one",
+      "persona": "member",
+      "tier": "nightly",
+      "deployments": ["compose"],
+      "source": "guide/filaments.md"
+    },
+    {
       "id": "BUG-7ee3ec9",
       "title": "Logging more filament than a spool holds could make its stock negative",
       "persona": "member",

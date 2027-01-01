@@ -49,6 +49,9 @@ export const filamentBackupSchema = z.object({
       notes: z.string().nullable(),
       lowStockG: decimal,
       catalogSizeUuid: id.nullable().optional(),
+      // Optional: backups from before spool labels have neither.
+      code: z.string().nullable().optional(),
+      barcode: z.string().nullable().optional(),
       archivedAt: date.nullable(),
       createdAt: date,
       updatedAt: date,
@@ -111,11 +114,19 @@ export async function restoreFilamentInventory(
         })
         .onConflictDoNothing()
     const restoredSpools = new Set<string>()
+    const codes = new Set(
+      (await tx.select({ code: schema.filamentSpools.code }).from(schema.filamentSpools)).map(
+        (row) => row.code,
+      ),
+    )
     for (const row of backup.spools) {
       const added = await tx
         .insert(schema.filamentSpools)
         .values({
           ...row,
+          // The label may have moved to another spool since the backup. Losing
+          // the code is better than losing the spool and its history with it.
+          code: row.code && !codes.has(row.code) ? row.code : null,
           createdAt: new Date(row.createdAt),
           updatedAt: new Date(row.updatedAt),
           archivedAt: row.archivedAt ? new Date(row.archivedAt) : null,

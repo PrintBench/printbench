@@ -1,6 +1,7 @@
-// @covers FILAMENT-001
+// @covers FILAMENT-001 FILAMENT-002
 // @bug 7ee3ec9
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { createDb } from '@pb/db'
 import {
@@ -20,7 +21,11 @@ import {
   spoolPrints,
   remainingFromMeasurement,
   combineUsage,
+  newSpoolCode,
+  normaliseBarcode,
+  scannedSpoolCode,
 } from './filament-service'
+import { lookupFilamentCode } from './filament-lookup'
 import { deletePrint, listPrints, logPrint, updatePrint } from './print-service'
 import { exportFilamentInventory, restoreFilamentInventory } from './filament-backup'
 import { setRequestStatus } from './request-service'
@@ -60,6 +65,38 @@ describe('filament input and permissions', () => {
     expect(matchFilaments(all, 'esun petg')).toEqual([])
     expect(all.map(materialLabel)).toEqual(['eSUN PLA+', 'Prusament PLA', 'Silk PLA'])
     expect(materialLabel({ ...silk, colorHex: null })).toBe('Silk PLA Gold')
+  })
+  it('reads a label as a link, as typed, or not at all', () => {
+    const code = newSpoolCode()
+    const typed = `${code.slice(0, 3)}-${code.slice(3)}`.toLowerCase()
+    for (const input of [
+      code,
+      ` ${typed} `,
+      code.replaceAll('0', 'O').replaceAll('1', 'l'),
+      `https://prints.example.com/s/${code}`,
+      `http://192.168.1.4:3000/base/s/${code}/?from=camera`,
+    ])
+      expect(scannedSpoolCode(input), input).toBe(code)
+    // Any one wrong character is caught, so it is not taken for an unused label.
+    for (let i = 0; i < code.length; i++) {
+      const wrong = code[i] === '7' ? '8' : '7'
+      expect(scannedSpoolCode(code.slice(0, i) + wrong + code.slice(i + 1))).toBeNull()
+    }
+    expect(scannedSpoolCode(`https://prints.example.com/models/${code}`)).toBeNull()
+    expect(scannedSpoolCode('8594173675889')).toBeNull()
+  })
+  it.each([
+    ['an EAN-13', '8594173675889', '8594173675889'],
+    ['one typed with spaces', '8 594173 675889', '8594173675889'],
+    ['a UPC-A', '012345678905', '012345678905'],
+    ['the same UPC-A from an iPhone', '0012345678905', '012345678905'],
+    ['the same UPC-A as a GTIN-14', '00012345678905', '012345678905'],
+    ['an EAN-8', '96385074', '96385074'],
+    ['a code that is not a retail barcode', 'SKU-10/A', 'SKU-10/A'],
+    ['a link', 'https://example.com/spool/1', null],
+    ['too little to mean anything', '12', null],
+  ])('stores %s in one form', (_, input, stored) => {
+    expect(normaliseBarcode(input)).toBe(stored)
   })
   it('allows shared browsing and member management', () => {
     expect(can({ id: 'v', role: 'viewer' }, 'filament:view')).toBe(true)
@@ -443,6 +480,72 @@ describe('filament inventory with Postgres', { tags: ['integration'] }, () => {
     expect((await spoolHistory(db, spool.id)).map((change) => change.amount_g)).toEqual(
       expect.arrayContaining([10, -16.25, 6.25]),
     )
+  })
+  it('remembers a barcode from the last roll that had it', async () => {
+    const barcode = `T-${randomUUID()}`
+    expect(await lookupFilamentCode(db, barcode)).toEqual({ kind: 'unknown', barcode })
+    const first = await add({ barcode, purchaseCost: 20 })
+    const second = await add({ filamentId: first.filamentId, barcode, purchaseCost: 25 })
+    expect(await lookupFilamentCode(db, barcode)).toMatchObject({
+      kind: 'product',
+      spool: { id: second.id, purchaseCost: 25 },
+    })
+
+    // A newer roll of a filament no longer in use does not hide one that is.
+    const retired = await add({ barcode })
+    await archiveFilament(db, retired.filamentId, true)
+    expect(await lookupFilamentCode(db, barcode)).toMatchObject({ spool: { id: second.id } })
+
+    // Corrected on the spool, it stops being found there.
+    await editSpool(db, second.id, { barcode: null })
+    expect(await lookupFilamentCode(db, barcode)).toMatchObject({ spool: { id: first.id } })
+  })
+  it('puts a label on one spool only, and gives a spool one when it has none', async () => {
+    const a = await add()
+    expect(a.code).toBe(scannedSpoolCode(a.code!))
+    const label = newSpoolCode()
+    expect(await lookupFilamentCode(db, label)).toEqual({ kind: 'unused_label', code: label })
+    const b = await add({ code: `https://prints.example.com/s/${label}` })
+    expect(await lookupFilamentCode(db, label)).toMatchObject({
+      kind: 'spool',
+      spool: { id: b.id },
+    })
+
+    const before = (await listSpools(db)).length
+    await expect(add({ code: label })).rejects.toThrow('already on another spool')
+    await expect(editSpool(db, a.id, { code: label })).rejects.toThrow('already on another spool')
+    await expect(editSpool(db, a.id, { code: 'nope' })).rejects.toThrow('not a PrintBench label')
+    expect(await listSpools(db)).toHaveLength(before)
+
+    // An edit that does not mention the code keeps it.
+    await editSpool(db, a.id, { label: 'Renamed' })
+    expect((await listSpools(db)).find((s) => s.id === a.id)!.code).toBe(a.code)
+  })
+  it('restores a spool whose label has since moved to another, without the label', async () => {
+    const barcode = `T-${randomUUID()}`
+    const a = await add({ barcode })
+    const all = await db.transaction((tx) => exportFilamentInventory(tx), {
+      isolationLevel: 'repeatable read',
+    })
+    const backup = {
+      filaments: all.filaments.filter((f) => f.id === a.filamentId),
+      spools: all.spools.filter((s) => s.id === a.id),
+      changes: all.changes.filter((c) => c.spoolId === a.id),
+      usage: [],
+    }
+    const remove = async () => {
+      await db.execute(sql`DELETE FROM filament_stock_changes WHERE spool_id = ${a.id}`)
+      await db.execute(sql`DELETE FROM filament_spools WHERE id = ${a.id}`)
+    }
+    const restored = async () => (await listSpools(db)).find((s) => s.id === a.id)
+    await remove()
+    await restoreFilamentInventory(db, backup)
+    expect(await restored()).toMatchObject({ code: a.code, barcode })
+
+    await remove()
+    await add({ code: a.code })
+    await restoreFilamentInventory(db, backup)
+    expect(await restored()).toMatchObject({ code: null, barcode, remainingG: 1000 })
   })
   it('keeps catalogue links through edits and backups, and restores older backups', async () => {
     const VARIANT = 'ca7a0000-0000-4000-8000-0000000000aa'

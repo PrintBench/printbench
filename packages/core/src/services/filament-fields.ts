@@ -24,6 +24,10 @@ export interface SpoolInput {
   lowStockG?: number
   /** The catalogue spool size this roll matches; provenance only. */
   catalogSizeUuid?: string | null
+  /** The code on its printed label. Left out, a new spool is given one and an edit keeps it. */
+  code?: string | null
+  /** The manufacturer's barcode. Left out of an edit, it is kept. */
+  barcode?: string | null
 }
 
 /** One filament there is some of, however many spools it is spread over. */
@@ -161,6 +165,73 @@ export class FilamentValidationError extends Error {
     this.name = 'FilamentValidationError'
   }
 }
+
+/**
+ * Spool codes are read off a sticker and typed, so I, L, O and U are left out:
+ * the first three look like digits. `spoolCode` in filament-service makes them.
+ */
+export const SPOOL_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+export const SPOOL_CODE_LENGTH = 7
+
+/**
+ * The last character of a code, worked out from the others (Luhn, in base 32).
+ * Without it a mistyped code would pass for a label nobody has used yet.
+ */
+export function spoolCodeCheck(body: string): string {
+  const base = SPOOL_CODE_ALPHABET.length
+  let sum = 0
+  for (const [i, char] of [...body].reverse().entries()) {
+    const value = SPOOL_CODE_ALPHABET.indexOf(char) * (i % 2 === 0 ? 2 : 1)
+    sum += Math.floor(value / base) + (value % base)
+  }
+  return SPOOL_CODE_ALPHABET[(base - (sum % base)) % base]!
+}
+
+/** A spool code as typed or scanned, in its stored form; null when it is not one. */
+export function normaliseSpoolCode(value: string): string | null {
+  const code = value.toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1')
+  if (code.length !== SPOOL_CODE_LENGTH) return null
+  if ([...code].some((char) => !SPOOL_CODE_ALPHABET.includes(char))) return null
+  return spoolCodeCheck(code.slice(0, -1)) === code.at(-1) ? code : null
+}
+
+/**
+ * A label's QR code is a link, so that any phone camera can open it. Only the
+ * code in it is used: the address may have changed since the label was printed.
+ */
+export function scannedSpoolCode(value: string): string | null {
+  const link = /^https?:\/\/[^?#]*\/s\/([^/?#]+)\/?(?:[?#].*)?$/i.exec(value.trim())
+  return normaliseSpoolCode(link ? link[1]! : value)
+}
+
+/** EAN-8, UPC-A, EAN-13 and GTIN-14 all end in the same kind of check digit. */
+function isRetailBarcode(digits: string): boolean {
+  if (!/^(\d{8}|\d{12,14})$/.test(digits)) return false
+  const sum = [...digits].reverse().reduce((n, d, i) => n + Number(d) * (i % 2 ? 3 : 1), 0)
+  return sum % 10 === 0
+}
+
+/**
+ * A manufacturer's barcode in the form it is stored and compared in; null when
+ * it is not something to remember, such as a link from a QR code.
+ *
+ * The same UPC is reported with a leading zero by some scanners (iPhones
+ * included) and without by others, so the padding is removed.
+ */
+export function normaliseBarcode(value: string): string | null {
+  const text = value.trim()
+  const digits = text.replace(/[\s-]/g, '')
+  if (isRetailBarcode(digits))
+    return digits.length > 12 ? digits.replace(/^0{1,2}(?=\d{12}$)|^0(?=\d{13}$)/, '') : digits
+  return /^[\x21-\x7e]{4,64}$/.test(text) && !text.includes('://') ? text : null
+}
+
+/** The ways the catalogue may have written a barcode, which keeps whatever its source had. */
+export function barcodeSpellings(barcode: string): string[] {
+  if (!/^\d{12,13}$/.test(barcode)) return [barcode]
+  return [12, 13, 14].filter((n) => n >= barcode.length).map((n) => barcode.padStart(n, '0'))
+}
+
 export function weight(value: number, label = 'Weight', positive = false): number {
   if (!Number.isFinite(value) || value < 0 || (positive && value === 0) || value > 99999999) {
     throw new FilamentValidationError(

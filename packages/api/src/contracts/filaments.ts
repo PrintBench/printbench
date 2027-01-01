@@ -47,6 +47,10 @@ export const spoolSchema = z
     lowStockThreshold: z.number(),
     lowStock: z.boolean(),
     catalogSizeUuid: z.string().nullable(),
+    /** The code on its printed label. Null on spools from before labels. */
+    code: z.string().nullable(),
+    /** The manufacturer's barcode, the same on every roll of that product. */
+    barcode: z.string().nullable(),
     /** True when the spool or its filament is archived. */
     archived: z.boolean(),
   })
@@ -170,6 +174,53 @@ export const searchFilamentCatalog = defineContract({
   response: pageSchema(catalogFilamentSchema),
 })
 
+export const lookupFilament = defineContract({
+  id: 'lookupFilament',
+  method: 'GET',
+  path: '/filament-lookup',
+  tag: 'Filaments',
+  summary: 'Look up a scanned label or barcode',
+  description:
+    "Takes what a scanner read: a spool label's link or code, or the manufacturer's barcode. " +
+    'Answers 200 with `kind: unknown` when nothing matches, so a 404 means the server is older ' +
+    'than this endpoint.\n\n' +
+    '- `spool`: a label. `spool` and `filament` are the roll it is on.\n' +
+    '- `unused_label`: a label that is not on a roll yet. Save `code` with a spool to put it on one.\n' +
+    '- `product`: a barcode. `spool` is the last roll added with it, if any, and `matches` is what ' +
+    'the catalogue sells under it, which can be several colours.\n' +
+    '- `unknown`: save `barcode` with a spool and it will be found next time. It is null when ' +
+    'the code cannot be saved.',
+  access: read,
+  query: z.object({ code: z.string().trim().min(1).max(500) }),
+  response: z.object({
+    kind: z.enum(['spool', 'unused_label', 'product', 'unknown']),
+    code: z.string().nullable(),
+    barcode: z.string().nullable(),
+    spool: spoolSchema.nullable(),
+    filament: filamentSchema.nullable(),
+    /** Values from the catalogue, ready to create a filament and a spool with. */
+    matches: z.array(
+      z.object({
+        /** A filament you already have in this colour. Add the spool to it. */
+        filamentId: z.uuid().nullable(),
+        catalogVariantUuid: z.string(),
+        catalogSizeUuid: z.string(),
+        name: z.string(),
+        brand: z.string(),
+        material: z.string(),
+        colorName: z.string(),
+        colorHex: z.string().nullable(),
+        diameterMm: z.number(),
+        nozzleTempC: z.number().nullable(),
+        bedTempC: z.number().nullable(),
+        nominalWeight: z.number().nullable(),
+        emptyWeight: z.number().nullable(),
+        discontinued: z.boolean(),
+      }),
+    ),
+  }),
+})
+
 const write = { scope: 'filament:write', action: 'filament:manage' } as const
 
 const text = (max: number) => z.string().max(max).nullable()
@@ -201,6 +252,10 @@ const spoolFields = z.object({
   notes: text(5000),
   lowStockThreshold: z.number().min(0).max(100_000),
   catalogSizeUuid: z.string().max(64).nullable(),
+  /** From a label. A new spool is given one when this is left out. */
+  code: text(500),
+  /** Saved with the spool, so that looking it up again finds this roll. */
+  barcode: text(200),
 })
 
 export const createFilament = defineContract({
