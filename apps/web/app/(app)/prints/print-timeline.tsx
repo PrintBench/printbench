@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { CheckCircle2, CircleDashed, Loader2, XCircle } from 'lucide-react'
-import type { FilamentUsage, PrintStatus } from '@pb/core'
+import type { FilamentUsage, PrintRun, PrintStatus } from '@pb/core'
 import { NOZZLE_TYPE_LABELS, type NozzleType } from '@pb/core/prints'
 import { cn } from '@/lib/cn'
 
@@ -38,6 +38,34 @@ export interface TimelinePrint {
   cameraPictureId: string | null
 }
 
+/** The last camera picture is the one to pass: it shows what came off the plate. */
+export function toTimelinePrint(print: PrintRun, cameraPictureId?: string): TimelinePrint {
+  return {
+    id: print.id,
+    filamentUsage: print.filamentUsage,
+    modelName: print.modelName,
+    modelPublicId: print.modelPublicId,
+    filename: print.filename,
+    userName: print.userName,
+    printerName: print.printerName,
+    material: print.material,
+    colorHex: print.colorHex,
+    layerHeightMm: print.layerHeightMm,
+    nozzleMm: print.nozzleMm,
+    nozzleType: print.nozzleType,
+    filamentBrand: print.filamentBrand,
+    infillPercent: print.infillPercent,
+    slicerProfile: print.slicerProfile,
+    status: print.status,
+    durationMin: print.durationMin,
+    filamentUsedG: print.filamentUsedG,
+    rating: print.rating,
+    notes: print.notes,
+    at: (print.startedAt ?? print.createdAt).toISOString(),
+    cameraPictureId: cameraPictureId ?? null,
+  }
+}
+
 const STATUS_META: Record<
   PrintStatus,
   { label: string; icon: typeof CheckCircle2; class: string }
@@ -48,7 +76,14 @@ const STATUS_META: Record<
   in_progress: { label: 'Printing', icon: Loader2, class: 'text-[var(--color-accent)]' },
 }
 
-export function PrintTimeline({ prints }: { prints: TimelinePrint[] }) {
+export function PrintTimeline({
+  prints,
+  action,
+}: {
+  prints: TimelinePrint[]
+  /** A control at the end of each row, for the pages that have one. */
+  action?: (print: TimelinePrint) => React.ReactNode
+}) {
   return (
     <ol className="divide-y divide-[var(--color-border)]">
       {prints.map((print) => {
@@ -148,6 +183,8 @@ export function PrintTimeline({ prints }: { prints: TimelinePrint[] }) {
                 <p className="text-xs text-[var(--color-ink-faint)]">{print.userName}</p>
               )}
             </div>
+
+            {action?.(print)}
           </li>
         )
       })}
@@ -163,13 +200,13 @@ function formatDate(iso: string): string {
   })
 }
 
-function formatDuration(minutes: number): string {
+export function formatDuration(minutes: number): string {
   if (minutes < 60) return `${minutes} min`
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`
 }
 
-function formatGrams(grams: number): string {
+export function formatGrams(grams: number): string {
   return grams >= 1000 ? `${(grams / 1000).toFixed(2)} kg` : `${Math.round(grams)} g`
 }

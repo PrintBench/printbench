@@ -1,4 +1,4 @@
-// @covers QUEUE-001 QUEUE-002
+// @covers QUEUE-001 QUEUE-002 QUEUE-004
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
@@ -6,6 +6,7 @@ import { createDb } from '@pb/db'
 import { deletePrint, listPrints, printStats, updatePrint } from './print-service'
 import {
   RequestValidationError,
+  createIndividualRequests,
   createRequest,
   createRequests,
   deleteRequest,
@@ -328,7 +329,7 @@ describe('print queue', { tags: ['integration'] }, () => {
   })
 
   describe('adding a batch', () => {
-    it('creates one per line and links the ones it can', async () => {
+    it('creates one for each copy asked for and links the ones it can', async () => {
       const lines = parseRequestLines('Articulated Dragon\nCable clip x4\nSomething unnameable')
 
       const result = await createRequests(
@@ -338,14 +339,13 @@ describe('print queue', { tags: ['integration'] }, () => {
       )
 
       // Both real models are matched; "Something unnameable" is left unlinked.
-      expect(result).toMatchObject({ created: 3, autoLinked: 2, failed: [] })
+      expect(result).toMatchObject({ created: 6, autoLinked: 5, failed: [] })
 
       const all = await listRequests(db)
-      expect(all).toHaveLength(3)
+      expect(all).toHaveLength(6)
 
-      const clip = all.find((r) => r.title === 'Cable clip')
-      expect(clip?.quantity).toBe(4)
-      expect(clip?.modelId).toBe(CLIP)
+      const clips = all.filter((r) => r.title === 'Cable clip')
+      expect(clips.map((r) => [r.quantity, r.modelId])).toEqual(Array(4).fill([1, CLIP]))
       expect(all.find((r) => r.title === 'Something unnameable')?.modelId).toBeNull()
       expect(all.every((r) => r.requestedBy === 'Sam')).toBe(true)
     })
@@ -362,6 +362,40 @@ describe('print queue', { tags: ['integration'] }, () => {
       expect(result.failed).toHaveLength(1)
       expect(result.failed[0]?.title).toBe('Bad')
       expect((await listRequests(db)).map((r) => r.title).sort()).toEqual(['Hook', 'Vase'])
+    })
+
+    /* What a single request for several could not say: one printed, one failed, one waiting. */
+    it('gives each copy its own reference, status and print', async () => {
+      const { requests } = await createIndividualRequests(
+        db,
+        { title: 'Dragon', modelId: DRAGON, requestedBy: 'Nan', quantity: 3 },
+        USER,
+      )
+      expect(new Set(requests.map((r) => r.reference)).size).toBe(3)
+
+      await setRequestStatus(db, requests[0]!.id, 'done')
+      await setRequestStatus(db, requests[1]!.id, 'failed')
+
+      const all = await listRequests(db)
+      expect(Object.fromEntries(all.map((r) => [r.reference, r.status]))).toEqual({
+        [requests[0]!.reference]: 'done',
+        [requests[1]!.reference]: 'failed',
+        [requests[2]!.reference]: 'requested',
+      })
+      expect(all.every((r) => r.quantity === 1 && r.requestedBy === 'Nan')).toBe(true)
+      expect((await listPrints(db, { modelId: DRAGON })).map((p) => p.status).sort()).toEqual([
+        'failed',
+        'success',
+      ])
+    })
+
+    it('refuses more copies than one go may add', async () => {
+      const lines = [
+        { title: 'Clip', quantity: 999 },
+        { title: 'Vase', quantity: 1 },
+      ]
+      await expect(createRequests(db, lines, USER)).rejects.toBeInstanceOf(RequestValidationError)
+      expect(await listRequests(db)).toEqual([])
     })
 
     it('refuses more than the batch cap', async () => {
