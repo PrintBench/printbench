@@ -1,6 +1,7 @@
 CREATE TABLE "agent_jobs" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"agent_id" uuid NOT NULL,
+	"active_at" timestamp with time zone,
 	"request" text,
 	"response" text,
 	"expires_at" timestamp with time zone NOT NULL
@@ -9,6 +10,7 @@ CREATE TABLE "agent_jobs" (
 CREATE TABLE "printbench_agents" (
 	"slot" text PRIMARY KEY NOT NULL,
 	"id" uuid DEFAULT gen_random_uuid() NOT NULL,
+	"version" text,
 	"pairing_hash" text,
 	"expires_at" timestamp with time zone NOT NULL,
 	"token_hash" text,

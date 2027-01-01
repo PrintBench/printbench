@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
+  Calculator,
   Camera,
   CheckCircle2,
   CircleDashed,
@@ -38,6 +39,7 @@ import { Field } from '@/components/ui/field'
 import { Card, CardContent } from '@/components/ui/card'
 import { cn } from '@/lib/cn'
 import { randomKey } from '@/lib/random-key'
+import { CostEstimator, type ElectricityDefaults } from './cost-estimator'
 import {
   editPrint,
   readSlicerSettings,
@@ -104,6 +106,8 @@ export interface PrintStatsView {
 
 interface Props {
   spools: Spool[]
+  /** What a cost estimate starts from, out of System settings. */
+  electricity: ElectricityDefaults
   publicId: string
   prints: PrintRunView[]
   stats: PrintStatsView
@@ -133,11 +137,13 @@ export function PrintHistory({
   suggestions,
   canLog,
   spools,
+  electricity,
   cameraJobs,
   suggestedCameraJobId,
 }: Props) {
   const router = useRouter()
   const [formOpen, setFormOpen] = useState(false)
+  const [estimating, setEstimating] = useState(false)
   const [editing, setEditing] = useState<PrintRunView | null>(null)
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -184,20 +190,39 @@ export function PrintHistory({
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h2 className="text-sm font-semibold">Print history</h2>
         <PrintSummary stats={stats} />
-        {canLog && !formOpen && (
-          <Button
-            variant="secondary"
-            size="sm"
-            className="ml-auto"
-            onClick={() => setFormOpen(true)}
-          >
-            <Plus />
-            Log a print
-          </Button>
+        {canLog && (
+          <div className="ml-auto flex gap-2">
+            {!estimating && (
+              <Button variant="ghost" size="sm" onClick={() => setEstimating(true)}>
+                <Calculator />
+                Estimate cost
+              </Button>
+            )}
+            {!formOpen && (
+              <Button variant="secondary" size="sm" onClick={() => setFormOpen(true)}>
+                <Plus />
+                Log a print
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
       {error && !formOpen && <p className="mb-2 text-sm text-[var(--color-danger)]">{error}</p>}
+
+      {estimating && (
+        <Card className="mb-3">
+          <CardContent className="p-4">
+            <CostEstimator
+              publicId={publicId}
+              files={files.filter((file) => isGcodeName(file.filename))}
+              spools={spools.filter((spool) => !spool.archived)}
+              electricity={electricity}
+              onClose={() => setEstimating(false)}
+            />
+          </CardContent>
+        </Card>
+      )}
 
       {(formOpen || editing) && (
         <Card className="mb-3">

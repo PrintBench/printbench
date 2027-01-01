@@ -1,9 +1,11 @@
 'use client'
 import { useState, useTransition } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import type { Filament, Spool } from '@pb/core'
+import type { Filament, FilamentLookup, FilamentMatch, Spool } from '@pb/core'
 import {
   prefillFromCatalog,
+  remainingFromMeasurement,
   type CatalogPick,
   type FilamentInput,
   type SpoolInput,
@@ -12,8 +14,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Field } from '@/components/ui/field'
-import { addSpool, saveFilament, saveSpool } from './actions'
+import { addSpool, lookupCode, saveFilament, saveSpool } from './actions'
 import { CatalogPicker } from './catalog-picker'
+import { formatWeight } from '@/components/filament/format'
 
 const DEFAULT_MATERIALS = ['PLA', 'PLA+', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC']
 
@@ -145,6 +148,208 @@ function nullable(data: FormData, key: string) {
   const value = data.get(key)
   return value === null || value === '' ? null : Number(value)
 }
+function StartingWeights({
+  editing,
+  duplicate,
+  nominal,
+  emptyWeight,
+}: {
+  editing: boolean
+  duplicate: boolean
+  nominal: number
+  emptyWeight?: number | null
+}) {
+  const [includesSpool, setIncludesSpool] = useState(false)
+  const [direct, setDirect] = useState(duplicate ? '' : String(nominal))
+  const [whole, setWhole] = useState('')
+  const [empty, setEmpty] = useState(emptyWeight?.toString() ?? '')
+  let measured: number | undefined
+  let error: string | undefined
+  if (includesSpool && whole !== '' && empty !== '') {
+    try {
+      measured = remainingFromMeasurement(Number(whole), Number(empty))
+    } catch {
+      error = 'Check the weights. The scale reading must be at least the empty spool weight.'
+    }
+  }
+  return (
+    <>
+      {!editing && (
+        <div className="space-y-2">
+          <Field
+            label={includesSpool ? 'Whole spool weight (g)' : 'Starting filament remaining (g)'}
+            htmlFor="spool-remaining"
+            error={error}
+            hint={
+              includesSpool
+                ? measured == null
+                  ? 'Enter the scale reading and the empty spool weight.'
+                  : `${measured} g filament remaining`
+                : duplicate
+                  ? 'Enter the starting weight of this new roll.'
+                  : 'For a partially used roll, enter what is left.'
+            }
+          >
+            <Input
+              id="spool-remaining"
+              type="number"
+              min={includesSpool && empty ? empty : '0'}
+              max="99999999"
+              step="0.01"
+              required
+              value={includesSpool ? whole : direct}
+              onChange={(e) => (includesSpool ? setWhole : setDirect)(e.target.value)}
+            />
+          </Field>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={includesSpool}
+              onChange={(e) => setIncludesSpool(e.target.checked)}
+            />
+            Weight includes the spool
+          </label>
+          <input
+            type="hidden"
+            name="remainingG"
+            value={includesSpool ? (measured ?? '') : direct}
+          />
+        </div>
+      )}
+      <Field label="Empty spool weight (g)" htmlFor="spool-empty">
+        <Input
+          id="spool-empty"
+          name="emptyWeightG"
+          type="number"
+          min="0"
+          max="99999999"
+          step="0.01"
+          required={includesSpool}
+          value={empty}
+          onChange={(e) => setEmpty(e.target.value)}
+        />
+      </Field>
+    </>
+  )
+}
+
+/**
+ * The barcode on a roll's box. A USB scanner types it and presses Enter, which
+ * looks it up rather than saving a half-filled form.
+ */
+function BarcodeField({
+  initial,
+  lookup,
+  onFound,
+}: {
+  initial: string
+  /** Off when editing, where the barcode is a detail to correct and fills in nothing. */
+  lookup: boolean
+  onFound: (found: FilamentLookup) => void
+}) {
+  const [value, setValue] = useState(initial)
+  const [found, setFound] = useState<FilamentLookup | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pending, startTransition] = useTransition()
+  function find() {
+    if (!value.trim()) return
+    setError(null)
+    setFound(null)
+    startTransition(async () => {
+      try {
+        const result = await lookupCode(value)
+        setFound(result)
+        onFound(result)
+      } catch {
+        setError('Could not look that barcode up. Try again, or fill in the details by hand.')
+      }
+    })
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-start gap-2">
+        {/* Only the input inside: Field gives its id to whatever it wraps. */}
+        <Field
+          label="Barcode"
+          htmlFor="spool-barcode"
+          className="flex-1"
+          hint={lookup ? 'Scan or type the number on the box to fill in the rest.' : undefined}
+        >
+          <Input
+            id="spool-barcode"
+            name="barcode"
+            value={value}
+            autoComplete="off"
+            maxLength={200}
+            // So that the answer is always for what the field says.
+            readOnly={pending}
+            onChange={(e) => {
+              setValue(e.target.value)
+              setFound(null)
+            }}
+            onKeyDown={(e) => {
+              if (!lookup || e.key !== 'Enter') return
+              e.preventDefault()
+              find()
+            }}
+          />
+        </Field>
+        {lookup && (
+          <Button
+            type="button"
+            variant="secondary"
+            className="mt-6.5 h-10"
+            disabled={pending || !value.trim()}
+            onClick={find}
+          >
+            {pending ? 'Looking…' : 'Look up'}
+          </Button>
+        )}
+      </div>
+      <div role="status" className="text-sm text-[var(--color-ink-muted)]">
+        {found?.kind === 'unknown' &&
+          (found.barcode
+            ? 'Not in the catalogue. Fill in the details once and this barcode will be remembered.'
+            : 'That is not a barcode that can be saved. Try the one with a number under it.')}
+        {found?.kind === 'unused_label' &&
+          'That looks like a PrintBench label. Use the barcode on the box instead.'}
+        {found?.kind === 'product' &&
+          found.spool?.filament.archived &&
+          found.matches.length === 0 && (
+            <>
+              Your last roll with this barcode was{' '}
+              <Link
+                href={`/filaments/${found.spool.id}`}
+                className="text-[var(--color-accent)] hover:underline"
+              >
+                {found.spool.filament.name}
+              </Link>
+              , which is archived. Restore that filament to add a roll of it, or fill in the details
+              below.
+            </>
+          )}
+        {found?.kind === 'spool' && (
+          <>
+            That label is on{' '}
+            <Link
+              href={`/filaments/${found.spool.id}`}
+              className="text-[var(--color-accent)] hover:underline"
+            >
+              {found.spool.label || found.spool.filament.name}
+            </Link>
+            . Use the barcode on the box to add another roll.
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
 export function SpoolForm({
   filaments,
   initial,
@@ -173,10 +378,39 @@ export function SpoolForm({
   const [sizeUuid, setSizeUuid] = useState<string | null>(
     initialPick?.sizes.some((s) => s.uuid === initialSizeUuid) ? initialSizeUuid : null,
   )
+  /** The last roll with the scanned barcode, whose details suit the next one. */
+  const [last, setLast] = useState<Spool | null>(null)
+  const [matches, setMatches] = useState<FilamentMatch[]>([])
   const editing = initial && !duplicate
+  function choose(match: FilamentMatch) {
+    setLast(null)
+    setPick(match.pick)
+    setSizeUuid(match.sizeUuid)
+    setFilamentId(match.filamentId ?? '')
+  }
+  function fillFrom(found: FilamentLookup) {
+    if (found.kind !== 'product') {
+      // What an earlier scan filled in is not this roll, and saving it would
+      // teach this barcode the wrong filament. Choices made by hand are kept.
+      if (!last && matches.length === 0) return
+      setMatches([])
+      setPick(null)
+      setSizeUuid(null)
+      setLast(null)
+      setFilamentId('')
+      return
+    }
+    const reusable = found.spool && !found.spool.filament.archived ? found.spool : null
+    setMatches(found.matches)
+    setPick(null)
+    setSizeUuid(null)
+    setLast(reusable)
+    setFilamentId(reusable?.filamentId ?? '')
+    if (!reusable && found.matches.length === 1) choose(found.matches[0]!)
+  }
   const prefill = pick ? prefillFromCatalog(pick, sizeUuid) : null
   // Remounting the uncontrolled fields is what applies a new prefill to them.
-  const prefillKey = `${pick?.variantUuid ?? 'manual'}:${sizeUuid ?? ''}`
+  const prefillKey = `${pick?.variantUuid ?? 'manual'}:${sizeUuid ?? ''}:${last?.id ?? ''}`
   // Picking a colour you already own offers that filament rather than a duplicate.
   const owned = pick
     ? filaments.find((f) => !f.archived && f.catalogVariantUuid === pick.variantUuid)
@@ -189,13 +423,14 @@ export function SpoolForm({
       filament: filamentId ? undefined : filamentInput(data),
       label: String(data.get('label') ?? ''),
       nominalWeightG: Number(data.get('nominalWeightG')),
-      remainingG: Number(data.get('remainingG')),
+      remainingG: nullable(data, 'remainingG') ?? undefined,
       emptyWeightG: nullable(data, 'emptyWeightG'),
       purchaseCost: nullable(data, 'purchaseCost'),
       location: String(data.get('location') ?? ''),
       notes: String(data.get('notes') ?? ''),
       lowStockG: Number(data.get('lowStockG')),
       catalogSizeUuid: editing ? undefined : String(data.get('catalogSizeUuid') ?? '') || null,
+      barcode: String(data.get('barcode') ?? ''),
     }
     setError(null)
     startTransition(async () => {
@@ -216,6 +451,56 @@ export function SpoolForm({
       <h2 className="font-semibold">
         {editing ? 'Edit spool' : duplicate ? 'Duplicate spool' : 'Add spool'}
       </h2>
+      <BarcodeField
+        initial={initial?.barcode ?? ''}
+        lookup={!editing && !duplicate}
+        onFound={fillFrom}
+      />
+      {last && filamentId === last.filamentId && (
+        <p className="text-sm text-[var(--color-ink-muted)]">
+          Same as your last roll of {last.filament.name}. Its weights, cost and location are filled
+          in below.
+        </p>
+      )}
+      {matches.length > 0 && owned && filamentId === owned.id && (
+        <p className="text-sm text-[var(--color-ink-muted)]">
+          You already have “{owned.name}”. This roll will be added to it.
+        </p>
+      )}
+      {matches.length > 1 && (
+        <div className="space-y-2">
+          <p className="text-sm text-[var(--color-ink-muted)]">
+            {last
+              ? 'This barcode is also used for other rolls. Choose another if this is not the one.'
+              : 'This barcode is used for more than one roll. Choose yours.'}
+          </p>
+          <ul aria-label="Rolls with this barcode" className="flex flex-wrap gap-2">
+            {matches.map((match) => {
+              const size = match.pick.sizes.find((s) => s.uuid === match.sizeUuid)
+              return (
+                <li key={match.sizeUuid}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    aria-pressed={!last && sizeUuid === match.sizeUuid}
+                    onClick={() => choose(match)}
+                  >
+                    {[
+                      `${match.pick.brandName} ${match.pick.filamentName}`,
+                      match.pick.variantName,
+                      formatWeight(size?.filamentWeightG ?? null),
+                      size?.spoolRefill && 'refill',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Button>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
       {!editing && !filamentId && (
         <CatalogPicker
           pick={pick}
@@ -271,7 +556,11 @@ export function SpoolForm({
         />
       )}
       {!editing && (
-        <input type="hidden" name="catalogSizeUuid" value={prefill?.spool.catalogSizeUuid ?? ''} />
+        <input
+          type="hidden"
+          name="catalogSizeUuid"
+          value={prefill?.spool.catalogSizeUuid ?? last?.catalogSizeUuid ?? ''}
+        />
       )}
       <div key={`spool:${prefillKey}`} className="grid gap-3 sm:grid-cols-2">
         <Field label="Spool label" htmlFor="spool-label">
@@ -290,40 +579,20 @@ export function SpoolForm({
             min="0.01"
             step="0.01"
             required
-            defaultValue={initial?.nominalWeightG ?? prefill?.spool.nominalWeightG ?? 1000}
-          />
-        </Field>
-        {!editing && (
-          <Field
-            label="Starting filament remaining (g)"
-            htmlFor="spool-remaining"
-            hint={
-              duplicate
-                ? 'Enter the starting weight of this new roll.'
-                : 'For a partially used roll, enter what is left.'
+            defaultValue={
+              initial?.nominalWeightG ??
+              prefill?.spool.nominalWeightG ??
+              last?.nominalWeightG ??
+              1000
             }
-          >
-            <Input
-              id="spool-remaining"
-              name="remainingG"
-              type="number"
-              min="0"
-              step="0.01"
-              required
-              defaultValue={duplicate ? undefined : (prefill?.spool.nominalWeightG ?? 1000)}
-            />
-          </Field>
-        )}
-        <Field label="Empty spool weight (g)" htmlFor="spool-empty">
-          <Input
-            id="spool-empty"
-            name="emptyWeightG"
-            type="number"
-            min="0"
-            step="0.01"
-            defaultValue={initial?.emptyWeightG ?? prefill?.spool.emptyWeightG ?? ''}
           />
         </Field>
+        <StartingWeights
+          editing={!!editing}
+          duplicate={duplicate}
+          nominal={prefill?.spool.nominalWeightG ?? last?.nominalWeightG ?? 1000}
+          emptyWeight={initial?.emptyWeightG ?? prefill?.spool.emptyWeightG ?? last?.emptyWeightG}
+        />
         <Field label="Purchase cost" htmlFor="spool-cost">
           <Input
             id="spool-cost"
@@ -331,14 +600,14 @@ export function SpoolForm({
             type="number"
             min="0"
             step="0.01"
-            defaultValue={initial?.purchaseCost ?? ''}
+            defaultValue={initial?.purchaseCost ?? last?.purchaseCost ?? ''}
           />
         </Field>
         <Field label="Storage location" htmlFor="spool-location">
           <Input
             id="spool-location"
             name="location"
-            defaultValue={initial?.location ?? ''}
+            defaultValue={initial?.location ?? last?.location ?? ''}
             placeholder="Dry box 1"
           />
         </Field>
@@ -350,7 +619,7 @@ export function SpoolForm({
             min="0"
             step="0.01"
             required
-            defaultValue={initial?.lowStockG ?? 100}
+            defaultValue={initial?.lowStockG ?? last?.lowStockG ?? 100}
           />
         </Field>
         <Field label="Spool notes" htmlFor="spool-notes">

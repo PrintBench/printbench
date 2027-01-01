@@ -108,3 +108,6 @@ export const printRequestStatus = pgEnum('print_request_status', [
 
 /** Declaration order is the sort order, so `ORDER BY priority DESC` is urgent-first. */
 export const printRequestPriority = pgEnum('print_request_priority', ['low', 'normal', 'high'])
+
+/** Declaration order is the sort order: what is being worked on comes first. */
+export const projectStatus = pgEnum('project_status', ['active', 'on_hold', 'done'])

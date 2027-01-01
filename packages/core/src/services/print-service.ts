@@ -37,6 +37,7 @@ export interface PrintEntry {
   filamentCostManual?: boolean
   modelFileId?: string | null
   userId?: string | null
+  projectId?: string | null
   /** One of the printers on the list. Its name is recorded, whatever `printerName` says. */
   printerId?: string | null
   /** Any name. One that belongs to a printer on the list is linked to it. */
@@ -231,6 +232,7 @@ async function logPrintBase(db: FilamentDb, entry: PrintEntry): Promise<{ id: st
       filamentCostManual: clean.filamentCostManual ?? false,
       modelFileId: clean.modelFileId ?? null,
       userId: clean.userId ?? null,
+      projectId: clean.projectId ?? null,
       ...(await printerColumns(db, clean)),
       material: clean.material?.trim() || null,
       colorHex: clean.colorHex ?? null,
@@ -265,8 +267,14 @@ async function logPrintBase(db: FilamentDb, entry: PrintEntry): Promise<{ id: st
 /** Everything about a print that can be edited after the fact. */
 type EditableField = Exclude<
   keyof PrintEntry,
-  // The printer is two columns that have to agree; see printerColumns.
-  'modelId' | 'userId' | 'filamentUsage' | 'recordingKey' | 'printerId' | 'printerName'
+  // The printer is two columns that have to agree; see printerColumns. Projects: setPrintProject.
+  | 'modelId'
+  | 'userId'
+  | 'projectId'
+  | 'filamentUsage'
+  | 'recordingKey'
+  | 'printerId'
+  | 'printerName'
 >
 
 /**
@@ -487,6 +495,10 @@ export async function listPrints(
     id?: string
     modelId?: string
     printerId?: string
+    /** Null finds the prints that are in no project. */
+    projectId?: string | null
+    /** Matches the model's name. */
+    query?: string
     /** Empty or absent means every outcome. */
     status?: PrintStatus[]
     limit?: number
@@ -501,6 +513,11 @@ export async function listPrints(
     options.id ? sql`p.id = ${options.id}` : null,
     options.modelId ? sql`p.model_id = ${options.modelId}` : null,
     options.printerId ? sql`p.print_host_id = ${options.printerId}` : null,
+    options.projectId ? sql`p.project_id = ${options.projectId}` : null,
+    options.projectId === null ? sql`p.project_id IS NULL` : null,
+    options.query?.trim()
+      ? sql`strpos(lower(m.name), ${options.query.trim().toLowerCase()}) > 0`
+      : null,
     options.after
       ? sql`(date_trunc('milliseconds', coalesce(p.started_at, p.created_at)), date_trunc('milliseconds', p.created_at), p.id) < (${options.after.sortAt.toISOString()}::timestamptz, ${options.after.createdAt.toISOString()}::timestamptz, ${options.after.id}::uuid)`
       : null,

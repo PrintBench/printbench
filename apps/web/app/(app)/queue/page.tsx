@@ -2,11 +2,11 @@ import Link from 'next/link'
 import type { Route } from 'next'
 import { CalendarClock, ClipboardList, Printer, TriangleAlert } from 'lucide-react'
 import {
-  DUE_SOON_DAYS,
   OPEN_REQUEST_STATUSES,
   can,
   listFilamentsOnHand,
   listQueuePrinters,
+  listProjectChoices,
   listRequesters,
   listRequests,
   queueStats,
@@ -23,14 +23,14 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Stat } from '@/components/ui/stat'
 import { AddRequests } from './add-requests'
 import { QueueFilters } from './queue-filters'
-import { RequestRow, type QueueRow } from './request-row'
+import { RequestRow } from './request-row'
+import { toQueueRow } from './rows'
 import { STATUS_META } from './statuses'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Print queue' }
 
 const PAGE_LIMIT = 200
-const DAY_MS = 24 * 60 * 60 * 1000
 
 interface Filter {
   key: string
@@ -99,7 +99,7 @@ export default async function QueuePage({
   // Working the queue is a member's job; asking is open to anyone signed in.
   const canRun = can(policyUser, 'request:manage')
   const db = getDb()
-  const [requests, stats, people, printers, filaments, toReview] = await Promise.all([
+  const [requests, stats, people, printers, filaments, projects, toReview] = await Promise.all([
     listRequests(db, {
       status: filter.status,
       due: filter.due,
@@ -112,6 +112,7 @@ export default async function QueuePage({
     listRequesters(db),
     listQueuePrinters(db),
     can(policyUser, 'filament:view') ? listFilamentsOnHand(db) : [],
+    can(policyUser, 'project:edit') ? listProjectChoices(db) : [],
     canRun ? countShopifyReview(db) : 0,
   ])
 
@@ -120,42 +121,11 @@ export default async function QueuePage({
     people: people.map(({ name }) => name),
     printers: canRun ? printers : [],
     filaments,
+    projects,
   }
 
-  const now = new Date().getTime()
-  const rows: QueueRow[] = requests.map((request) => {
-    const open = OPEN_REQUEST_STATUSES.includes(request.status)
-    const left = open && request.dueAt ? request.dueAt.getTime() - now : null
-    return {
-      id: request.id,
-      reference: request.reference,
-      title: request.title,
-      notes: request.notes,
-      requestedBy: request.requestedBy,
-      requesterId: request.requesterId,
-      quantity: request.quantity,
-      priority: request.priority,
-      status: request.status,
-      material: request.material,
-      colorHex: request.colorHex,
-      printer: request.printer,
-      dueAt: request.dueAt?.toISOString() ?? null,
-      overdue: left !== null && left < 0,
-      dueSoon: left !== null && left >= 0 && left < DUE_SOON_DAYS * DAY_MS,
-      createdAt: request.createdAt.toISOString(),
-      printRunId: request.printRunId,
-      shopify: request.shopify,
-      model: request.modelId
-        ? { id: request.modelId, name: request.modelName ?? request.title, libraryName: null }
-        : null,
-      modelPublicId: request.modelPublicId,
-      modelMissing: request.modelMissing,
-      previewPhotoId: request.previewPhotoId,
-      thumbFileId: request.thumbFileId,
-      filename: request.filename,
-      mine: request.createdBy === user.id,
-    }
-  })
+  const now = new Date()
+  const rows = requests.map((request) => toQueueRow(request, user.id, now))
 
   /** Another tab, still looking for the same thing. */
   const href = (key: string) => {

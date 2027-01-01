@@ -184,6 +184,43 @@ export function SettingsForm({
 
       <Card>
         <CardContent className="space-y-4 p-4">
+          <h2 className="text-sm font-semibold">Print costs</h2>
+
+          <Field
+            label="Electricity price per kWh"
+            htmlFor="electricity-price"
+            hint="From your electricity bill, in the currency you use for spool prices. Cost estimates start with it. Use 0 to leave it unset."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={100000}
+              step="any"
+              value={values.electricityPricePerKwh}
+              onChange={(e) => set('electricityPricePerKwh', Number(e.target.value))}
+              className="w-28"
+            />
+          </Field>
+
+          <Field
+            label="Average printer power (W)"
+            htmlFor="printer-power"
+            hint="The average over a whole print, not the maximum on the label. A plug-in energy meter gives the best figure. It can be changed for each estimate."
+          >
+            <Input
+              type="number"
+              min={1}
+              max={20000}
+              value={values.printerPowerWatts}
+              onChange={(e) => set('printerPowerWatts', Number(e.target.value))}
+              className="w-28"
+            />
+          </Field>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent className="space-y-4 p-4">
           <h2 className="text-sm font-semibold">Updates</h2>
 
           <UpdateStatusPanel initial={update} enabled={values.updateChecks} />

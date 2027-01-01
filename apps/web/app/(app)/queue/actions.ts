@@ -6,7 +6,7 @@ import {
   RequestValidationError,
   assertCan,
   assertCanChangeRequest,
-  createRequest,
+  createIndividualRequests,
   createRequestsFromText,
   deleteRequest,
   getRequest,
@@ -111,22 +111,25 @@ export interface RequestFields {
   dueAt: string | null
   /** Left out by anyone who may not choose the printer. */
   printerId?: string | null
+  /** Left out by anyone who may not edit projects. */
+  projectId?: string | null
 }
 
-/** Adds one request, from the queue or from a model's own page. */
+/** Adds something to print, from the queue or a model's own page: one request for each copy. */
 export async function addRequest(
   input: Partial<RequestFields> & { title: string },
 ): Promise<
-  { ok: true; reference: string; linkedTo: string | null } | { ok: false; error: string }
+  { ok: true; references: string[]; linkedTo: string | null } | { ok: false; error: string }
 > {
   try {
     const user = await requireUser()
     const policyUser = { id: user.id, role: user.role ?? null, banned: user.banned ?? false }
     assertCan(policyUser, 'request:create')
     if (input.printerId) assertCan(policyUser, 'request:manage')
+    if (input.projectId) assertCan(policyUser, 'project:edit')
 
     const requestedBy = input.requestedBy?.trim() || null
-    const created = await createRequest(
+    const { requests, autoLinked } = await createIndividualRequests(
       getDb(),
       {
         ...input,
@@ -136,23 +139,25 @@ export async function addRequest(
       },
       user.id,
     )
+    const references = requests.map(({ reference }) => reference)
     await audit(
       user,
       'request.created',
-      { type: 'request', id: created.id, label: input.title },
+      { type: 'request', id: requests[0]!.id, label: input.title },
       {
-        reference: created.reference,
-        quantity: input.quantity ?? 1,
+        reference:
+          references.length > 1 ? `${references[0]} to ${references.at(-1)}` : references[0],
+        requests: requests.length,
         requestedFor: requestedBy ?? undefined,
       },
     )
 
-    const request = await getRequest(getDb(), created.id)
+    const request = await getRequest(getDb(), requests[0]!.id)
     if (request) revalidateFor(request)
     return {
       ok: true,
-      reference: created.reference,
-      linkedTo: created.autoLinked ? (request?.modelName ?? null) : null,
+      references,
+      linkedTo: autoLinked ? (request?.modelName ?? null) : null,
     }
   } catch (error) {
     return { ok: false, error: describe(error, 'Could not add that to the queue.') }
@@ -201,7 +206,8 @@ export async function editRequest(requestId: string, fields: RequestFields): Pro
   const { modelId, dueAt, ...rest } = fields
   return change(
     requestId,
-    fields.printerId === undefined ? 'edit' : 'run',
+    // Filing it under a project is a member's job, like choosing its printer.
+    fields.printerId === undefined && fields.projectId === undefined ? 'edit' : 'run',
     { ...rest, dueAt: dueAt ? new Date(dueAt) : null },
     modelId,
   )

@@ -549,6 +549,33 @@ export async function catalogPicks(db: CatalogDb, variantUuids: string[]): Promi
   return ids.flatMap((id) => byUuid.get(id) ?? [])
 }
 
+/** Catalogue colours sold under a barcode, each with the size it is on. */
+export async function catalogByBarcode(
+  db: CatalogDb,
+  spellings: string[],
+): Promise<{ pick: CatalogPick; sizeUuid: string }[]> {
+  if (!spellings.length) return []
+  const found = await db.execute<{ uuid: string; variant_uuid: string }>(sql`
+    SELECT uuid, variant_uuid FROM filament_catalog_sizes
+    WHERE gtin IN (${sql.join(
+      spellings.map((value) => sql`${value}`),
+      sql`, `,
+    )}) AND removed_at IS NULL
+    ORDER BY discontinued, filament_weight_g, uuid`)
+  const picks = new Map(
+    (
+      await catalogPicks(
+        db,
+        found.rows.map((row) => row.variant_uuid),
+      )
+    ).map((pick) => [pick.variantUuid, pick]),
+  )
+  return found.rows.flatMap((row) => {
+    const pick = picks.get(row.variant_uuid)
+    return pick && !pick.removed ? [{ pick, sizeUuid: row.uuid }] : []
+  })
+}
+
 /**
  * Re-copies a linked filament's values from its catalogue entry — the
  * explicit "refresh" a user asks for; links never update owned filament on

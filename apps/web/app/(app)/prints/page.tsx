@@ -12,7 +12,7 @@ import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import { listCameraPicturesForPrints } from '@pb/core/camera-pictures'
-import { PrintTimeline } from './print-timeline'
+import { PrintTimeline, toTimelinePrint } from './print-timeline'
 
 export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Print history' }
@@ -154,31 +154,9 @@ export default async function PrintsPage({
       ) : (
         <Card className="overflow-hidden">
           <PrintTimeline
-            prints={prints.map((print) => ({
-              id: print.id,
-              filamentUsage: print.filamentUsage,
-              modelName: print.modelName,
-              modelPublicId: print.modelPublicId,
-              filename: print.filename,
-              userName: print.userName,
-              printerName: print.printerName,
-              material: print.material,
-              colorHex: print.colorHex,
-              layerHeightMm: print.layerHeightMm,
-              nozzleMm: print.nozzleMm,
-              nozzleType: print.nozzleType,
-              filamentBrand: print.filamentBrand,
-              infillPercent: print.infillPercent,
-              slicerProfile: print.slicerProfile,
-              status: print.status,
-              durationMin: print.durationMin,
-              filamentUsedG: print.filamentUsedG,
-              rating: print.rating,
-              notes: print.notes,
-              at: (print.startedAt ?? print.createdAt).toISOString(),
-              // The last picture shows what came off the plate.
-              cameraPictureId: cameraPictures.get(print.id)?.at(-1)?.id ?? null,
-            }))}
+            prints={prints.map((print) =>
+              toTimelinePrint(print, cameraPictures.get(print.id)?.at(-1)?.id),
+            )}
           />
         </Card>
       )}

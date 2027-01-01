@@ -27,6 +27,7 @@ import {
   getSpoolHistory,
   listFilamentSpools,
   listFilaments,
+  lookupFilament,
   searchFilamentCatalog,
 } from './filaments'
 import {
@@ -186,6 +187,7 @@ export const CONTRACTS: readonly RouteContract[] = [
   listFilamentSpools,
   getSpoolHistory,
   searchFilamentCatalog,
+  lookupFilament,
   createFilament,
   updateFilament,
   archiveFilament,

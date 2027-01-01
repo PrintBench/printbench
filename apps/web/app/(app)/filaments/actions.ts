@@ -7,12 +7,14 @@ import {
   createSpool,
   editFilament,
   editSpool,
+  lookupFilamentCode,
   measureSpool,
   pickerSearch,
   refreshFilamentFromCatalog,
   remainingFromMeasurement,
   type CatalogPick,
   type FilamentInput,
+  type FilamentLookup,
   type SpoolInput,
 } from '@pb/core'
 import { getDb } from '@pb/db'
@@ -53,6 +55,12 @@ export async function findInCatalog(query: string): Promise<CatalogPick[]> {
   const user = await requireUser()
   assertCan(user, 'filament:view')
   return pickerSearch(getDb(), String(query ?? ''))
+}
+/** What the spool form's barcode field holds: a product, a label, or nothing known yet. */
+export async function lookupCode(value: string): Promise<FilamentLookup> {
+  const user = await requireUser()
+  assertCan(user, 'filament:view')
+  return lookupFilamentCode(getDb(), String(value ?? '').slice(0, 500))
 }
 export async function setSpoolArchived(id: string, archived: boolean): Promise<Result> {
   return manage(() => archiveSpool(getDb(), id, archived))
